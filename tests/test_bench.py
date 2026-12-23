@@ -379,3 +379,39 @@ class TestBenchCLI:
         bench.add_parser(subs)
         args = parser.parse_args(["bench", "ossfuzz", "--no-llm-classify"])
         assert args.no_llm_classify is True
+
+    def test_bench_ossfuzz_hands_the_benchmark_a_usable_client(self, tmp_path):
+        """The handler must build a real client: the hunter calls achat, the
+        classifier calls aask_text."""
+        import argparse
+        from unittest.mock import patch
+
+        from clearwing.ui.commands import bench
+
+        corpus = tmp_path / "corpus"
+        (corpus / "project_a").mkdir(parents=True)
+        parser = argparse.ArgumentParser()
+        bench.add_parser(parser.add_subparsers())
+        args = parser.parse_args([
+            "bench", "ossfuzz", "--mode", "quick",
+            "--corpus-dir", str(corpus),
+            "--output-dir", str(tmp_path / "out"),
+            "--model", "local-model",
+            "--base-url", "http://127.0.0.1:9/v1",
+            "--api-key", "unused",
+        ])
+        cli = MagicMock()
+        cli.config.get_provider_section.return_value = {}
+        seen = {}
+
+        async def fake_arun(self, targets):
+            seen["llm"] = self._llm
+            seen["targets"] = [t.project_name for t in targets]
+            return BenchmarkResult(model=self._model_name, mode=self._mode_name)
+
+        with patch.object(OssFuzzBenchmark, "arun", fake_arun):
+            bench.handle(cli, args)
+
+        assert seen["targets"] == ["project_a"]
+        assert callable(seen["llm"].achat)
+        assert callable(seen["llm"].aask_text)

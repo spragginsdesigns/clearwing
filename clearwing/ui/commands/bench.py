@@ -132,7 +132,7 @@ def _handle_ossfuzz(cli, args):
     )
     cli.console.print(f"[dim]LLM endpoint: {endpoint.describe()}[/dim]")
     provider_manager = ProviderManager.for_endpoint(endpoint)
-    llm = provider_manager.llm()
+    llm = provider_manager.get_native_client("default")
 
     model_name = args.model or endpoint.model or "unknown"
 
