@@ -272,6 +272,20 @@ class TestMitmInjectResponse:
             mitm_inject_response.invoke({"url_pattern": "*", "body": "injected"})
             mock_interrupt.assert_called_once()
 
+    def test_inject_declined_sets_no_rule(self):
+        with patch("clearwing.agent.tools.recon.mitm_proxy.interrupt", return_value=False):
+            result = mitm_inject_response.invoke({"url_pattern": "*/api/auth*", "body": "injected"})
+        assert "error" in result
+        assert _inject_rules == {}
+
+    def test_remove_declined_keeps_rule(self):
+        rule = {"status": 200, "headers": {}, "body": "ok"}
+        _inject_rules["*/api/*"] = rule
+        with patch("clearwing.agent.tools.recon.mitm_proxy.interrupt", return_value=False):
+            result = mitm_inject_response.invoke({"url_pattern": "*/api/*", "remove": True})
+        assert "error" in result
+        assert _inject_rules == {"*/api/*": rule}
+
 
 # --- Tool metadata ---
 
