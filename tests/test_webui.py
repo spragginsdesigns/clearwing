@@ -172,6 +172,22 @@ class TestWebSocketEndpoint:
             ws.send_text("not json")
             # Should disconnect gracefully
 
+    def test_websocket_forwards_running_cost_totals(self, client, monkeypatch):
+        from clearwing.observability.telemetry import CostTracker
+
+        monkeypatch.setattr(CostTracker, "_instance", None)
+        with client.websocket_connect("/ws/agent", headers=AUTH) as ws:
+            # Any client message proves the server has subscribed to the bus.
+            ws.send_json({"type": "ping"})
+            CostTracker().record_llm_call(1000, 200, "claude-sonnet-4-6")
+            CostTracker().record_llm_call(2000, 400, "claude-sonnet-4-6")
+            first, second = ws.receive_json(), ws.receive_json()
+
+        # The page reads data.tokens and data.cost_usd from each cost_update.
+        assert [m["type"] for m in (first, second)] == ["cost_update", "cost_update"]
+        assert [m["data"]["tokens"] for m in (first, second)] == [1200, 3600]
+        assert [round(m["data"]["cost_usd"], 6) for m in (first, second)] == [0.006, 0.018]
+
 
 class TestCreateApp:
     def test_app_has_routes(self, app):

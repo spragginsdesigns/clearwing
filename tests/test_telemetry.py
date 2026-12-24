@@ -185,6 +185,24 @@ class TestCostTracker:
         assert payload["elapsed_ms"] == 0
         assert payload["cached_tokens"] == 0
 
+    def test_cost_update_carries_the_running_totals_the_displays_read(self):
+        """The status bar and web page show ``tokens`` and ``cost_usd``."""
+        received: list[dict] = []
+        bus = EventBus()
+        bus.subscribe(EventType.COST_UPDATE, received.append)
+        try:
+            t = CostTracker()
+            t.record_llm_call(1000, 200, "claude-sonnet-4-6")
+            t.record_llm_call(2000, 400, "claude-sonnet-4-6")
+        finally:
+            bus.unsubscribe(EventType.COST_UPDATE, received.append)
+
+        # Sonnet is $3 in and $15 out per million tokens.
+        assert [p["tokens"] for p in received] == [1200, 3600]
+        assert [round(p["cost_usd"], 6) for p in received] == [0.006, 0.018]
+        # The per-call figure stays available next to the totals.
+        assert [round(p["cost"], 6) for p in received] == [0.006, 0.012]
+
     def test_pricing_table(self):
         assert "claude-sonnet-4-6" in CostTracker.PRICING
         assert "claude-opus-4-6" in CostTracker.PRICING

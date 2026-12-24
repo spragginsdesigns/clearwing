@@ -138,6 +138,8 @@ class CostTracker:
             self.input_tokens += input_tokens
             self.output_tokens += output_tokens
             self.total_cost_usd += cost
+            total_tokens = self.input_tokens + self.output_tokens
+            total_cost_usd = self.total_cost_usd
 
         try:
             EventBus().emit(
@@ -147,7 +149,11 @@ class CostTracker:
                     "output_tokens": output_tokens,
                     "cached_tokens": cached_tokens,
                     "cost": cost,
-                    "total_cost_usd": self.total_cost_usd,
+                    "total_cost_usd": total_cost_usd,
+                    # Running totals under the names the terminal status bar
+                    # and the web page read.
+                    "tokens": total_tokens,
+                    "cost_usd": total_cost_usd,
                     "model": model,
                     "provider": provider or "unknown",
                     "elapsed_ms": elapsed_ms or 0,
