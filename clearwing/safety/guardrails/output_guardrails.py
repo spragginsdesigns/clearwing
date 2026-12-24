@@ -1,6 +1,8 @@
 """Output guardrails for checking commands before execution."""
 
+import os
 import re
+import shlex
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -31,7 +33,7 @@ class DangerousPattern:
 # Context functions for nuanced severity classification
 # ---------------------------------------------------------------------------
 
-_SYSTEM_DIR_RE = re.compile(r"\s+(/\s*$|/etc|/home|/root|/usr|/var|/boot|/bin|/sbin|/lib|~)")
+_SYSTEM_DIR_RE = re.compile(r"\s+(/(?:\s|$|[;|&])|/etc|/home|/root|/usr|/var|/boot|/bin|/sbin|/lib|~)")
 _TEMP_DIR_RE = re.compile(r"\s+(/tmp|/var/tmp)")
 
 
@@ -137,6 +139,49 @@ def _build_dangerous_patterns() -> list[DangerousPattern]:
 
 _DANGEROUS_PATTERNS = _build_dangerous_patterns()
 
+_COMMAND_SEPARATORS = frozenset({";", "&", "&&", "|", "||"})
+_ROOT_TARGETS = frozenset({"/", "/*", "~", "~/", "~/*"})
+
+
+def _recursive_rm_of_root(command: str) -> str | None:
+    """Return the ``rm`` invocation that recursively deletes ``/`` or ``~``, if any.
+
+    The regex patterns only know the ``rm -rf /`` spelling. The shell accepts
+    the same command as ``rm -r -f /``, ``rm --recursive --force /`` or
+    ``rm -rf "/"``, so this reads the command the way the shell would: split
+    it into words, split those into commands, and look at each ``rm``.
+    """
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        words = list(lexer)
+    except ValueError:
+        # Unbalanced quotes: the shell would reject it too.
+        return None
+
+    commands: list[list[str]] = [[]]
+    for word in words:
+        if word in _COMMAND_SEPARATORS:
+            commands.append([])
+        else:
+            commands[-1].append(word)
+
+    for argv in commands:
+        if argv and argv[0] == "sudo":
+            argv = argv[1:]
+        if not argv or os.path.basename(argv[0]) != "rm":
+            continue
+        flags = [arg for arg in argv[1:] if arg.startswith("-")]
+        targets = [arg for arg in argv[1:] if not arg.startswith("-")]
+        recursive = any(
+            flag == "--recursive"
+            or (not flag.startswith("--") and ("r" in flag or "R" in flag))
+            for flag in flags
+        )
+        if recursive and any(target in _ROOT_TARGETS for target in targets):
+            return " ".join(argv)
+    return None
+
 
 class OutputGuardrail:
     """Check generated commands for safety before execution."""
@@ -151,6 +196,14 @@ class OutputGuardrail:
            - Warning for suspicious chains or lower-risk targets.
         """
         normalized = normalize_unicode(command)
+
+        root_rm = _recursive_rm_of_root(normalized)
+        if root_rm is not None:
+            return GuardrailResult(
+                passed=False,
+                reason=f"Dangerous command detected: recursive rm of a root path: '{root_rm}'",
+                severity="critical",
+            )
 
         for dp in _DANGEROUS_PATTERNS:
             match = dp.regex.search(normalized)

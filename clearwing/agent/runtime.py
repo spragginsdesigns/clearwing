@@ -83,6 +83,8 @@ class Command:
 @dataclass(slots=True)
 class GraphInterrupt:
     value: str
+    tool_name: str = ""
+    tool_args: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -101,6 +103,8 @@ class GraphStateSnapshot:
 class _PendingToolResume:
     tool_calls: list[Any]
     prompt: str
+    tool_name: str = ""
+    tool_args: dict[str, Any] = field(default_factory=dict)
 
 
 class NativeAgentGraph:
@@ -210,7 +214,17 @@ class NativeAgentGraph:
         return GraphStateSnapshot(
             values=state,
             next=("tools",),
-            tasks=[GraphTask(interrupts=[GraphInterrupt(value=pending.prompt)])],
+            tasks=[
+                GraphTask(
+                    interrupts=[
+                        GraphInterrupt(
+                            value=pending.prompt,
+                            tool_name=pending.tool_name,
+                            tool_args=dict(pending.tool_args),
+                        )
+                    ]
+                )
+            ],
         )
 
     async def _aresume(self, thread_id: str, approved: bool):
@@ -369,29 +383,50 @@ class NativeAgentGraph:
             if self.event_bus:
                 self.event_bus.emit(EventType.TOOL_START, {"tool": tool_name, "args": tool_args})
 
-            if self.output_guardrail and tool_name in self.output_guardrail_tool_names:
-                command = tool_args.get("command", "")
-                result = self.output_guardrail.check_command(command)
-                if not result.passed and self.event_bus:
-                    self.event_bus.emit_message(f"Guardrail blocked: {result.reason}", "warning")
+            # A resume decision only answers the paused tool call at index 0;
+            # subsequent tools in the same batch must still ask for approval.
+            call_resume_decision = resume_decision if index == 0 else Ellipsis
 
-            tool = self.tools.get(tool_name)
-            if tool is None:
-                content = json.dumps({"error": f"unknown tool: {tool_name}"})
+            blocked_content: str | None = None
+            if self.output_guardrail and tool_name in self.output_guardrail_tool_names:
+                command = str(tool_args.get("command") or "")
+                result = self.output_guardrail.check_command(command)
+                if not result.passed:
+                    if self.event_bus:
+                        self.event_bus.emit_message(
+                            f"Guardrail blocked: {result.reason}", "warning"
+                        )
+                    if result.severity in ("critical", "high"):
+                        blocked_content = json.dumps(
+                            {
+                                "error": f"Guardrail blocked ({result.severity}): {result.reason}",
+                                "blocked": True,
+                                "severity": result.severity,
+                            }
+                        )
+
+            if blocked_content is not None:
+                content = blocked_content
             else:
-                try:
-                    content = await self._ainvoke_tool(tool, tool_args, resume_decision)
-                except InterruptRequest as exc:
-                    if result_messages:  # preserve earlier parallel tool_results so their tool_use blocks aren't orphaned in history
-                        state.setdefault("messages", []).extend(result_messages)
-                        events.append(dict(state))
-                    self._pending[self._find_thread_id_for_state(state)] = _PendingToolResume(
-                        tool_calls=tool_calls[index:],
-                        prompt=exc.prompt,
-                    )
-                    return events, True
-                except Exception as exc:
-                    content = json.dumps({"error": str(exc)})
+                tool = self.tools.get(tool_name)
+                if tool is None:
+                    content = json.dumps({"error": f"unknown tool: {tool_name}"})
+                else:
+                    try:
+                        content = await self._ainvoke_tool(tool, tool_args, call_resume_decision)
+                    except InterruptRequest as exc:
+                        if result_messages:  # preserve earlier parallel tool_results so their tool_use blocks aren't orphaned in history
+                            state.setdefault("messages", []).extend(result_messages)
+                            events.append(dict(state))
+                        self._pending[self._find_thread_id_for_state(state)] = _PendingToolResume(
+                            tool_calls=tool_calls[index:],
+                            prompt=exc.prompt,
+                            tool_name=tool_name,
+                            tool_args=dict(tool_args),
+                        )
+                        return events, True
+                    except Exception as exc:
+                        content = json.dumps({"error": str(exc)})
 
             if not isinstance(content, str):
                 content = json.dumps(content)

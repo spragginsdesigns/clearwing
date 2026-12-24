@@ -11,17 +11,98 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
+import shlex
 import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from clearwing.agent.graph import _create_llm, create_agent
 from clearwing.agent.runtime import Command
 from clearwing.providers import ProviderManager
+from clearwing.safety.guardrails import OutputGuardrail
 
 logger = logging.getLogger(__name__)
+
+# Approval-gated tools that only read from the target. The port, service and
+# OS scanners are absent because they never ask for approval.
+_AUTO_APPROVABLE_SCAN_TOOLS = frozenset({"enumerate_cipher_suites"})
+_SAFE_KALI_SCAN_BINARIES = frozenset(
+    {
+        "nmap",
+        "masscan",
+        "whatweb",
+        "nikto",
+        "dig",
+        "whois",
+        "host",
+        "nslookup",
+    }
+)
+_SHELL_CONTROL_TOKENS = (";", "&", "|", "`", "$", ">", "<", "\n", "\r")
+_UNSAFE_NMAP_FLAGS = (
+    "-oN",
+    "-oX",
+    "-oG",
+    "-oA",
+    "-oS",
+    "--script",
+    "--interactive",
+    "--datadir",
+)
+
+
+def _is_safe_kali_scan_command(command: str) -> bool:
+    """Return True only for a single, unchained read-only recon command."""
+    if not isinstance(command, str) or not command.strip():
+        return False
+    if any(token in command for token in _SHELL_CONTROL_TOKENS):
+        return False
+    if not OutputGuardrail().check_command(command).passed:
+        return False
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return False
+    if not tokens:
+        return False
+
+    binary = os.path.basename(tokens[0])
+    if binary not in _SAFE_KALI_SCAN_BINARIES:
+        return False
+
+    if binary == "nmap":
+        for arg in tokens[1:]:
+            if any(
+                arg == flag
+                or arg.startswith(f"{flag}=")
+                or (flag.startswith("-o") and arg.startswith(flag))
+                for flag in _UNSAFE_NMAP_FLAGS
+            ):
+                return False
+
+    return True
+
+
+def _is_auto_approvable_scan_interrupt(intr: Any) -> bool:
+    """Decide whether an interrupt represents a safe read-only scan.
+
+    The decision uses the paused tool's name and arguments, never the prompt
+    text: the prompt embeds model-chosen strings, so matching words in it lets
+    a command like ``rm -rf / # nmap`` pass as a scan. An interrupt that does
+    not say which tool raised it is left for a human.
+    """
+    tool_name = getattr(intr, "tool_name", None)
+    if tool_name in _AUTO_APPROVABLE_SCAN_TOOLS:
+        return True
+    if tool_name == "kali_execute":
+        tool_args = getattr(intr, "tool_args", None)
+        command = tool_args.get("command", "") if isinstance(tool_args, dict) else ""
+        return _is_safe_kali_scan_command(command)
+    return False
 
 
 @dataclass
@@ -358,10 +439,7 @@ class OperatorAgent:
                 self._emit("approval", prompt)
 
                 # Decide whether to auto-approve
-                is_scan = any(
-                    kw in prompt.lower()
-                    for kw in ["scan", "detect", "enumerate", "fingerprint", "nmap"]
-                )
+                is_scan = _is_auto_approvable_scan_interrupt(intr)
                 if is_scan and self.config.auto_approve_scans:
                     await graph.ainvoke(Command(resume=True), config)
                     self._progress.append(f"Auto-approved scan: {prompt[:100]}")
