@@ -504,13 +504,15 @@ call Clearwing tools from within their chat loop.
 ## `webui` — REST + WebSocket interface
 
 ```bash
-clearwing webui                    # default: 127.0.0.1:8000
+export CLEARWING_WEB_API_KEY=...   # required for everything but health and metrics
+clearwing webui                    # default: 127.0.0.1:8899
 clearwing webui --host 0.0.0.0 --port 8080
 ```
 
 FastAPI-based. REST endpoints for session management and metrics;
 WebSocket endpoint for live agent streaming. Requires `clearwing[web]`
-extras (`pip install -e '.[web]'`).
+extras (`pip install -e '.[web]'`). The page asks for the same key; see
+[Web API authentication](web-api.md#authentication).
 
 ## `setup` / `init` — interactive provider wizard
 

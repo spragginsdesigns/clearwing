@@ -49,7 +49,7 @@ class TestSessionEndpoints:
     def test_list_sessions_empty(self, client):
         with patch("clearwing.data.memory.SessionStore") as mock_store:
             mock_store.return_value.list_sessions.return_value = []
-            resp = client.get("/api/sessions")
+            resp = client.get("/api/sessions", headers=AUTH)
             assert resp.status_code == 200
             assert resp.json() == []
 
@@ -65,7 +65,7 @@ class TestSessionEndpoints:
 
         with patch("clearwing.data.memory.SessionStore") as mock_store:
             mock_store.return_value.list_sessions.return_value = [mock_session]
-            resp = client.get("/api/sessions")
+            resp = client.get("/api/sessions", headers=AUTH)
             assert resp.status_code == 200
             data = resp.json()
             assert len(data) == 1
@@ -89,7 +89,7 @@ class TestSessionEndpoints:
 
         with patch("clearwing.data.memory.SessionStore") as mock_store:
             mock_store.return_value.load.return_value = mock_session
-            resp = client.get("/api/sessions/abc123")
+            resp = client.get("/api/sessions/abc123", headers=AUTH)
             assert resp.status_code == 200
             data = resp.json()
             assert data["session_id"] == "abc123"
@@ -98,7 +98,7 @@ class TestSessionEndpoints:
     def test_get_session_not_found(self, client):
         with patch("clearwing.data.memory.SessionStore") as mock_store:
             mock_store.return_value.load.return_value = None
-            resp = client.get("/api/sessions/nonexistent")
+            resp = client.get("/api/sessions/nonexistent", headers=AUTH)
             assert resp.status_code == 404
 
 
@@ -223,9 +223,12 @@ class TestOperateAuth:
         assert resp.status_code == 401
 
     def test_websocket_rejects_without_key(self, client):
+        # Without a handshake key the socket is accepted only so the browser
+        # can authenticate in-band; anything but a valid auth message closes it.
         with pytest.raises(Exception):
-            with client.websocket_connect("/ws/agent"):
-                pass
+            with client.websocket_connect("/ws/agent") as ws:
+                ws.send_json({"type": "start", "target": "10.0.0.1"})
+                ws.receive_json()
 
     def test_websocket_rejects_wrong_key(self, client):
         with pytest.raises(Exception):
