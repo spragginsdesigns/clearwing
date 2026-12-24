@@ -39,7 +39,9 @@ class _FakeNativeClient:
         self._responses = list(responses)
         self.calls: list[tuple] = []
 
-    async def achat_stream(self, *, messages, system=None, tools=None, on_text_delta=None):
+    async def achat_stream(
+        self, *, messages, system=None, tools=None, on_text_delta=None, cache_prefix=False
+    ):
         self.calls.append((list(messages), system, tools))
         resp = self._responses.pop(0)
         if on_text_delta and resp.first_text:

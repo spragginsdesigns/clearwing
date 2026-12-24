@@ -10,7 +10,7 @@ from clearwing.capabilities import capabilities
 from clearwing.llm.native import AsyncLLMClient
 from clearwing.providers import ProviderManager, resolve_llm_endpoint
 
-from .prompts import build_system_prompt
+from .prompts import build_dynamic_context, build_system_prompt
 from .tools import get_all_tools, get_custom_tools
 
 # Matches an nmap "open port" line, e.g.
@@ -113,6 +113,8 @@ def build_react_graph(
     enable_event_bus: bool = True,
     enable_context_summarizer: bool = True,
     agent_limits=None,
+    dynamic_context_fn=None,
+    summary_llm=None,
 ):
     del state_schema
     if state_updater_fn is None:
@@ -150,6 +152,8 @@ def build_react_graph(
         enable_event_bus=enable_event_bus,
         enable_context_summarizer=enable_context_summarizer,
         agent_limits=agent_limits,
+        dynamic_context_fn=dynamic_context_fn,
+        summary_llm=summary_llm,
     )
 
 
@@ -190,6 +194,7 @@ def create_agent(
     # No `bind_tools` step: the native client takes the tool list per-call.
     # `build_react_graph` builds the NativeToolSpec list from `all_tools`.
     agent_limits = None
+    summary_llm = None
     if provider_manager is None:
         llm = _create_llm(model_name, base_url=base_url, api_key=api_key)
     else:
@@ -200,6 +205,9 @@ def create_agent(
             provider_manager=provider_manager,
         )
         agent_limits = provider_manager.get_agent_limits("default")
+        # Summarizing old turns is cheap work, so it goes to the model bound to
+        # the context_summary task (the utility role), not the agent's own model.
+        summary_llm = provider_manager.get_native_client("context_summary")
 
     return build_react_graph(
         llm_with_tools=llm,
@@ -209,4 +217,6 @@ def create_agent(
         model_name=model_name,
         session_id=session_id,
         agent_limits=agent_limits,
+        dynamic_context_fn=build_dynamic_context,
+        summary_llm=summary_llm,
     )

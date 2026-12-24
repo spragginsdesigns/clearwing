@@ -40,11 +40,21 @@ class LLMInvokable(Protocol):
         system: str | None = ...,
         tools: list[NativeToolSpec] | None = ...,
         on_text_delta: Any | None = ...,
+        cache_prefix: bool = ...,
     ) -> ChatResponse: ...
 
 
 class SystemPromptFactory(Protocol):
     """Callable that builds a system prompt from the current agent state."""
+
+    def __call__(self, state: dict[str, Any]) -> str: ...
+
+
+class DynamicContextFactory(Protocol):
+    """Callable that describes the state that changes during a session.
+
+    Returns "" when there is nothing to report.
+    """
 
     def __call__(self, state: dict[str, Any]) -> str: ...
 

@@ -1,6 +1,6 @@
 """Tests for the agent graph updates — flag detection, state expansion, guardrail integration."""
 
-from clearwing.agent.prompts import build_system_prompt
+from clearwing.agent.prompts import build_dynamic_context, build_system_prompt
 from clearwing.agent.runtime import FLAG_PATTERNS, detect_flags
 from clearwing.agent.state import AgentState
 from clearwing.agent.tools import get_all_tools
@@ -103,7 +103,7 @@ class TestBuildSystemPrompt:
         prompt = build_system_prompt(state)
         assert "Skills System" in prompt or "skills" in prompt.lower()
 
-    def test_prompt_includes_flags(self):
+    def test_context_includes_flags(self):
         state = {
             "target": "10.0.0.1",
             "open_ports": [],
@@ -116,10 +116,9 @@ class TestBuildSystemPrompt:
             "flags_found": [{"flag": "flag{test}", "pattern": ".*"}],
             "loaded_skills": [],
         }
-        prompt = build_system_prompt(state)
-        assert "flag{test}" in prompt
+        assert "flag{test}" in build_dynamic_context(state)
 
-    def test_prompt_includes_target(self):
+    def test_context_includes_target(self):
         state = {
             "target": "192.168.1.100",
             "open_ports": [],
@@ -132,5 +131,4 @@ class TestBuildSystemPrompt:
             "flags_found": [],
             "loaded_skills": [],
         }
-        prompt = build_system_prompt(state)
-        assert "192.168.1.100" in prompt
+        assert "192.168.1.100" in build_dynamic_context(state)
