@@ -1,9 +1,13 @@
 """Tests for the Audit Logger and Session Metrics modules."""
 
+import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 
+from clearwing.agent.runtime import NativeAgentGraph
+from clearwing.observability.telemetry import CostTracker
 from clearwing.safety.audit import AuditLogger, SessionMetrics
 from clearwing.safety.audit.logger import AuditEntry
 
@@ -288,3 +292,89 @@ class TestSessionMetrics:
         assert metrics.total_llm_calls == 0
         assert metrics.total_tool_calls == 0
         assert metrics.total_duration_seconds == 0.0
+
+
+# --- Runtime -> audit cost reconciliation ---
+
+_MODEL = "claude-sonnet-4-6"
+
+
+class _StubLLM:
+    """Offline model client that replays a fixed list of token usages."""
+
+    provider_name = "offline"
+
+    def __init__(self, usages):
+        self._usages = iter(usages)
+
+    async def achat_stream(self, **kwargs):
+        prompt, completion = next(self._usages)
+        return SimpleNamespace(
+            usage=SimpleNamespace(
+                prompt_tokens=prompt,
+                completion_tokens=completion,
+                total_tokens=prompt + completion,
+            ),
+            first_text="ok",
+            tool_calls=[],
+            provider_model_name=_MODEL,
+        )
+
+
+def _run_session(session_id, usages):
+    """Drive the real assistant step once per usage; return the audit rows."""
+    graph = NativeAgentGraph(
+        llm=_StubLLM(usages),
+        native_tools=[],
+        tools=[],
+        system_prompt_fn=lambda state: "",
+        model_name=_MODEL,
+        session_id=session_id,
+        state_updater_fn=None,
+        knowledge_graph_populator_fn=None,
+        input_guardrail_tool_names=set(),
+        output_guardrail_tool_names=set(),
+        enable_cost_tracker=True,
+        enable_episodic_memory=False,
+        enable_audit=True,
+        enable_knowledge_graph=False,
+        enable_input_guardrail=False,
+        enable_output_guardrail=False,
+        enable_event_bus=False,
+        enable_context_summarizer=False,
+    )
+    state = {}
+    for _ in usages:
+        asyncio.run(graph._aassistant_step(state))
+    return graph.audit_logger.read_log()
+
+
+class TestRuntimeAuditCost:
+    @pytest.fixture(autouse=True)
+    def _isolated(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(AuditLogger, "BASE_DIR", tmp_path)
+        monkeypatch.setattr(CostTracker, "_instance", None)
+
+    def test_each_llm_row_records_that_call(self):
+        usages = [(1_000, 200), (2_000, 400), (3_000, 600)]
+        expected = [CostTracker.estimate_cost(i, o, _MODEL) for i, o in usages]
+
+        entries = _run_session("sess-a", usages)
+
+        rows = [e.details["cost_usd"] for e in entries if e.event_type == "llm_call"]
+        assert rows == pytest.approx(expected)
+        metrics = SessionMetrics.from_audit_entries("sess-a", entries)
+        assert metrics.total_llm_calls == 3
+        assert metrics.total_input_tokens + metrics.total_output_tokens == 7_200
+        assert metrics.total_cost_usd == pytest.approx(sum(expected))
+
+    def test_second_session_in_same_process_is_not_charged_for_the_first(self):
+        _run_session("sess-a", [(1_000, 200)] * 3)
+        one_call = CostTracker.estimate_cost(1_000, 200, _MODEL)
+
+        entries = _run_session("sess-b", [(1_000, 200)])
+
+        metrics = SessionMetrics.from_audit_entries("sess-b", entries)
+        assert metrics.total_cost_usd == pytest.approx(one_call)
+        # The process-wide tracker still covers both sessions.
+        assert CostTracker().total_cost_usd == pytest.approx(4 * one_call)
