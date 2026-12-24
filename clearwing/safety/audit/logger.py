@@ -101,7 +101,11 @@ class AuditLogger:
         cost_usd: float,
         agent: str = "main",
     ) -> AuditEntry:
-        """Log an LLM API call."""
+        """Log an LLM API call.
+
+        ``cost_usd`` is the cost of this call alone, not a running total:
+        ``SessionMetrics`` adds the rows up to get the session's spend.
+        """
         return self.log(
             "llm_call",
             agent=agent,

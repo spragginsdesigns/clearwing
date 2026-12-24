@@ -318,7 +318,7 @@ class NativeAgentGraph:
         state.setdefault("messages", []).append(ai_message)
 
         if self.cost_tracker and (input_tokens or output_tokens):
-            self.cost_tracker.record_llm_call(
+            call_cost_usd = self.cost_tracker.record_llm_call(
                 input_tokens,
                 output_tokens,
                 self.model_name,
@@ -331,7 +331,7 @@ class NativeAgentGraph:
                     model=self.model_name,
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
-                    cost_usd=self.cost_tracker.total_cost_usd,
+                    cost_usd=call_cost_usd,
                 )
 
         if self.event_bus:
