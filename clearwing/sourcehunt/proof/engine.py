@@ -517,6 +517,8 @@ class ProofFlowRunner:
                     falsification_ids = [action.logical_id for action in actions]
                     falsifier_client = self._model_client("proof_falsifier")
                     for action in actions:
+                        if action.status == ActionStatus.BUDGET_EXHAUSTED:
+                            continue
                         if falsifier_client is None:
                             scheduler.complete(
                                 action,

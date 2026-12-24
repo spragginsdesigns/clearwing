@@ -19,6 +19,7 @@ from .models import (
     ThreatModel,
 )
 from .plans import ProofPlanRegistry
+from .scheduler import requires_dynamic_evidence
 from .store import ProofStore
 
 
@@ -52,8 +53,14 @@ class EvidencePolicy:
         "protocol_transition_violation",
     }
 
-    def accepts(self, predicate: str, evidence: Evidence) -> bool:
-        if predicate.startswith("runtime_confirms_"):
+    def accepts(
+        self,
+        predicate: str,
+        evidence: Evidence,
+        *,
+        runtime_only: bool = False,
+    ) -> bool:
+        if runtime_only or predicate.startswith("runtime_confirms_"):
             return evidence.kind in self._RUNTIME_KINDS
         if "attacker" in predicate or "reachable" in predicate:
             return evidence.kind in self._REACHABILITY_KINDS
@@ -250,18 +257,33 @@ class CertificateCompiler:
                 claim = self._claim(claim_id)
                 if claim is None:
                     continue
-                valid_evidence = [
-                    item
-                    for evidence_id in claim.supporting_evidence_ids
-                    if (item := self._evidence(evidence_id)) is not None
-                    and self.evidence_policy.accepts(obligation.predicate, item)
-                ]
-                if valid_evidence:
+                if self._accepted_evidence(obligation, claim):
                     valid_for_obligation = True
                     audited_claims.add(claim.logical_id)
             if not valid_for_obligation:
                 invalid.add(obligation.logical_id)
         return audited_claims, invalid
+
+    def _accepted_evidence(self, obligation: Obligation, claim: Claim) -> list[Evidence]:
+        """Return the claim's evidence that the policy lets this obligation cite."""
+
+        # A plan that offers only dynamic actions for an obligation is asking
+        # for an observed run, so model prose or a static rule cannot prove it.
+        # Refuting it is left to the ordinary policy, which keeps a cited
+        # counterexample able to reject the candidate.
+        runtime_only = obligation.status == ObligationStatus.PROVEN and requires_dynamic_evidence(
+            obligation
+        )
+        return [
+            evidence
+            for evidence_id in claim.supporting_evidence_ids
+            if (evidence := self._evidence(evidence_id)) is not None
+            and self.evidence_policy.accepts(
+                obligation.predicate,
+                evidence,
+                runtime_only=runtime_only,
+            )
+        ]
 
     def _candidate_evidence(self, obligations: list[Obligation]) -> set[str]:
         evidence_ids: set[str] = set()
@@ -290,10 +312,7 @@ class CertificateCompiler:
                 if claim is None or claim.status != ObligationStatus.PROVEN:
                     continue
                 valid_evidence = [
-                    evidence.logical_id
-                    for evidence_id in claim.supporting_evidence_ids
-                    if (evidence := self._evidence(evidence_id)) is not None
-                    and self.evidence_policy.accepts(obligation.predicate, evidence)
+                    evidence.logical_id for evidence in self._accepted_evidence(obligation, claim)
                 ]
                 if not valid_evidence:
                     continue

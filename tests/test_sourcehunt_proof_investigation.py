@@ -449,7 +449,9 @@ def test_falsifier_respects_remaining_budget_and_candidate_scope(tmp_path) -> No
         max_actions=2,
     )
 
-    assert len(actions) == 2
+    assert [action.status for action in actions[:2]] == [ActionStatus.PENDING] * 2
+    assert actions[2:]
+    assert all(action.status == ActionStatus.BUDGET_EXHAUSTED for action in actions[2:])
     assert all(
         [claim["predicate"] for claim in action.inputs["atomic_claims"]] == ["own_claim"]
         for action in actions
@@ -679,9 +681,12 @@ async def test_bounded_falsifier_requires_a_concrete_cited_counterexample(
     falsification = json.loads(
         (store.root / "falsification" / f"{candidate.logical_id}.json").read_text(encoding="utf-8")
     )
-    assert falsification["complete"] is True
+    # Only one task fit the budget, so the plan itself stays incomplete.
+    assert falsification["complete"] is False
     assert falsification["outcome"] == "counterexample_found"
-    assert falsification["actions"][0]["status"] == "completed"
+    statuses = {item["action_id"]: item["status"] for item in falsification["actions"]}
+    assert statuses[action.logical_id] == "completed"
+    assert set(statuses.values()) == {"completed", "budget_exhausted"}
 
 
 def test_reporter_emits_incomplete_state_without_unsupported_findings(tmp_path) -> None:
