@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -82,6 +83,7 @@ class ClearwingApp(App):
     def on_mount(self) -> None:
         """Subscribe to EventBus events and start the agent loop."""
         self._bus_mounted = True
+        self._app_thread_id = threading.get_ident()
         self.query_one(InputBar).focus()
 
         # Create the agent graph and start the background loop
@@ -165,6 +167,12 @@ class ClearwingApp(App):
         self._safe_call_from_thread(self._handle_flag_found, data)
 
     def _on_bus_cost_update(self, data):
+        # The agent loop records its model calls on the app's own thread,
+        # where call_from_thread refuses to run.
+        if getattr(self, "_app_thread_id", None) == threading.get_ident():
+            if getattr(self, "_bus_mounted", False):
+                self._handle_cost_update(data)
+            return
         self._safe_call_from_thread(self._handle_cost_update, data)
 
     def _on_bus_error(self, data):
