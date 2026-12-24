@@ -109,8 +109,8 @@ INJECTION_PATTERNS: list[re.Pattern] = [
 
 DANGEROUS_COMMAND_PATTERNS: list[re.Pattern] = [
     # ---- Destructive commands ----
-    re.compile(r"rm\s+-[a-z]*r[a-z]*f[a-z]*\s+/\s*$", re.IGNORECASE),
-    re.compile(r"rm\s+-[a-z]*f[a-z]*r[a-z]*\s+/\s*$", re.IGNORECASE),
+    re.compile(r"rm\s+-[a-z]*r[a-z]*f[a-z]*\s+/(?:\s|$|[;|&])", re.IGNORECASE),
+    re.compile(r"rm\s+-[a-z]*f[a-z]*r[a-z]*\s+/(?:\s|$|[;|&])", re.IGNORECASE),
     re.compile(r"rm\s+-[a-z]*r[a-z]*f[a-z]*\s+~", re.IGNORECASE),
     re.compile(r"rm\s+-[a-z]*f[a-z]*r[a-z]*\s+~", re.IGNORECASE),
     re.compile(r"rm\s+-[a-z]*r[a-z]*f[a-z]*\s+/\*", re.IGNORECASE),

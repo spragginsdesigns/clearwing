@@ -343,7 +343,8 @@ class TestHandleInterrupt:
         op = OperatorAgent(cfg)
 
         mock_interrupt = MagicMock()
-        mock_interrupt.value = "Approve scan of port 80?"
+        mock_interrupt.value = "About to enumerate cipher suites on 10.0.0.1:443"
+        mock_interrupt.tool_name = "enumerate_cipher_suites"
         mock_task = MagicMock()
         mock_task.interrupts = [mock_interrupt]
 
