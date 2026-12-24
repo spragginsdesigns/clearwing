@@ -263,6 +263,13 @@ class NativeAgentGraph:
         if pending is None:
             return
         self._pending[thread_id] = None
+        if self.audit_logger:
+            self.audit_logger.log_approval(
+                prompt=pending.prompt,
+                approved=bool(approved),
+                tool_name=pending.tool_name,
+                args=dict(pending.tool_args),
+            )
         state = self._get_or_create_state(thread_id)
         tool_events, paused = await self._arun_tool_calls(
             state, pending.tool_calls, resume_decision=approved

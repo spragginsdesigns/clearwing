@@ -5,8 +5,11 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from genai_pyo3 import ToolCall
 
-from clearwing.agent.runtime import NativeAgentGraph
+from clearwing.agent.graph import build_react_graph
+from clearwing.agent.runtime import Command, NativeAgentGraph
+from clearwing.agent.tooling import interrupt, tool
 from clearwing.observability.telemetry import CostTracker
 from clearwing.safety.audit import AuditLogger, SessionMetrics
 from clearwing.safety.audit.logger import AuditEntry
@@ -378,3 +381,122 @@ class TestRuntimeAuditCost:
         assert metrics.total_cost_usd == pytest.approx(one_call)
         # The process-wide tracker still covers both sessions.
         assert CostTracker().total_cost_usd == pytest.approx(4 * one_call)
+
+
+# --- Runtime -> audit approval decisions ---
+
+
+class _ScriptedLLM:
+    """Offline model client that replays prepared responses in order."""
+
+    provider_name = "offline"
+
+    def __init__(self, responses):
+        self._responses = iter(responses)
+
+    async def achat_stream(self, **kwargs):
+        text, tool_calls = next(self._responses)
+        return SimpleNamespace(
+            usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5, total_tokens=15),
+            first_text=text,
+            texts=[text] if text else [],
+            tool_calls=tool_calls,
+            reasoning_content=None,
+            provider_model_name=_MODEL,
+        )
+
+
+class TestRuntimeAuditApprovals:
+    @pytest.fixture(autouse=True)
+    def _isolated(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(AuditLogger, "BASE_DIR", tmp_path)
+        monkeypatch.setattr(CostTracker, "_instance", None)
+
+    def test_each_approval_decision_is_recorded_before_its_tool_call(self):
+        @tool
+        def gated_scan(target: str) -> str:
+            """Scan a target after approval."""
+            return "scan ok" if interrupt(f"Approve scan of {target}?") else "scan denied"
+
+        @tool
+        def gated_exploit(target: str) -> str:
+            """Exploit a target after approval."""
+            return "exploit ok" if interrupt(f"Approve exploit of {target}?") else "exploit denied"
+
+        batch = [
+            ToolCall("c1", "gated_scan", json.dumps({"target": "10.0.0.1"})),
+            ToolCall("c2", "gated_exploit", json.dumps({"target": "10.0.0.1"})),
+        ]
+        graph = build_react_graph(
+            llm_with_tools=_ScriptedLLM([("", batch), ("done", [])]),
+            tools=[gated_scan, gated_exploit],
+            system_prompt_fn=lambda state: "",
+            model_name=_MODEL,
+            session_id="sess-approvals",
+            enable_audit=True,
+            enable_knowledge_graph=False,
+            enable_episodic_memory=False,
+            enable_context_summarizer=False,
+            enable_event_bus=False,
+        )
+        config = {"configurable": {"thread_id": "t"}}
+
+        async def session():
+            await graph.ainvoke({"messages": [{"role": "user", "content": "go"}]}, config)
+            await graph.ainvoke(Command(resume=True), config)  # the scan
+            await graph.ainvoke(Command(resume=False), config)  # the exploit
+
+        asyncio.run(session())
+        entries = graph.audit_logger.read_log()
+
+        trail = [
+            (e.event_type, e.tool_name, e.details.get("approved"))
+            for e in entries
+            if e.event_type in ("approval", "tool_call")
+        ]
+        assert trail == [
+            ("approval", "gated_scan", True),
+            ("tool_call", "gated_scan", None),
+            ("approval", "gated_exploit", False),
+            ("tool_call", "gated_exploit", None),
+        ]
+        scan_approval = next(e for e in entries if e.event_type == "approval")
+        assert scan_approval.details["prompt"] == "Approve scan of 10.0.0.1?"
+        assert scan_approval.tool_args == {"target": "10.0.0.1"}
+
+        metrics = SessionMetrics.from_audit_entries("sess-approvals", entries)
+        assert (metrics.total_approvals, metrics.approvals_granted, metrics.approvals_denied) == (
+            2,
+            1,
+            1,
+        )
+
+    def test_a_tool_that_needs_no_approval_records_none(self):
+        @tool
+        def plain_lookup(target: str) -> str:
+            """Look something up without asking."""
+            return "looked up"
+
+        graph = build_react_graph(
+            llm_with_tools=_ScriptedLLM(
+                [("", [ToolCall("c1", "plain_lookup", json.dumps({"target": "x"}))]), ("done", [])]
+            ),
+            tools=[plain_lookup],
+            system_prompt_fn=lambda state: "",
+            model_name=_MODEL,
+            session_id="sess-plain",
+            enable_audit=True,
+            enable_knowledge_graph=False,
+            enable_episodic_memory=False,
+            enable_context_summarizer=False,
+            enable_event_bus=False,
+        )
+        config = {"configurable": {"thread_id": "t"}}
+
+        asyncio.run(graph.ainvoke({"messages": [{"role": "user", "content": "go"}]}, config))
+        # A stray resume with nothing pending must not invent a decision.
+        asyncio.run(graph.ainvoke(Command(resume=True), config))
+
+        kinds = [e.event_type for e in graph.audit_logger.read_log()]
+        assert "approval" not in kinds
+        assert kinds.count("tool_call") == 1
