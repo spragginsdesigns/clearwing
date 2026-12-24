@@ -147,11 +147,25 @@ class AuditLogger:
             details={"description": description, "cve": cve, **details},
         )
 
-    def log_approval(self, prompt: str, approved: bool, agent: str = "main") -> AuditEntry:
-        """Log a human approval decision."""
+    def log_approval(
+        self,
+        prompt: str,
+        approved: bool,
+        agent: str = "main",
+        tool_name: str | None = None,
+        args: dict | None = None,
+    ) -> AuditEntry:
+        """Log the answer to an approval prompt.
+
+        The runtime writes one row each time a paused tool call is resumed,
+        whether a person or the operator's auto-approval gave the answer.
+        ``tool_name`` and ``args`` identify the call that was waiting.
+        """
         return self.log(
             "approval",
             agent=agent,
+            tool_name=tool_name,
+            tool_args=args,
             details={"prompt": prompt, "approved": approved},
         )
 
