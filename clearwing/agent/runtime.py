@@ -18,6 +18,7 @@ from clearwing.data.memory import ContextSummarizer, EpisodicMemory
 from clearwing.llm.messages import (
     AIMessage,
     BaseMessage,
+    HumanMessage,
     ToolMessage,
     _coerce_chat_messages,
 )
@@ -28,7 +29,13 @@ from clearwing.providers.binding import AgentLimits
 from clearwing.safety.audit import AuditLogger
 from clearwing.safety.guardrails import InputGuardrail, OutputGuardrail
 
-from .protocols import KnowledgeGraphPopulator, LLMInvokable, StateUpdater, SystemPromptFactory
+from .protocols import (
+    DynamicContextFactory,
+    KnowledgeGraphPopulator,
+    LLMInvokable,
+    StateUpdater,
+    SystemPromptFactory,
+)
 from .tooling import AgentTool, InterruptRequest, tool_execution_context
 
 logger = logging.getLogger(__name__)
@@ -50,6 +57,26 @@ def detect_flags(text: str) -> list[dict[str, str]]:
         for match in pattern.finditer(text):
             flags.append({"flag": match.group(), "pattern": pattern.pattern})
     return flags
+
+
+_CONTEXT_UPDATE_NAME = "context_update"
+
+
+def _append_context_update(messages: list[Any], context: str) -> None:
+    """Append *context* as a user message unless it is already the latest update.
+
+    Appending leaves every earlier message unchanged, so the prefix the provider
+    cached last turn still matches. When compaction has summarized the last
+    update away, none is found and the current context is sent again.
+    """
+    if not context:
+        return
+    for message in reversed(messages):
+        if getattr(message, "name", None) == _CONTEXT_UPDATE_NAME:
+            if message.content == context:
+                return
+            break
+    messages.append(HumanMessage(content=context, name=_CONTEXT_UPDATE_NAME))
 
 
 def _parse_tool_output(content: str) -> Any:
@@ -130,12 +157,16 @@ class NativeAgentGraph:
         enable_event_bus: bool,
         enable_context_summarizer: bool,
         agent_limits: AgentLimits | None = None,
+        dynamic_context_fn: DynamicContextFactory | None = None,
+        summary_llm: LLMInvokable | None = None,
     ) -> None:
         self.llm = llm
+        self.summary_llm = summary_llm
         self.agent_limits = agent_limits
         self.native_tools = native_tools
         self.tools = {tool.name: tool for tool in tools}
         self.system_prompt_fn = system_prompt_fn
+        self.dynamic_context_fn = dynamic_context_fn
         self.model_name = model_name
         self.state_updater_fn = state_updater_fn
         self.knowledge_graph_populator_fn = knowledge_graph_populator_fn
@@ -152,7 +183,7 @@ class NativeAgentGraph:
             EpisodicMemory() if enable_episodic_memory and capabilities.has("memory") else None
         )
         self.context_summarizer = (
-            ContextSummarizer()
+            ContextSummarizer(fold_tool_outputs=True)
             if enable_context_summarizer and capabilities.has("memory")
             else None
         )
@@ -275,7 +306,7 @@ class NativeAgentGraph:
 
     @tracer.chain(name="agent.assistant_step")
     async def _aassistant_step(self, state: dict[str, Any]) -> dict[str, Any]:
-        messages = list(state.get("messages", []))
+        messages = state.setdefault("messages", [])
         if self.context_summarizer:
             # The role binding's context_budget_tokens (carried on the client)
             # drives when older turns are summarized; None keeps the
@@ -288,9 +319,18 @@ class NativeAgentGraph:
             )
             if should:
                 try:
-                    messages = await self.context_summarizer.summarize(messages, self.llm)
+                    messages = await self.context_summarizer.summarize(
+                        messages, self.summary_llm or self.llm
+                    )
+                    # Keep the compacted history. If only this request used it,
+                    # the full history would still be over budget on the next
+                    # step and be summarized again, one extra LLM call per step.
+                    state["messages"] = messages
                 except Exception:
                     logger.debug("Context summarization failed", exc_info=True)
+
+        if self.dynamic_context_fn:
+            _append_context_update(messages, self.dynamic_context_fn(state))
 
         sys_prompt = self.system_prompt_fn(state)
         # Coerce the runtime's internal message model (AIMessage/ToolMessage/
@@ -307,6 +347,10 @@ class NativeAgentGraph:
             system=system,
             tools=self.native_tools or None,
             on_text_delta=self.on_text_delta,
+            # History only grows at the end between compactions, so everything
+            # sent last turn can be read back from the provider's prompt cache.
+            # It is a billing hint: the model receives the same input either way.
+            cache_prefix=True,
         )
         usage = response.usage
         input_tokens = (usage.prompt_tokens or 0) if usage else 0

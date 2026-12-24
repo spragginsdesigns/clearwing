@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from clearwing.agent.graph import create_agent
-from clearwing.agent.prompts import build_system_prompt
+from clearwing.agent.prompts import build_dynamic_context, build_system_prompt
 from clearwing.agent.state import AgentState
 from clearwing.agent.tooling import tool
 from clearwing.agent.tools import get_all_tools
@@ -60,9 +60,8 @@ class TestSystemPrompt:
             "kali_container_id": None,
             "custom_tool_names": [],
         }
-        prompt = build_system_prompt(state)
-        assert "No scan data yet." in prompt
-        assert "Clearwing Agent" in prompt
+        assert "Clearwing Agent" in build_system_prompt(state)
+        assert build_dynamic_context(state) == ""
 
     def test_populated_state(self):
         state = {
@@ -75,13 +74,13 @@ class TestSystemPrompt:
             "kali_container_id": "abc123def456",
             "custom_tool_names": ["my_scanner"],
         }
-        prompt = build_system_prompt(state)
-        assert "10.0.0.1" in prompt
-        assert "80/tcp" in prompt
-        assert "CVE-2017-5638" in prompt
-        assert "Linux/Unix" in prompt
-        assert "abc123def456" in prompt
-        assert "my_scanner" in prompt
+        context = build_dynamic_context(state)
+        assert "10.0.0.1" in context
+        assert "80/tcp" in context
+        assert "CVE-2017-5638" in context
+        assert "Linux/Unix" in context
+        assert "abc123def456" in context
+        assert "my_scanner" in context
 
 
 class TestToolList:
@@ -262,7 +261,9 @@ class _FakeNativeClient:
         self._responses = list(responses)
         self.calls = []  # each entry: (messages, system, tools)
 
-    async def achat_stream(self, *, messages, system=None, tools=None, on_text_delta=None):
+    async def achat_stream(
+        self, *, messages, system=None, tools=None, on_text_delta=None, cache_prefix=False
+    ):
         self.calls.append((list(messages), system, tools))
         resp = self._responses.pop(0)
         if on_text_delta and resp.first_text:

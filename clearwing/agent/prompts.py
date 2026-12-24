@@ -41,7 +41,7 @@ Follow standard pentest methodology:
 - If a tool fails, explain why and suggest alternatives
 
 ## Current Context
-{context}
+Live scan state (target, open ports, services, vulnerabilities, loaded skills, flags found) arrives in conversation messages that start with "[Context update]". One is sent whenever that state changes; the most recent one is current.
 
 ## Available Capabilities
 - Port scanning (SYN, connect)
@@ -57,11 +57,7 @@ Follow standard pentest methodology:
 - Database queries for scan history
 - Runtime tool creation for custom workflows
 
-{loaded_skills}
-
 {episodic_context}
-
-{flags_context}
 
 ## Skills System
 You can load detailed knowledge about specific vulnerability types using the `load_skills` tool.
@@ -69,7 +65,26 @@ Available skills: sql_injection, xss, ssrf, idor, xxe, auth_bypass, privesc_linu
 """
 
 
+CONTEXT_UPDATE_HEADER = "[Context update]"
+
+
 def build_system_prompt(state: dict) -> str:
+    """Return the system prompt, byte-identical for the whole session.
+
+    Providers cache a request by its leading bytes, and the system prompt sits
+    ahead of the whole conversation, so any change here makes every later token
+    a cache miss. Scan state that changes between turns is therefore reported
+    by :func:`build_dynamic_context`, and the recalled episodes are pinned.
+    """
+    return SYSTEM_PROMPT_TEMPLATE.format(episodic_context=_pinned_episodic_context(state))
+
+
+def build_dynamic_context(state: dict) -> str:
+    """Describe the scan state that changes during a session, or "" if there is none.
+
+    The runtime appends this to the conversation whenever it differs from the
+    last one it sent, which leaves the earlier messages untouched.
+    """
     context_parts = []
 
     target = state.get("target")
@@ -112,38 +127,49 @@ def build_system_prompt(state: dict) -> str:
     if custom_tools:
         context_parts.append(f"Custom tools: {', '.join(custom_tools)}")
 
-    context = "\n".join(context_parts) if context_parts else "No scan data yet."
+    sections = []
+    if context_parts:
+        sections.append("## Current Context\n" + "\n".join(context_parts))
 
-    # Build loaded skills section
     loaded_skills = state.get("loaded_skills", [])
     if loaded_skills:
-        loaded_skills_section = "## Loaded Skills\n" + ", ".join(loaded_skills)
-    else:
-        loaded_skills_section = ""
+        sections.append("## Loaded Skills\n" + ", ".join(loaded_skills))
 
-    # Build episodic context section
-    episodic_context = ""
-    if target and EpisodicMemory:
-        try:
-            memory = EpisodicMemory()
-            episodes = memory.recall(target, limit=10)
-            if episodes:
-                lines = [f"- [{ep.timestamp}] {ep.event_type}: {ep.content}" for ep in episodes]
-                episodic_context = "## Previous Findings for This Target\n" + "\n".join(lines)
-        except Exception:
-            logger.debug("Failed to recall episodic memory for %s", target, exc_info=True)
-
-    # Build flags context section
     flags_found = state.get("flags_found", [])
     if flags_found:
         flag_lines = [f"- {f['flag']} (matched: {f['pattern']})" for f in flags_found]
-        flags_context = "## Flags Found\n" + "\n".join(flag_lines)
-    else:
-        flags_context = ""
+        sections.append("## Flags Found\n" + "\n".join(flag_lines))
 
-    return SYSTEM_PROMPT_TEMPLATE.format(
-        context=context,
-        loaded_skills=loaded_skills_section,
-        episodic_context=episodic_context,
-        flags_context=flags_context,
-    )
+    if not sections:
+        return ""
+    return "\n\n".join([CONTEXT_UPDATE_HEADER, *sections])
+
+
+def _pinned_episodic_context(state: dict) -> str:
+    """Recall earlier findings for the target once, then reuse them from *state*.
+
+    The runtime records every tool call as an episode, so recalling on each
+    turn would return different text each time, and that text would only repeat
+    tool results the conversation already holds. A new target is recalled afresh.
+    """
+    target = state.get("target")
+    pinned = state.get("episodic_context")
+    if pinned is None or pinned["target"] != target:
+        pinned = {"target": target, "text": _recall_episodic_context(target)}
+        state["episodic_context"] = pinned
+    text: str = pinned["text"]
+    return text
+
+
+def _recall_episodic_context(target: str | None) -> str:
+    if not target or not EpisodicMemory:
+        return ""
+    try:
+        episodes = EpisodicMemory().recall(target, limit=10)
+    except Exception:
+        logger.debug("Failed to recall episodic memory for %s", target, exc_info=True)
+        return ""
+    if not episodes:
+        return ""
+    lines = [f"- [{ep.timestamp}] {ep.event_type}: {ep.content}" for ep in episodes]
+    return "## Previous Findings for This Target\n" + "\n".join(lines)

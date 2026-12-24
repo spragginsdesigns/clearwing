@@ -305,15 +305,16 @@ class ClearwingApp(App):
 
             try:
                 got_response = False
-                last_msg_count = 0
+                last_seen = None
                 async for event in self._agent_graph.astream(
                     input_msg, self._agent_config, stream_mode="values"
                 ):
                     msgs = event.get("messages", [])
-                    if len(msgs) <= last_msg_count:
+                    # Compare the last message, not the message count: context
+                    # compaction shortens the history in the middle of a turn.
+                    if not msgs or msgs[-1] is last_seen:
                         continue
-                    last_msg_count = len(msgs)
-                    last = msgs[-1]
+                    last_seen = last = msgs[-1]
                     if (
                         hasattr(last, "content")
                         and last.content
@@ -348,15 +349,14 @@ class ClearwingApp(App):
                                 answer = await self._user_input_queue.get()
                                 approved = answer.strip().lower() in ("yes", "y", "approve")
                                 resume_input = Command(resume=approved)
-                                resume_msg_count = 0
+                                last_seen = None
                                 async for ev in self._agent_graph.astream(
                                     resume_input, self._agent_config
                                 ):
                                     msgs = ev.get("messages", [])
-                                    if len(msgs) <= resume_msg_count:
+                                    if not msgs or msgs[-1] is last_seen:
                                         continue
-                                    resume_msg_count = len(msgs)
-                                    last = msgs[-1]
+                                    last_seen = last = msgs[-1]
                                     if (
                                         hasattr(last, "content")
                                         and last.content
