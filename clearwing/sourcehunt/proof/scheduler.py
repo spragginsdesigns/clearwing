@@ -53,6 +53,14 @@ def is_dynamic_action(template: str) -> bool:
     return template in _DYNAMIC_ACTIONS
 
 
+def requires_dynamic_evidence(obligation: Obligation) -> bool:
+    """Return whether the proof plan lets only executed checks resolve an obligation."""
+
+    return bool(obligation.available_actions) and all(
+        is_dynamic_action(template) for template in obligation.available_actions
+    )
+
+
 @dataclass(frozen=True)
 class InvestigationBudget:
     max_actions: int = 200
@@ -130,10 +138,12 @@ class ActionScheduler:
         self.calibration = calibration
 
     def state(self) -> SchedulerState:
+        # An action recorded as budget-exhausted never ran, so it spent nothing.
         actions = [
             action
             for action in self.store.latest(Action).values()
             if action.snapshot_id == self.graph.snapshot_id
+            and action.status != ActionStatus.BUDGET_EXHAUSTED
         ]
         return SchedulerState(
             actions_total=len(actions),
@@ -205,7 +215,12 @@ class ActionScheduler:
                 if not self._dependencies_satisfied(obligation):
                     continue
                 templates = list(obligation.available_actions)
-                if "bounded_model_judgment" not in templates:
+                # Model judgment is the fallback for questions analysis can
+                # answer. An obligation that asks for an observed run stays
+                # unresolved when nothing can run it.
+                if "bounded_model_judgment" not in templates and not requires_dynamic_evidence(
+                    obligation
+                ):
                     templates.append("bounded_model_judgment")
                 for template in templates:
                     attempt_count = attempted[(obligation.logical_id, template)]

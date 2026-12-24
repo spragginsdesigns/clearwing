@@ -196,10 +196,12 @@ class FalsificationPlanner:
             if claim.status == "proven" and claim.subject in {candidate.id, candidate.logical_id}
         ]
         actions: list[Action] = []
-        tasks_to_run = list(unique.values())
-        if max_actions is not None:
-            tasks_to_run = tasks_to_run[: max(0, max_actions)]
-        for task in tasks_to_run:
+        runnable = len(unique) if max_actions is None else max(0, max_actions)
+        for index, task in enumerate(unique.values()):
+            # A task the budget cannot pay for is still part of the plan.
+            # Recording it as exhausted, instead of leaving it out, keeps a
+            # partly run plan from being read as a complete one.
+            affordable = index < runnable
             action = Action(
                 snapshot_id=candidate.snapshot_id,
                 candidate_id=candidate.logical_id,
@@ -212,6 +214,8 @@ class FalsificationPlanner:
                 },
                 permitted_tools=list(task.permitted_tools),
                 model_route="proof_falsifier",
+                status=ActionStatus.PENDING if affordable else ActionStatus.BUDGET_EXHAUSTED,
+                error=None if affordable else "run budget exhausted before this task could run",
                 estimated_cost_usd=0.05,
                 estimated_seconds=30.0,
                 expected_information_gain=0.65,
@@ -367,6 +371,10 @@ is absent."""
             ),
             observations=[
                 {
+                    # Two candidates can draw the same objective and the same
+                    # terse answer; naming the candidate keeps each attempt a
+                    # separate evidence record instead of an identity collision.
+                    "candidate_id": candidate.logical_id,
                     "objective": action.inputs.get("objective"),
                     "conclusion": judgment.conclusion,
                     "cited_fact_ids": judgment.cited_fact_ids,

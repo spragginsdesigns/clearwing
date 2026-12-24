@@ -1124,7 +1124,14 @@ crash alone. Return §blocked§ when named missing context is required, and
                     status=ObligationStatus.BLOCKED,
                     blocked_reason=reason,
                 )
-        if status in {ObligationStatus.UNKNOWN, ObligationStatus.BLOCKED}:
+        # Only a proven or disproven judgment yields a claim. A conflict is an
+        # unresolved outcome: recording it as a claim would add a proven,
+        # uncited counterexample that later packets could cite as support.
+        if status in {
+            ObligationStatus.UNKNOWN,
+            ObligationStatus.BLOCKED,
+            ObligationStatus.CONFLICTING_EVIDENCE,
+        }:
             return Resolution(
                 status=status,
                 blocked_reason="; ".join(judgment.missing_context) or judgment.conclusion,
