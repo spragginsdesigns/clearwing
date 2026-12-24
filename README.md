@@ -1,19 +1,40 @@
-# Clearwing
+<h1 align="center"><img src="docs/assets/clearwing.png" width="100%" alt="Clearwing"></h1>
 
-<img width="400" alt="image" src="https://github.com/user-attachments/assets/c0444f24-32d8-4d62-af66-f1b7d8a123ba" />
+<p align="center">
+  <strong>Security research with local and hosted language models</strong><br>
+  Eric Hartford · Lazarus AI
+</p>
 
-By Eric Hartford, Lazarus AI
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#architecture-at-a-glance">Architecture</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a> ·
+  <a href="SECURITY.md">Security</a>
+</p>
 
-Inspired by Anthropic's Glasswing.  
+Inspired by Anthropic's Glasswing, Clearwing explores how far widely available
+models can take a security review. It examines source code and networks, then
+records the evidence behind each finding so reviewers can see what still needs verification.
 
-The challenge:  Produce similar results as Glasswing - using models everyone has access to.
+> [!IMPORTANT]
+> Only test systems you own or have explicit written permission to assess.
+> You're responsible for scope, authorization, and disclosure.
+> Read the [security policy](SECURITY.md) before you begin.
 
-**Autonomous vulnerability scanner and source-code hunter.** Built on
-`genai-pyo3`, a native Rust-backed LLM runtime speaking every major
-provider (Anthropic, OpenAI, OpenRouter, OrcaRouter, Ollama, LM Studio,
-Together, Groq, DeepSeek, MiniMax, Gemini, any OpenAI-compatible endpoint).
+## Reading a report
 
-Clearwing is a dual-mode offensive-security tool:
+| Evidence | What it tells you |
+| :--- | :--- |
+| Static corroboration | The source supports the initial suspicion. |
+| Reproduced crash | The failure occurred during a test run. |
+| Root cause explained | The report connects the failure to the code that caused it. |
+| Patch validated | The proposed change passed the recorded checks. |
+
+Sourcehunt exports findings as **SARIF**, **Markdown**, or **JSON**.
+
+<details>
+<summary><strong>Project capabilities</strong></summary>
 
 - **Network-pentest agent** — a ReAct-loop agent with 63 bind-tools
   that scans live targets, detects services and vulnerabilities,
@@ -60,10 +81,16 @@ Clearwing is a dual-mode offensive-security tool:
   ladder for model comparison, and an A/B testing framework for
   measuring whether preprocessing helps or hurts finding quality.
 
-**Authorized use only.** Clearwing is a dual-use offensive-security
-tool. Run it only against targets you own or have explicit written
-authorization to test. Operators are responsible for scope, legal
-authorization, and disclosure. See `SECURITY.md`.
+</details>
+
+<details>
+<summary><strong>Model providers and runtime</strong></summary>
+
+Clearwing uses `genai-pyo3`, a Rust-backed runtime that supports Anthropic,
+OpenAI, OpenRouter, OrcaRouter, Ollama, LM Studio, Together, Groq, DeepSeek,
+MiniMax, Gemini, and OpenAI-compatible endpoints.
+
+</details>
 
 ## Install
 
