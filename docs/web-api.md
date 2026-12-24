@@ -35,12 +35,13 @@ in the `X-API-Key` header and get `401` without it.
 | `/api/sessions`, `/api/sessions/{session_id}` | yes |
 | `/api/disclosure/*` (reads and writes) | yes |
 | `/api/asm/*` | yes |
+| `/api/proof/*` | yes |
 | `/api/metrics`, `/api/metrics/prometheus` | no: aggregate counters and cost only |
 | `/api/health`, `/`, `/static/*`, `/docs`, `/redoc`, `/openapi.json` | no |
 
 If `CLEARWING_WEB_API_KEY` is unset the protected routes are disabled,
 not opened: `/api/operate*` and `/api/sessions*` answer `503`,
-`/api/disclosure/*` and `/api/asm/*` are not mounted (`404`), and
+`/api/disclosure/*`, `/api/asm/*` and `/api/proof/*` are not mounted (`404`), and
 `/ws/agent` refuses the handshake (HTTP `403`).
 
 A WebSocket client proves it knows the key in one of two ways:
@@ -558,3 +559,83 @@ reach WebSocket clients:
 
 If you need them, subscribe directly in-process via
 `EventBus().subscribe(...)`.
+
+## Proof explorer
+
+The proof explorer shows what a proof-engine run concluded and why. It
+reads a proof session directory (the one that holds `manifest.json`
+with `"engine": "proof"`) and never writes to it.
+
+### One-file page
+
+```
+clearwing visualize --proof <session_dir> -o proof.html
+```
+
+This writes a single HTML file with its styles, script and data inline.
+It makes no network requests, so it can be opened from disk or attached
+to a report. The command exits with status 1 if `<session_dir>` is not
+a proof session. Add `--no-open` to skip launching a browser.
+
+For each candidate the page shows:
+
+- the obligation graph, laid out by dependency depth, with each
+  obligation's status (proven, disproven, unknown, blocked, conflicting
+  evidence, stale, not applicable);
+- who settled each obligation: a deterministic rule, the local model,
+  the frontier model, or the falsifier;
+- every attempt on an obligation in order, and the context packet each
+  model was sent, including its completeness manifest;
+- the falsification objectives, and which obligation a counterexample
+  contradicts;
+- the certificate (finding, rejection or incomplete) with its reason;
+- a comparison with any other candidate that was checked against the same
+  proof plan, obligation by obligation, with the facts each side cites;
+- the session's artifacts with their SHA-256 digests, re-hashed at
+  export time.
+
+The comparison is how to see what a guard changes: put a vulnerable
+function next to its guarded twin and the obligation the guard breaks is
+the first row. It only lines up what each candidate recorded. A session
+stores no patch and no link between a vulnerable and a fixed version, so
+the page does not claim that one candidate is the fix for the other.
+
+A session can be opened while its run is still going. Records that are
+only half written are skipped, and a dependency that was never recorded is
+reported on the obligation that needs it.
+
+Session content is treated as untrusted. It is embedded as escaped
+JSON, placed in the page only as text, and the page's
+Content-Security-Policy allows nothing but its own script and style.
+
+### In the web UI
+
+Open the web UI, enter the Web UI API key in the header and choose
+**Proof explorer**. The tab lists the sessions under the sessions
+directory and shows the same page the command writes, inside a sandboxed
+frame that cannot reach the rest of the UI or the key.
+
+### HTTP routes
+
+All three routes are `GET`, require the `X-API-Key` header, and are mounted
+only when `CLEARWING_WEB_API_KEY` is set.
+
+| Route | Returns |
+|---|---|
+| `/api/proof/sessions` | One summary per proof session: `session_id`, `status`, `repository`, `candidate_count`, `certificate_counts`. |
+| `/api/proof/sessions/{session_id}/graph` | The same JSON document the page embeds. `404` if the id is not a proof session. |
+| `/api/proof/sessions/{session_id}/page` | That document rendered as the one-file page. |
+
+Sessions are looked up as direct sub-directories of
+`CLEARWING_PROOF_SESSIONS_DIR`, which defaults to the sourcehunt
+results directory. A `session_id` is a single directory name; anything
+that would resolve outside that directory is answered with `404`.
+
+The graph document has these top-level keys:
+
+| Key | Contents |
+|---|---|
+| `session` | Session id, run status, repository, certificate counts. |
+| `candidates` | Per candidate: `nodes` (obligations with `status`, `depth`, `origin`, `attempts`, `packet_ids`, `claim_ids`, `missing_dependency_ids`), `edges` (`from` a dependency `to` its dependent), `falsification`, `certificate`, `threat_model`, `assumptions`. |
+| `claims`, `evidence`, `facts`, `packets` | Records referenced by the nodes, keyed by logical id. |
+| `artifacts` | Stored artifacts with `digest`, `bytes` and whether the digest still matches (`verified`). |

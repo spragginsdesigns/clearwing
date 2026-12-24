@@ -501,6 +501,18 @@ Exposes the full Clearwing tool set over the MCP stdio protocol.
 Claude Desktop, Cline, Continue, and other MCP clients can then
 call Clearwing tools from within their chat loop.
 
+## `visualize` — callgraph or proof session as one HTML page
+
+```bash
+clearwing visualize ./repo                          # callgraph of a repository
+clearwing visualize --proof <session_dir> -o proof.html
+```
+
+`--proof` renders a proof session as a self-contained page that needs no
+server and no network; see [Proof explorer](web-api.md#proof-explorer).
+Without `-o` the page goes to a temporary file. `--no-open` skips the
+browser.
+
 ## `webui` — REST + WebSocket interface
 
 ```bash

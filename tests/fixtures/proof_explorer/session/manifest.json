@@ -1,0 +1,21 @@
+{
+  "candidate_count": 3,
+  "certificate_counts": {
+    "finding": 1,
+    "incomplete": 1,
+    "rejection": 1
+  },
+  "engine": "proof",
+  "languages": {
+    "python": 1
+  },
+  "repository": {
+    "commit": "",
+    "path": "tests/fixtures/proof_explorer/repo",
+    "url": ""
+  },
+  "schema_version": 1,
+  "session_id": "proof-demo",
+  "snapshot_id": "snapshot-f81a842d2873eb65",
+  "status": "incomplete"
+}

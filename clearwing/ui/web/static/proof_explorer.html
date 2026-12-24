@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src '__STYLE_HASH__'; script-src '__SCRIPT_HASH__'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Clearwing proof explorer</title>
+<style>
+  :root {
+    --page: #f5f5f4; --surface: #ffffff; --border: #d4d4d1;
+    --text: #191919; --dim: #5c5c5c; --focus: #1f5fd6; --selected: #e8effc;
+    --proven: #0aac23; --disproven: #dc3c3d; --blocked: #f18a59;
+    --stale: #fbb315; --neutral: #8a8a8a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #121212; --surface: #191919; --border: #3a3a3a;
+      --text: #efefef; --dim: #a6a6a6; --focus: #8ab4ff; --selected: #1d2a44;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  h1, h2, h3 { margin: 0; font-weight: 600; }
+  h1 { font-size: 18px; }
+  h2 { font-size: 15px; }
+  h3 { font-size: 12px; color: var(--dim); text-transform: uppercase;
+       letter-spacing: 0.04em; margin: 16px 0 6px; }
+  p { margin: 4px 0; }
+  button { font: inherit; color: inherit; }
+  button:focus-visible, summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+  .dim { color: var(--dim); }
+
+  header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 12px 20px; }
+  header .facts { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 4px; color: var(--dim); }
+
+  main { display: grid; grid-template-columns: 260px minmax(0, 1fr) 400px; gap: 16px;
+         padding: 16px 20px; align-items: start; }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+  @media (min-width: 1101px) {
+    #detail { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; }
+  }
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+           padding: 14px; }
+  .stack { display: grid; gap: 16px; }
+
+  .candidate { display: block; width: 100%; text-align: left; background: none; cursor: pointer;
+               border: 1px solid var(--border); border-radius: 6px; padding: 10px; margin-top: 8px; }
+  .candidate[aria-pressed="true"] { background: var(--selected); border-color: var(--focus); }
+  .candidate .verdict { display: block; margin-top: 6px; }
+
+  .chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border);
+          border-radius: 999px; padding: 1px 8px; font-size: 12px; white-space: nowrap; }
+  .swatch { width: 10px; height: 10px; border-radius: 2px; background: var(--neutral); flex: none; }
+  .swatch.proven, .swatch.finding { background: var(--proven); }
+  .swatch.disproven, .swatch.rejection { background: var(--disproven); }
+  .swatch.blocked { background: var(--blocked); }
+  .swatch.stale, .swatch.conflicting_evidence, .swatch.incomplete { background: var(--stale); }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+
+  .graph { position: relative; overflow: auto; border: 1px solid var(--border); border-radius: 6px;
+           background: var(--page); }
+  .graph svg { position: absolute; left: 0; top: 0; }
+  .edge { fill: none; stroke: var(--neutral); stroke-width: 1.5; }
+  .edge.active { stroke: var(--focus); stroke-width: 2.5; }
+  .arrow { fill: var(--neutral); }
+  .node { position: absolute; display: flex; flex-direction: column; gap: 3px; text-align: left;
+          background: var(--surface); border: 1px solid var(--border); border-left: 6px solid var(--neutral);
+          border-radius: 6px; padding: 6px 8px; cursor: pointer; overflow: hidden; }
+  .node.proven { border-left-color: var(--proven); }
+  .node.disproven { border-left-color: var(--disproven); }
+  .node.blocked { border-left-color: var(--blocked); }
+  .node.stale, .node.conflicting_evidence { border-left-color: var(--stale); }
+  .node[aria-pressed="true"] { background: var(--selected); border-color: var(--focus);
+                               border-left-color: var(--focus); }
+  .node .state { font-size: 12px; font-weight: 600; }
+  .node .name { font-size: 12px; line-height: 1.25; flex: 1; overflow: hidden; }
+  .node .origin { font-size: 11px; color: var(--dim); }
+
+  .item { border-top: 1px solid var(--border); padding: 8px 0; }
+  .item:first-of-type { border-top: 0; }
+  ul { margin: 4px 0; padding-left: 18px; }
+  li { margin: 2px 0; }
+  .link { background: none; border: 0; padding: 0; color: var(--focus); cursor: pointer;
+          text-decoration: underline; text-align: left; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: left; vertical-align: top; padding: 4px 6px; border-top: 1px solid var(--border); }
+  th { color: var(--dim); font-weight: 600; }
+  tr.opposite { background: var(--selected); }
+  select { font: inherit; color: inherit; background: var(--surface); max-width: 100%;
+           border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
+  details { margin-top: 6px; }
+  summary { cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Proof explorer</h1>
+  <div class="facts" id="session-facts"></div>
+</header>
+<main>
+  <nav class="panel" aria-label="Candidates">
+    <h2>Candidates</h2>
+    <div id="candidates"></div>
+  </nav>
+  <div class="stack">
+    <section class="panel" aria-label="Obligation graph">
+      <h2 id="graph-title"></h2>
+      <p class="dim" id="graph-subtitle"></p>
+      <div class="legend" id="legend"></div>
+      <div class="graph" id="graph"></div>
+    </section>
+    <section class="panel" id="certificate" aria-label="Certificate"></section>
+    <section class="panel" id="comparison" aria-label="Comparison"></section>
+    <section class="panel" id="falsification" aria-label="Falsification"></section>
+    <section class="panel" id="threat" aria-label="Threat model"></section>
+    <section class="panel" id="artifacts" aria-label="Artifacts"></section>
+  </div>
+  <aside class="panel" id="detail" aria-label="Selected obligation" aria-live="polite"></aside>
+</main>
+<script type="application/json" id="proof-data">__PROOF_DATA__</script>
+<script>
+"use strict";
+
+// Session data is untrusted. It is parsed as JSON and only ever placed in the
+// page through textContent, never through markup.
+const DATA = JSON.parse(document.getElementById("proof-data").textContent);
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+const STATUS_GLYPH = {
+  proven: "\u2713", disproven: "\u2715", unknown: "?", blocked: "!",
+  conflicting_evidence: "\u2260", stale: "\u21bb", not_applicable: "\u2013",
+};
+const ORIGIN_LABEL = {
+  deterministic: "deterministic rule", local_model: "local model",
+  frontier_model: "frontier model", falsifier_model: "falsifier model",
+  model: "model", human: "human", hybrid: "hybrid", mixed: "mixed",
+  unresolved: "not settled",
+};
+const NODE_W = 176, NODE_H = 88, GAP_X = 14, GAP_Y = 46, PAD = 16;
+
+let candidate = DATA.candidates[0] || null;
+let selectedId = null;
+let comparedId = null;
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+
+function words(identifier) {
+  return String(identifier).replace(/_/g, " ");
+}
+
+function chip(kind, label) {
+  const node = el("span", "chip");
+  node.appendChild(el("span", "swatch " + kind));
+  node.appendChild(el("span", "", label));
+  return node;
+}
+
+function statusChip(status) {
+  return chip(status, (STATUS_GLYPH[status] || "") + " " + words(status));
+}
+
+function heading(parent, text) {
+  parent.appendChild(el("h3", "", text));
+}
+
+function list(parent, values) {
+  const ul = parent.appendChild(el("ul"));
+  values.forEach(value => ul.appendChild(el("li", "", value)));
+  return ul;
+}
+
+function nodeLink(nodeId) {
+  const node = candidate.nodes.find(item => item.id === nodeId);
+  const button = el("button", "link", node ? words(node.predicate) : nodeId);
+  button.type = "button";
+  if (node) button.addEventListener("click", () => select(nodeId, true));
+  return button;
+}
+
+function renderSession() {
+  const session = DATA.session;
+  const facts = document.getElementById("session-facts");
+  const repository = session.repository.url || session.repository.path || "unknown repository";
+  const commit = session.repository.commit ? " @ " + session.repository.commit.slice(0, 12) : "";
+  facts.appendChild(el("span", "", "Session " + session.id));
+  facts.appendChild(el("span", "", repository + commit));
+  facts.appendChild(el("span", "", "Run status: " + words(session.status || "unknown")));
+  Object.keys(session.certificate_counts).forEach(kind => {
+    facts.appendChild(el("span", "", session.certificate_counts[kind] + " " + kind));
+  });
+}
+
+function renderCandidates() {
+  const container = document.getElementById("candidates");
+  container.textContent = "";
+  if (!DATA.candidates.length) {
+    container.appendChild(el("p", "dim", "This session has no candidates."));
+  }
+  DATA.candidates.forEach(item => {
+    const button = el("button", "candidate");
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(item === candidate));
+    button.appendChild(el("span", "", item.title));
+    const verdict = button.appendChild(el("span", "verdict"));
+    const kind = item.certificate ? item.certificate.kind : "none";
+    verdict.appendChild(chip(kind, item.certificate ? kind + ": " + item.certificate.decision : "no certificate"));
+    button.addEventListener("click", () => {
+      candidate = item;
+      selectedId = null;
+      comparedId = null;
+      render();
+      document.querySelector('.candidate[aria-pressed="true"]').focus();
+    });
+    container.appendChild(button);
+  });
+}
+
+// Layered layout: a node's row is its dependency depth (computed by the
+// exporter), and within a row nodes are ordered by the average horizontal
+// position of the nodes they depend on, which keeps most edges short.
+function layout(nodes, edges) {
+  const rows = [];
+  nodes.forEach(node => {
+    rows[node.depth] = rows[node.depth] || [];
+    rows[node.depth].push(node);
+  });
+  const widest = Math.max(1, ...rows.map(row => row.length));
+  const width = PAD * 2 + widest * NODE_W + (widest - 1) * GAP_X;
+  const position = {};
+  rows.forEach((row, depth) => {
+    const anchor = node => {
+      const parents = edges.filter(edge => edge.to === node.id && position[edge.from]);
+      if (!parents.length) return 0;
+      return parents.reduce((sum, edge) => sum + position[edge.from].x, 0) / parents.length;
+    };
+    if (depth > 0) row.sort((a, b) => anchor(a) - anchor(b));
+    const rowWidth = row.length * NODE_W + (row.length - 1) * GAP_X;
+    row.forEach((node, index) => {
+      position[node.id] = {
+        x: (width - rowWidth) / 2 + index * (NODE_W + GAP_X),
+        y: PAD + depth * (NODE_H + GAP_Y),
+      };
+    });
+  });
+  const height = PAD * 2 + rows.length * NODE_H + Math.max(0, rows.length - 1) * GAP_Y;
+  return {position, width, height};
+}
+
+function renderGraph() {
+  const graph = document.getElementById("graph");
+  graph.textContent = "";
+  document.getElementById("graph-title").textContent = candidate.title;
+  document.getElementById("graph-subtitle").textContent =
+    "Mechanism: " + words(candidate.mechanism) + ". Proof plans: " +
+    (candidate.proof_plan_ids.join(", ") || "none") +
+    ". An arrow points from an obligation to the obligations that depend on it.";
+
+  const {position, width, height} = layout(candidate.nodes, candidate.edges);
+  graph.style.height = height + "px";
+
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("width", width);
+  svg.setAttribute("height", height);
+  svg.setAttribute("aria-hidden", "true");
+  const marker = document.createElementNS(SVG_NS, "marker");
+  marker.setAttribute("id", "arrow");
+  marker.setAttribute("viewBox", "0 0 10 10");
+  marker.setAttribute("refX", "9");
+  marker.setAttribute("refY", "5");
+  marker.setAttribute("markerWidth", "7");
+  marker.setAttribute("markerHeight", "7");
+  marker.setAttribute("orient", "auto");
+  const tip = document.createElementNS(SVG_NS, "path");
+  tip.setAttribute("d", "M0 0 L10 5 L0 10 Z");
+  tip.setAttribute("class", "arrow");
+  marker.appendChild(tip);
+  const defs = document.createElementNS(SVG_NS, "defs");
+  defs.appendChild(marker);
+  svg.appendChild(defs);
+  candidate.edges.forEach(edge => {
+    const from = position[edge.from], to = position[edge.to];
+    const x1 = from.x + NODE_W / 2, y1 = from.y + NODE_H;
+    const x2 = to.x + NODE_W / 2, y2 = to.y;
+    const bend = (y2 - y1) / 2;
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", `M${x1} ${y1} C${x1} ${y1 + bend} ${x2} ${y2 - bend} ${x2} ${y2}`);
+    path.setAttribute("marker-end", "url(#arrow)");
+    const active = edge.from === selectedId || edge.to === selectedId;
+    path.setAttribute("class", active ? "edge active" : "edge");
+    svg.appendChild(path);
+  });
+  graph.appendChild(svg);
+
+  candidate.nodes.forEach(node => {
+    const button = el("button", "node " + node.status);
+    button.type = "button";
+    button.id = "node-" + candidate.nodes.indexOf(node);
+    button.style.left = position[node.id].x + "px";
+    button.style.top = position[node.id].y + "px";
+    button.style.width = NODE_W + "px";
+    button.style.height = NODE_H + "px";
+    button.setAttribute("aria-pressed", String(node.id === selectedId));
+    button.appendChild(el("span", "state", (STATUS_GLYPH[node.status] || "") + " " + words(node.status)));
+    button.appendChild(el("span", "name", words(node.predicate)));
+    button.appendChild(el("span", "origin", ORIGIN_LABEL[node.origin] || node.origin));
+    button.addEventListener("click", () => select(node.id, false));
+    graph.appendChild(button);
+  });
+}
+
+function renderLegend() {
+  const legend = document.getElementById("legend");
+  legend.textContent = "";
+  const present = Array.from(new Set(candidate.nodes.map(node => node.status)));
+  present.forEach(status => legend.appendChild(statusChip(status)));
+}
+
+function renderClaim(parent, claimId) {
+  const claim = DATA.claims[claimId];
+  const item = parent.appendChild(el("div", "item"));
+  if (!claim) {
+    item.appendChild(el("p", "mono", claimId));
+    return;
+  }
+  item.appendChild(chip("origin", ORIGIN_LABEL[claim.origin] || claim.origin));
+  item.appendChild(el("p", "", claim.statement));
+  item.appendChild(el("p", "dim", "Claim: " + words(claim.predicate)));
+  if (claim.derivation) {
+    const derivation = claim.derivation;
+    item.appendChild(el("p", "dim", "Rule: " + derivation.rule + " (validator: " + derivation.validator + ")"));
+    if (derivation.premises.length) {
+      item.appendChild(el("p", "dim", "Premises:"));
+      list(item, derivation.premises.map(describeReference));
+    }
+    if (derivation.limitations.length) {
+      item.appendChild(el("p", "dim", "Limitations:"));
+      list(item, derivation.limitations);
+    }
+  }
+  claim.evidence_ids.forEach(evidenceId => renderEvidence(item, evidenceId));
+}
+
+function describeReference(reference) {
+  if (reference.type === "fact" && DATA.facts[reference.id]) {
+    const fact = DATA.facts[reference.id];
+    const place = fact.file ? fact.file + ":" + fact.line + " " : "";
+    return place + "[" + words(fact.kind) + "] " + (fact.text || fact.subject);
+  }
+  if (reference.type === "claim" && DATA.claims[reference.id]) {
+    return "[claim] " + words(DATA.claims[reference.id].predicate);
+  }
+  if (reference.type === "evidence" && DATA.evidence[reference.id]) {
+    return "[evidence] " + words(DATA.evidence[reference.id].kind);
+  }
+  return "[" + reference.type + "] " + reference.id;
+}
+
+function renderEvidence(parent, evidenceId) {
+  const evidence = DATA.evidence[evidenceId];
+  if (!evidence) return;
+  const source = evidence.model ? evidence.model + " via " + (evidence.provider || "unknown provider") : "no model";
+  parent.appendChild(el("p", "dim", "Evidence: " + words(evidence.kind) + ", produced by " + evidence.producer + " (" + source + ")"));
+  // Dynamic validation (sanitizer runs, patch differentials) records one
+  // observation per run instead of a written conclusion.
+  const runs = evidence.observations.filter(observation => "exit_code" in observation);
+  if (runs.length) list(parent, runs.map(describeRun));
+  const notes = evidence.observations
+    .map(observation => observation.conclusion || observation.observation)
+    .filter(note => typeof note === "string");
+  if (notes.length) list(parent, notes.slice(0, 6));
+  if (evidence.artifact_digest) parent.appendChild(el("p", "mono", "sha256:" + evidence.artifact_digest));
+}
+
+function describeRun(run) {
+  const parts = ["Run " + (run.attempt || 1) + ": exit code " + run.exit_code];
+  if (run.timed_out) parts.push("timed out");
+  if (run.sanitizer_signature) parts.push(run.sanitizer_signature);
+  if ("success_condition_matched" in run) {
+    parts.push(run.success_condition_matched ? "expected result seen" : "expected result not seen");
+  }
+  return parts.join(", ");
+}
+
+function renderPacket(parent, packetId) {
+  const packet = DATA.packets[packetId];
+  const item = parent.appendChild(el("div", "item"));
+  item.appendChild(el("p", "", packet.token_count + " tokens: " + packet.fact_count + " facts, " +
+    packet.claim_count + " prior claims, " + packet.evidence_count + " evidence items."));
+  item.appendChild(el("p", "dim", packet.has_unknowns
+    ? "The model was told that parts of the analysis are incomplete."
+    : "Every analysis the packet relies on is complete."));
+  const details = item.appendChild(el("details"));
+  details.appendChild(el("summary", "", "Completeness manifest"));
+  const table = details.appendChild(el("table"));
+  const head = table.appendChild(el("tr"));
+  ["Analysis", "Status", "Basis and gaps"].forEach(title => head.appendChild(el("th", "", title)));
+  Object.keys(packet.completeness).forEach(name => {
+    const entry = packet.completeness[name];
+    const row = table.appendChild(el("tr"));
+    row.appendChild(el("td", "", words(name)));
+    row.appendChild(el("td", "", words(entry.status)));
+    row.appendChild(el("td", "", [entry.basis].concat(entry.limitations, entry.unresolved).filter(Boolean).join(" ")));
+  });
+}
+
+function renderDetail() {
+  const detail = document.getElementById("detail");
+  detail.textContent = "";
+  const node = candidate && candidate.nodes.find(item => item.id === selectedId);
+  if (!node) {
+    detail.appendChild(el("h2", "", "Obligation"));
+    detail.appendChild(el("p", "dim", "Select an obligation in the graph to see how it was settled."));
+    return;
+  }
+  detail.appendChild(el("h2", "", words(node.predicate)));
+  detail.appendChild(el("p", "", node.description));
+  const chips = detail.appendChild(el("p"));
+  chips.appendChild(statusChip(node.status));
+  chips.appendChild(document.createTextNode(" "));
+  chips.appendChild(chip("origin", ORIGIN_LABEL[node.origin] || node.origin));
+  detail.appendChild(el("p", "dim", "Plan " + node.proof_plan_id + ". " +
+    (node.mandatory ? "Mandatory. " : "Optional. ") +
+    (node.decisive_rejection ? "Disproving it rejects the candidate." : "")));
+  if (node.status_history.length > 1) {
+    detail.appendChild(el("p", "dim", "History: " + node.status_history.map(words).join(" \u2192 ")));
+  }
+  if (node.missing_dependency_ids.length) {
+    detail.appendChild(el("p", "", "Depends on " + node.missing_dependency_ids.length +
+      " obligation(s) this session never recorded."));
+  }
+  if (node.blocked_reason) detail.appendChild(el("p", "", "Reason: " + node.blocked_reason));
+
+  heading(detail, "Settled by");
+  if (!node.claim_ids.length) detail.appendChild(el("p", "dim", "No claim currently settles this obligation."));
+  node.claim_ids.forEach(claimId => renderClaim(detail, claimId));
+
+  heading(detail, "Attempts, in order");
+  if (!node.attempts.length) detail.appendChild(el("p", "dim", "Nothing was attempted."));
+  const attempts = detail.appendChild(el("ol"));
+  node.attempts.forEach(attempt => {
+    const outcome = attempt.error ? attempt.status + " (" + attempt.error + ")" : attempt.status;
+    attempts.appendChild(el("li", "", words(attempt.template) + " by " +
+      (ORIGIN_LABEL[attempt.origin] || attempt.origin) + ": " + outcome));
+  });
+
+  heading(detail, "Context packets sent to models");
+  if (!node.packet_ids.length) detail.appendChild(el("p", "dim", "No model was consulted."));
+  node.packet_ids.forEach(packetId => renderPacket(detail, packetId));
+}
+
+function renderCertificate() {
+  const panel = document.getElementById("certificate");
+  panel.textContent = "";
+  panel.appendChild(el("h2", "", "Certificate"));
+  const certificate = candidate.certificate;
+  if (!certificate) {
+    panel.appendChild(el("p", "dim", "No certificate was issued for this candidate."));
+    return;
+  }
+  const line = panel.appendChild(el("p"));
+  line.appendChild(chip(certificate.kind, certificate.kind + ": " + certificate.decision));
+  panel.appendChild(el("p", "", certificate.reason));
+  panel.appendChild(el("p", "dim", "Severity: " + (certificate.severity || "none") +
+    ". CWE: " + (certificate.cwe || "none") + ". Validity: " + certificate.validity + "."));
+  panel.appendChild(el("p", "mono", certificate.id));
+  [["Unresolved obligations", certificate.unresolved_obligation_ids],
+   ["Blocked obligations", certificate.blocked_obligation_ids]].forEach(([title, ids]) => {
+    if (!ids.length) return;
+    heading(panel, title);
+    const ul = panel.appendChild(el("ul"));
+    ids.forEach(id => ul.appendChild(el("li")).appendChild(nodeLink(id)));
+  });
+  if (certificate.report_claims.length) {
+    heading(panel, "Claims the report may make");
+    list(panel, certificate.report_claims.map(claim => String(claim.statement)));
+  }
+}
+
+// The store records no patch and no before/after pair. What it does record is
+// that two candidates were checked against the same proof plan, so their
+// obligations can be lined up by predicate. A guarded twin then shows which
+// obligation the guard breaks.
+function renderComparison() {
+  const panel = document.getElementById("comparison");
+  panel.textContent = "";
+  panel.appendChild(el("h2", "", "Compare with another candidate"));
+  const key = node => node.proof_plan_id + " " + node.predicate;
+  const keys = new Set(candidate.nodes.map(key));
+  const peers = DATA.candidates.filter(item =>
+    item !== candidate && item.nodes.some(node => keys.has(key(node))));
+  if (!peers.length) {
+    panel.appendChild(el("p", "dim", "No other candidate in this session was checked against the same proof plan."));
+    return;
+  }
+  const other = peers.find(item => item.id === comparedId) || peers[0];
+  panel.appendChild(el("p", "dim", "Both candidates were checked against the same proof plan. " +
+    "The session does not say that one is a fixed version of the other."));
+  const picker = panel.appendChild(el("select"));
+  picker.setAttribute("aria-label", "Candidate to compare with");
+  peers.forEach(item => {
+    const option = picker.appendChild(el("option", "", item.title));
+    option.value = item.id;
+    option.selected = item === other;
+  });
+  picker.addEventListener("change", () => {
+    comparedId = picker.value;
+    renderComparison();
+    document.querySelector("#comparison select").focus();
+  });
+
+  const rows = candidate.nodes
+    .map(left => ({left, right: other.nodes.find(node => key(node) === key(left))}))
+    .filter(row => row.right)
+    .map(row => ({...row, outcome: compareOutcome(row.left.status, row.right.status)}));
+  // Opposite conclusions first: they are what separates the two candidates.
+  rows.sort((a, b) => (b.outcome === "opposite") - (a.outcome === "opposite") || a.left.depth - b.left.depth);
+
+  const table = panel.appendChild(el("table"));
+  const head = table.appendChild(el("tr"));
+  ["Obligation", "This candidate", "Other candidate", "Outcome"]
+    .forEach(title => head.appendChild(el("th", "", title)));
+  const verdicts = table.appendChild(el("tr"));
+  verdicts.appendChild(el("td", "", "Certificate"));
+  [candidate, other].forEach(item => verdicts.appendChild(el("td", "", item.certificate
+    ? item.certificate.kind + ": " + item.certificate.decision + ". " + item.certificate.reason
+    : "none")));
+  verdicts.appendChild(el("td"));
+  rows.forEach(({left, right, outcome}) => {
+    const row = table.appendChild(el("tr", outcome));
+    row.appendChild(el("td", "", words(left.predicate)));
+    [left, right].forEach(node => renderComparedNode(row.appendChild(el("td")), node));
+    row.appendChild(el("td", "", outcome));
+  });
+}
+
+function compareOutcome(left, right) {
+  if (left === right) return "same";
+  const settled = status => status === "proven" || status === "disproven";
+  return settled(left) && settled(right) ? "opposite" : "not comparable";
+}
+
+function renderComparedNode(cell, node) {
+  cell.appendChild(statusChip(node.status));
+  cell.appendChild(el("p", "dim", ORIGIN_LABEL[node.origin] || node.origin));
+  node.claim_ids.map(id => DATA.claims[id]).filter(Boolean).forEach(claim => {
+    cell.appendChild(el("p", "", claim.statement));
+    if (claim.derivation) list(cell, claim.derivation.premises.map(describeReference));
+  });
+}
+
+function renderFalsification() {
+  const panel = document.getElementById("falsification");
+  panel.textContent = "";
+  panel.appendChild(el("h2", "", "Falsification"));
+  if (!candidate.falsification.length) {
+    panel.appendChild(el("p", "dim", "No falsification attempt was run for this candidate."));
+    return;
+  }
+  panel.appendChild(el("p", "dim", "An independent model route tried each objective once. " +
+    "Finding no counterexample does not add support to the candidate."));
+  candidate.falsification.forEach(attempt => {
+    const item = panel.appendChild(el("div", "item"));
+    item.appendChild(el("p", "", attempt.objective));
+    const found = attempt.counterclaim_ids.length > 0;
+    const outcome = found ? "counterexample found" : attempt.status === "completed" ? "no counterexample" : attempt.status;
+    item.appendChild(chip(found ? "disproven" : "none", outcome));
+    if (attempt.error) item.appendChild(el("p", "dim", attempt.error));
+    attempt.evidence_ids.forEach(evidenceId => renderEvidence(item, evidenceId));
+    attempt.counterclaim_ids.forEach(claimId => {
+      const claim = DATA.claims[claimId];
+      if (!claim) return;
+      const line = item.appendChild(el("p", "", "Contradicts: "));
+      line.appendChild(nodeLink(claim.obligation_id));
+    });
+  });
+}
+
+function renderThreat() {
+  const panel = document.getElementById("threat");
+  panel.textContent = "";
+  panel.appendChild(el("h2", "", "Threat model and assumptions"));
+  const threat = candidate.threat_model;
+  if (threat) {
+    panel.appendChild(el("p", "", "Attacker: " + words(threat.attacker_principal) + "."));
+    [["Capabilities", threat.attacker_capabilities], ["Trust boundaries", threat.trust_boundaries],
+     ["Protected assets", threat.protected_assets]].forEach(([title, values]) => {
+      if (!values.length) return;
+      heading(panel, title);
+      list(panel, values.map(words));
+    });
+  }
+  if (candidate.assumptions.length) {
+    heading(panel, "Assumptions");
+    list(panel, candidate.assumptions.map(item => item.statement + " (" + words(item.status) + ")"));
+  }
+}
+
+function renderArtifacts() {
+  const panel = document.getElementById("artifacts");
+  panel.textContent = "";
+  panel.appendChild(el("h2", "", "Session artifacts"));
+  if (!DATA.artifacts.length) {
+    panel.appendChild(el("p", "dim", "This session stored no artifacts."));
+    return;
+  }
+  panel.appendChild(el("p", "dim", "Each artifact was re-hashed when this page was exported."));
+  const table = panel.appendChild(el("table"));
+  const head = table.appendChild(el("tr"));
+  ["Name", "Type", "Bytes", "SHA-256", "Hash check"].forEach(title => head.appendChild(el("th", "", title)));
+  DATA.artifacts.forEach(artifact => {
+    const row = table.appendChild(el("tr"));
+    row.appendChild(el("td", "", artifact.name));
+    row.appendChild(el("td", "", artifact.media_type));
+    row.appendChild(el("td", "", artifact.bytes));
+    row.appendChild(el("td", "mono", artifact.digest));
+    row.appendChild(el("td", "", artifact.verified ? "\u2713 matches" : "\u2715 mismatch"));
+  });
+}
+
+function select(nodeId, moveFocus) {
+  selectedId = nodeId;
+  renderGraph();
+  renderDetail();
+  const index = candidate.nodes.findIndex(node => node.id === nodeId);
+  const button = document.getElementById("node-" + index);
+  if (button && moveFocus) button.scrollIntoView({block: "nearest", inline: "nearest"});
+  if (button) button.focus();
+}
+
+function render() {
+  renderCandidates();
+  renderArtifacts();
+  if (!candidate) return;
+  renderLegend();
+  renderGraph();
+  renderDetail();
+  renderCertificate();
+  renderComparison();
+  renderFalsification();
+  renderThreat();
+}
+
+renderSession();
+render();
+</script>
+</body>
+</html>
