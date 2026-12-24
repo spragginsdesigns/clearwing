@@ -1,7 +1,7 @@
 # Web API — `/ws/agent` event schema
 
 The Clearwing web UI backend (`clearwing.ui.web.app`, started by
-`clearwing serve`) exposes a FastAPI server with a single real-time
+`clearwing webui`) exposes a FastAPI server with a single real-time
 WebSocket endpoint. Commit `dd5f093` wired the in-process
 [`EventBus`](architecture.md) into that WebSocket so external
 consumers (dashboards, CI tailers, custom TUIs) can follow campaign /
@@ -17,16 +17,64 @@ unless the underlying payload type is genuinely `T | None`.
 
 | | |
 |---|---|
-| URL | `ws://<host>:<port>/ws/agent` (default host/port: whatever `clearwing serve` binds to) |
+| URL | `ws://<host>:<port>/ws/agent` (default host/port: whatever `clearwing webui` binds to) |
 | Subprotocol | none — plain JSON-text frames |
-| Auth | none at the transport layer; access control is the deployer's responsibility |
-| CORS | `allow_origins=["*"]` — the frontend is served from the same FastAPI app |
+| Auth | the `CLEARWING_WEB_API_KEY` value, see [Authentication](#authentication); the endpoint is disabled when the variable is unset |
+| CORS | origins listed in `CLEARWING_WEB_CORS_ORIGINS` (none by default) - the frontend is served from the same FastAPI app |
+
+### Authentication
+
+Everything that reads or changes engagement data requires the key the
+server was started with in `CLEARWING_WEB_API_KEY`. REST callers send it
+in the `X-API-Key` header and get `401` without it.
+
+| Route | Key required |
+|---|---|
+| `/ws/agent` | yes |
+| `/api/operate`, `/api/operate/{session_id}` | yes |
+| `/api/sessions`, `/api/sessions/{session_id}` | yes |
+| `/api/disclosure/*` (reads and writes) | yes |
+| `/api/asm/*` | yes |
+| `/api/metrics`, `/api/metrics/prometheus` | no: aggregate counters and cost only |
+| `/api/health`, `/`, `/static/*`, `/docs`, `/redoc`, `/openapi.json` | no |
+
+If `CLEARWING_WEB_API_KEY` is unset the protected routes are disabled,
+not opened: `/api/operate*` and `/api/sessions*` answer `503`,
+`/api/disclosure/*` and `/api/asm/*` are not mounted (`404`), and
+`/ws/agent` refuses the handshake (HTTP `403`).
+
+A WebSocket client proves it knows the key in one of two ways:
+
+- **In the handshake**, for scripted clients: the `X-API-Key` header or
+  an `api_key` query parameter. A wrong key is refused before the socket
+  is accepted, which a client sees as HTTP `403`. Prefer the header: uvicorn and
+  most reverse proxies write the query string to their access logs.
+- **In the first message**, for browsers, which cannot set headers on a
+  WebSocket and should not put a key in a URL that gets logged:
+
+  ```json
+  {"type": "auth", "api_key": "<CLEARWING_WEB_API_KEY>"}
+  ```
+
+  The server replies `{"type": "authenticated"}`. Any other first
+  message, a wrong key, or 10 seconds of silence closes the socket with
+  code `1008`. No agent is created and no events are sent before that.
+
+The bundled page asks for the key in its own field, keeps it only in that
+field, and always uses the first-message form.
+
+### Prometheus
+
+`GET /api/metrics/prometheus` returns the text exposition format
+(`text/plain; version=0.0.4`). With OTLP export configured it serves the
+metrics collected from the `EventBus`; otherwise it serves the token, cost
+and tool-call totals that `/api/metrics` reports.
 
 ### Lifecycle
 
-1. **Accept.** Client opens the WebSocket. The server calls
-   `websocket.accept()` and subscribes handlers to the 14 `EventBus`
-   event types listed in [Server → client events](#server--client-events).
+1. **Accept.** Client opens the WebSocket and authenticates. The server
+   subscribes handlers to the `EventBus` event types listed in
+   [Server → client events](#server--client-events).
 2. **Start.** Client sends a `start` frame to create an agent and a
    session id. Server replies with a `started` frame.
 3. **Stream.** Client sends `message` and `approve` frames; server
@@ -94,8 +142,8 @@ from the bus — `started`, the streaming `agent_message` reply, and
 the inline `error` frame. Their shapes are documented under
 [Inline server frames](#inline-server-frames).
 
-Payload serialization rules (`clearwing/ui/web/app.py` lines
-303–317):
+Payload serialization rules (see `agent_websocket` in
+`clearwing/ui/web/app.py`):
 
 - `dict`, `list`, `str`, `int`, `float`, `bool`, `None` → passed
   through unchanged.

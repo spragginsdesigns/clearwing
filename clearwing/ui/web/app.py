@@ -11,7 +11,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 import clearwing.data.memory as memory_data
@@ -24,6 +24,10 @@ from clearwing.observability import MetricsCollector
 from clearwing.observability.integration import ObservabilityIntegration
 
 logger = logging.getLogger(__name__)
+
+# How long an accepted WebSocket may stay silent before it must have sent its
+# ``auth`` message. Bounds the time an unauthenticated socket can be held open.
+WS_AUTH_TIMEOUT_SECONDS = 10.0
 
 
 def _make_session_store():
@@ -70,17 +74,61 @@ def create_app():
 
     _api_key = os.environ.get("CLEARWING_WEB_API_KEY")
 
+    def _key_matches(provided: object) -> bool:
+        """Constant-time comparison of a caller-supplied value with the API key.
+
+        Compares UTF-8 bytes because ``hmac.compare_digest`` raises on
+        non-ASCII ``str`` input, which a caller fully controls.
+        """
+        if not _api_key or not isinstance(provided, str):
+            return False
+        return hmac.compare_digest(provided.encode("utf-8"), _api_key.encode("utf-8"))
+
     def require_api_key(x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> None:
         if not _api_key:
-            # Should be unreachable because routes are not mounted without a key,
-            # but keep a defensive fallback.
+            # /api/sessions* is mounted even without a key, so it must fail closed
+            # here. The other protected routes are not mounted at all.
             raise HTTPException(status_code=503, detail="API key not configured")
-        if x_api_key is None or not hmac.compare_digest(x_api_key, _api_key):
+        if not _key_matches(x_api_key):
             raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
-    def _ws_authorized(websocket: WebSocket) -> bool:
-        provided = websocket.headers.get("x-api-key") or websocket.query_params.get("api_key")
-        return bool(_api_key and provided is not None and hmac.compare_digest(provided, _api_key))
+    async def _ws_authenticate(websocket: WebSocket) -> bool:
+        """Accept the socket only for a caller that knows the API key.
+
+        Scripted clients send the key in the handshake (``X-API-Key`` header
+        or ``api_key`` query parameter) and are refused before the socket is
+        accepted. A browser cannot set headers on a WebSocket, and a key in
+        the URL ends up in access logs, so the web UI sends the key as its
+        first message instead: ``{"type": "auth", "api_key": "..."}``.
+        """
+        handshake_key = websocket.headers.get("x-api-key") or websocket.query_params.get("api_key")
+        if handshake_key is not None:
+            if not _key_matches(handshake_key):
+                await websocket.close(code=1008)
+                return False
+            await websocket.accept()
+            return True
+
+        await websocket.accept()
+        try:
+            first_message = await asyncio.wait_for(
+                websocket.receive_json(), timeout=WS_AUTH_TIMEOUT_SECONDS
+            )
+        except WebSocketDisconnect:
+            return False
+        except (asyncio.TimeoutError, ValueError, KeyError, RecursionError):
+            # Silence, malformed JSON, a binary frame (Starlette raises KeyError)
+            # or absurdly nested JSON: none of them is a valid auth message.
+            first_message = None
+        if (
+            isinstance(first_message, dict)
+            and first_message.get("type") == "auth"
+            and _key_matches(first_message.get("api_key"))
+        ):
+            await websocket.send_json({"type": "authenticated"})
+            return True
+        await websocket.close(code=1008)
+        return False
 
     # Serve the single-page frontend
     _static_dir = Path(__file__).parent / "static"
@@ -94,6 +142,23 @@ def create_app():
     # In-memory session registry
     _sessions: dict[str, dict[str, Any]] = {}
 
+    def _current_metrics() -> MetricsCollector:
+        """The metrics to expose to Prometheus.
+
+        With OTLP export configured, the EventBus feeds one long-lived
+        collector. Otherwise nothing does, so report the totals the
+        process-wide CostTracker keeps in either case.
+        """
+        if _obs is not None:
+            return _obs.metrics
+        summary = _make_cost_tracker().get_summary()
+        metrics = MetricsCollector()
+        metrics.increment("input_tokens_total", summary.input_tokens)
+        metrics.increment("output_tokens_total", summary.output_tokens)
+        metrics.increment("tool_calls_total", summary.tool_calls)
+        metrics.set_gauge("total_cost_usd", summary.total_cost_usd)
+        return metrics
+
     # ---------------------------------------------------------------
     # REST endpoints
     # ---------------------------------------------------------------
@@ -102,7 +167,7 @@ def create_app():
     async def health():
         return {"status": "ok", "service": "clearwing"}
 
-    @app.get("/api/sessions")
+    @app.get("/api/sessions", dependencies=[Depends(require_api_key)])
     async def list_sessions():
         """List all known sessions."""
         store = _make_session_store()
@@ -120,7 +185,7 @@ def create_app():
             for s in sessions
         ]
 
-    @app.get("/api/sessions/{session_id}")
+    @app.get("/api/sessions/{session_id}", dependencies=[Depends(require_api_key)])
     async def get_session(session_id: str):
         """Get details for a specific session."""
         store = _make_session_store()
@@ -160,17 +225,17 @@ def create_app():
     @app.get("/api/metrics/prometheus")
     async def get_prometheus_metrics():
         """Get metrics in Prometheus exposition format."""
-        collector = MetricsCollector()
-        return JSONResponse(
-            content=collector.format_prometheus(),
-            media_type="text/plain",
+        # The format requires a newline after the last sample.
+        return PlainTextResponse(
+            _current_metrics().format_prometheus() + "\n",
+            media_type="text/plain; version=0.0.4",
         )
 
     if not _api_key:
         logger.error(
-            "CLEARWING_WEB_API_KEY is not set; refusing to mount /api/operate* "
-            "and /ws/agent. Set the environment variable and restart to enable "
-            "the operator endpoints."
+            "CLEARWING_WEB_API_KEY is not set; refusing to serve /api/operate*, "
+            "/api/sessions*, /api/disclosure*, /api/asm* and /ws/agent. Set the "
+            "environment variable and restart to enable them."
         )
 
         @app.post("/api/operate")
@@ -268,7 +333,7 @@ def create_app():
     # Disclosure REST endpoints
     # ---------------------------------------------------------------
 
-    @app.get("/api/disclosure/queue")
+    @app.get("/api/disclosure/queue", dependencies=[Depends(require_api_key)])
     async def disclosure_queue(state: str | None = None, repo: str | None = None):
         from clearwing.sourcehunt.disclosure_db import DisclosureDB
 
@@ -278,7 +343,7 @@ def create_app():
         finally:
             db.close()
 
-    @app.post("/api/disclosure/{finding_id}/validate")
+    @app.post("/api/disclosure/{finding_id}/validate", dependencies=[Depends(require_api_key)])
     async def disclosure_validate(finding_id: str, body: dict):
         from clearwing.sourcehunt.disclosure_db import DisclosureDB
         from clearwing.sourcehunt.disclosure_workflow import DisclosureWorkflow
@@ -293,7 +358,7 @@ def create_app():
         finally:
             db.close()
 
-    @app.post("/api/disclosure/{finding_id}/reject")
+    @app.post("/api/disclosure/{finding_id}/reject", dependencies=[Depends(require_api_key)])
     async def disclosure_reject(finding_id: str, body: dict):
         from clearwing.sourcehunt.disclosure_db import DisclosureDB
         from clearwing.sourcehunt.disclosure_workflow import DisclosureWorkflow
@@ -308,7 +373,7 @@ def create_app():
         finally:
             db.close()
 
-    @app.post("/api/disclosure/{finding_id}/send")
+    @app.post("/api/disclosure/{finding_id}/send", dependencies=[Depends(require_api_key)])
     async def disclosure_send(finding_id: str, body: dict):
         from clearwing.sourcehunt.disclosure_db import DisclosureDB
         from clearwing.sourcehunt.disclosure_workflow import DisclosureWorkflow
@@ -327,7 +392,7 @@ def create_app():
         finally:
             db.close()
 
-    @app.get("/api/disclosure/status")
+    @app.get("/api/disclosure/status", dependencies=[Depends(require_api_key)])
     async def disclosure_status():
         from clearwing.sourcehunt.disclosure_db import DisclosureDB
         from clearwing.sourcehunt.disclosure_workflow import DisclosureWorkflow
@@ -339,7 +404,7 @@ def create_app():
         finally:
             db.close()
 
-    @app.get("/api/asm/scopes")
+    @app.get("/api/asm/scopes", dependencies=[Depends(require_api_key)])
     async def asm_scopes():
         """List ASM scopes with an asset count each."""
         from clearwing.asm.assets import AssetStore
@@ -357,7 +422,7 @@ def create_app():
         finally:
             store.close()
 
-    @app.get("/api/asm/scopes/{scope}/assets")
+    @app.get("/api/asm/scopes/{scope}/assets", dependencies=[Depends(require_api_key)])
     async def asm_assets(scope: str, asset_type: str | None = None):
         """List the assets in a scope (optionally filtered by type)."""
         from clearwing.asm.assets import AssetStore
@@ -384,6 +449,9 @@ def create_app():
         """WebSocket endpoint for interactive agent sessions.
 
         Protocol:
+        - Client sends: {"type": "auth", "api_key": "..."} first, unless the key
+          was already supplied in the handshake (see ``_ws_authenticate``)
+        - Server sends: {"type": "authenticated"} in reply to a valid ``auth``
         - Client sends: {"type": "start", "target": "10.0.0.1", "model": "..."}
         - Client sends: {"type": "message", "content": "scan ports"}
         - Client sends: {"type": "approve", "approved": true}
@@ -396,10 +464,8 @@ def create_app():
         - Server sends: {"type": "error", "message": "..."}
         - Server sends: {"type": "complete"}
         """
-        if not _ws_authorized(websocket):
-            await websocket.close(code=1008)
+        if not await _ws_authenticate(websocket):
             return
-        await websocket.accept()
 
         message_queue: asyncio.Queue = asyncio.Queue()
 
