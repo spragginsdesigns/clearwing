@@ -20,6 +20,22 @@
   header .status { font-size: 12px; color: var(--dim); }
   header .status.connected { color: var(--green); }
 
+  header input { padding: 4px 8px; background: var(--bg); color: var(--text);
+                 border: 1px solid var(--border); border-radius: 6px; }
+  header label { font-size: 12px; color: var(--dim); margin-left: auto; }
+  header button, #proof-bar button { padding: 4px 12px; background: transparent; color: var(--dim);
+                  border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+  header button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+
+  /* Beats the display rules below, so `hidden` works on flex containers. */
+  [hidden] { display: none !important; }
+  #session-view, #proof-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #session-view { overflow-y: auto; }
+  #proof-bar { padding: 12px 20px; display: flex; align-items: center; gap: 12px; font-size: 13px; }
+  #proof-bar select { padding: 6px; background: var(--surface); color: var(--text);
+                      border: 1px solid var(--border); border-radius: 6px; }
+  #proof-frame { flex: 1; width: 100%; border: 0; }
+
   #setup { padding: 20px; max-width: 500px; margin: 40px auto; }
   #setup label { display: block; color: var(--dim); font-size: 12px;
                  margin-top: 12px; margin-bottom: 4px; }
@@ -82,12 +98,15 @@
   <h1>Clearwing</h1>
   <span id="conn-status" class="status">Disconnected</span>
   <span id="session-info" class="status"></span>
+  <button id="tab-session" aria-pressed="true" onclick="showView('session')">Session</button>
+  <button id="tab-proof" aria-pressed="false" onclick="showView('proof')">Proof explorer</button>
+  <label for="web-api-key">Web UI API key (the server's CLEARWING_WEB_API_KEY)</label>
+  <input id="web-api-key" type="password" autocomplete="off">
 </header>
 
+<div id="session-view">
 <div id="setup">
   <h2 style="color:var(--text);margin-bottom:8px;">Start Session</h2>
-  <label for="web-api-key">Web UI API Key (the server's CLEARWING_WEB_API_KEY)</label>
-  <input id="web-api-key" type="password" autocomplete="off">
   <label>Target (IP / hostname / CIDR)</label>
   <input id="target" placeholder="e.g. 192.168.1.0/24">
   <label>Model</label>
@@ -109,6 +128,19 @@
            onkeydown="if(event.key==='Enter')sendMessage()">
     <button onclick="sendMessage()">Send</button>
   </div>
+</div>
+</div>
+
+<div id="proof-view" hidden>
+  <div id="proof-bar">
+    <label for="proof-session">Proof session</label>
+    <select id="proof-session" onchange="loadProofSession()"></select>
+    <button onclick="loadProofSessions()">Refresh</button>
+    <span id="proof-status" role="status"></span>
+  </div>
+  <!-- Session data comes from scanned code. The sandbox gives the page its own
+       origin, so even a script injected there could not read the API key. -->
+  <iframe id="proof-frame" title="Proof explorer" sandbox="allow-scripts"></iframe>
 </div>
 
 <footer>
@@ -313,6 +345,62 @@ function startSession() {
         break;
     }
   };
+}
+
+function showView(name) {
+  for (const view of ['session', 'proof']) {
+    document.getElementById(`${view}-view`).hidden = view !== name;
+    document.getElementById(`tab-${view}`).setAttribute('aria-pressed', String(view === name));
+  }
+  if (name === 'proof') loadProofSessions();
+}
+
+async function proofRequest(path) {
+  const key = document.getElementById('web-api-key').value;
+  const response = await fetch('/api/proof/sessions' + path, {headers: {'X-API-Key': key}});
+  if (response.status === 401) throw new Error('The server rejected the Web UI API key.');
+  if (!response.ok) throw new Error(`The server answered ${response.status}.`);
+  return response;
+}
+
+async function loadProofSessions() {
+  const picker = document.getElementById('proof-session');
+  const status = document.getElementById('proof-status');
+  const previous = picker.value;
+  status.textContent = 'Loading...';
+  try {
+    const sessions = await (await proofRequest('')).json();
+    picker.textContent = '';
+    sessions.forEach(session => {
+      picker.add(new Option(`${session.session_id} (${session.status})`, session.session_id));
+    });
+    if (sessions.some(session => session.session_id === previous)) picker.value = previous;
+    await loadProofSession();
+  } catch (error) {
+    status.textContent = `Could not list proof sessions. ${error.message}`;
+  }
+}
+
+async function loadProofSession() {
+  const id = document.getElementById('proof-session').value;
+  const status = document.getElementById('proof-status');
+  const frame = document.getElementById('proof-frame');
+  frame.srcdoc = '';
+  if (!id) {
+    status.textContent = 'The server has no proof sessions.';
+    return;
+  }
+  status.textContent = 'Loading...';
+  let page = '', message = '';
+  try {
+    page = await (await proofRequest(`/${encodeURIComponent(id)}/page`)).text();
+  } catch (error) {
+    message = `Could not open ${id}. ${error.message}`;
+  }
+  // The user may have picked another session while this one was loading.
+  if (document.getElementById('proof-session').value !== id) return;
+  frame.srcdoc = page;
+  status.textContent = message;
 }
 
 function sendMessage() {

@@ -1,0 +1,2 @@
+# Artifacts are stored under their SHA-256, so line-ending conversion would break them.
+session/** -text

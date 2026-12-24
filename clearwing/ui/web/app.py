@@ -11,7 +11,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 import clearwing.data.memory as memory_data
@@ -432,6 +432,33 @@ def create_app():
             return [a.to_dict() for a in store.known_assets(scope, asset_type)]
         finally:
             store.close()
+
+    @app.get("/api/proof/sessions", dependencies=[Depends(require_api_key)])
+    def proof_sessions():
+        """List the proof sessions under the proof sessions directory."""
+        from clearwing.ui import proof_explorer
+
+        return proof_explorer.list_sessions(proof_explorer.sessions_root())
+
+    @app.get("/api/proof/sessions/{session_id}/graph", dependencies=[Depends(require_api_key)])
+    def proof_session_graph(session_id: str):
+        """Return the obligation graph of one proof session. Read-only."""
+        from clearwing.ui import proof_explorer
+
+        try:
+            session_dir = proof_explorer.resolve_session(proof_explorer.sessions_root(), session_id)
+            return proof_explorer.build_graph(session_dir)
+        except proof_explorer.ProofSessionError as exc:
+            # The reason holds server paths, so it goes to the log, not the client.
+            logger.warning("Proof session %r not served: %s", session_id, exc)
+            raise HTTPException(status_code=404, detail="Proof session not found") from exc
+
+    @app.get("/api/proof/sessions/{session_id}/page", dependencies=[Depends(require_api_key)])
+    def proof_session_page(session_id: str):
+        """Return the page `clearwing visualize --proof` writes, for the web UI's tab."""
+        from clearwing.ui import proof_explorer
+
+        return HTMLResponse(proof_explorer.render_html(proof_session_graph(session_id)))
 
     @app.get("/api/operate/{session_id}", dependencies=[Depends(require_api_key)])
     async def get_operator_status(session_id: str):

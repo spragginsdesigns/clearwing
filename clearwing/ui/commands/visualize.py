@@ -1,20 +1,29 @@
-"""Visualize callgraph in browser."""
+"""Visualize a callgraph or a proof session in the browser."""
 
-import json
+import sys
 import tempfile
 import webbrowser
 from pathlib import Path
 
+from ..html_embed import json_for_script
+
 
 def add_parser(subparsers):
     parser = subparsers.add_parser(
-        "visualize", help="Open interactive callgraph visualization in browser"
+        "visualize",
+        help="Open an interactive callgraph or proof-session visualization in browser",
     )
     parser.add_argument(
         "path",
+        nargs="?",
         help="Path to repository OR checkpoint.json file",
     )
-    parser.add_argument("--output", help="Output HTML file path (default: temp file)")
+    parser.add_argument(
+        "--proof",
+        metavar="SESSION_DIR",
+        help="Render the proof explorer for a proof session directory instead of a callgraph",
+    )
+    parser.add_argument("-o", "--output", help="Output HTML file path (default: temp file)")
     parser.add_argument("--no-open", action="store_true", help="Do not open in browser")
     parser.add_argument(
         "--max-nodes",
@@ -27,6 +36,14 @@ def add_parser(subparsers):
 
 def handle(cli, args):
     """Build callgraph from repo or load from checkpoint, render in browser."""
+    if args.proof:
+        html = _render_proof_session(cli, args.proof)
+        _write_and_open(cli, html, args)
+        return
+    if not args.path:
+        cli.console.print("[red]Give a repository path, or --proof SESSION_DIR[/red]")
+        sys.exit(2)
+
     from ...sourcehunt.callgraph import CallGraph, CallGraphBuilder
 
     target = Path(args.path).resolve()
@@ -65,7 +82,26 @@ def handle(cli, args):
     )
 
     html = _render_html(cg, max_nodes=args.max_nodes)
+    _write_and_open(cli, html, args)
 
+
+def _render_proof_session(cli, session_dir: str) -> str:
+    """Render the proof explorer page, or exit non-zero if the session is unusable."""
+    from ..proof_explorer import ProofSessionError, build_graph, render_html
+
+    try:
+        document = build_graph(session_dir)
+    except ProofSessionError as exc:
+        cli.console.print(f"[red]{exc}[/red]")
+        sys.exit(1)
+    cli.console.print(
+        f"[green]Proof session:[/green] {len(document['candidates'])} candidates, "
+        f"{sum(len(item['nodes']) for item in document['candidates'])} obligations"
+    )
+    return render_html(document)
+
+
+def _write_and_open(cli, html: str, args) -> None:
     if args.output:
         output_path = Path(args.output)
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -157,8 +193,8 @@ def _render_html(cg, max_nodes: int = 500) -> str:
         if max_nodes and next_id >= max_nodes:
             break
 
-    nodes_json = _json_for_script(nodes)
-    edges_json = _json_for_script(edges)
+    nodes_json = json_for_script(nodes)
+    edges_json = json_for_script(edges)
     truncated = max_nodes and next_id >= max_nodes
 
     return f"""\
@@ -214,15 +250,3 @@ document.getElementById('filter').addEventListener('input', function(e) {{
 </script>
 </body>
 </html>"""
-
-
-def _json_for_script(value: object) -> str:
-    """Serialize JSON without allowing data to terminate the script element."""
-    return (
-        json.dumps(value)
-        .replace("&", "\\u0026")
-        .replace("<", "\\u003c")
-        .replace(">", "\\u003e")
-        .replace("\u2028", "\\u2028")
-        .replace("\u2029", "\\u2029")
-    )
