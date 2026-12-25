@@ -110,6 +110,7 @@ class HunterSandbox:
         # "enhanced" isolation. Preserved as the exact name so spawn() honors
         # e.g. "kata-runtime" instead of silently falling back to plain runc.
         self.gvisor_runtime = gvisor_runtime
+        self._enhanced_runtime = gvisor_runtime or "runsc"
         self.backend = (
             backend
             if backend is not None
@@ -117,7 +118,7 @@ class HunterSandbox:
                 self._get_client,
                 process=subprocess,
                 temporary_directory=tempfile.TemporaryDirectory,
-                enhanced_runtime=gvisor_runtime or "runsc",
+                enhanced_runtime=self._enhanced_runtime,
             )
         )
         self._environment_ref: str | None = None
@@ -347,9 +348,18 @@ class HunterSandbox:
                 can then modify source, recompile, and use git diff.
             cpus: CPU limit. ``None`` uses the manager default, while 0
                 explicitly disables the limit. Passed to SandboxConfig.
+            runtime: Ask for enhanced isolation. ``None`` uses the manager's
+                ``gvisor_runtime``, so a caller cannot drop it by forgetting it.
 
         Returns a SandboxInstance ready for exec/write/read.
         """
+        runtime = runtime or self.gvisor_runtime
+        if runtime and runtime != self._enhanced_runtime:
+            # The backend was built for one runtime and would start that one.
+            raise ValueError(
+                f"this sandbox manager runs {self._enhanced_runtime!r}, not {runtime!r}; "
+                f"create it with HunterSandbox(gvisor_runtime={runtime!r})"
+            )
         if self._environment_ref is None:
             self.prepare_environment()
 

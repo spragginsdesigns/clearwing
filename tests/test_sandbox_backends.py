@@ -15,6 +15,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from clearwing.agent.tools.hunt.sandbox import HunterContext
 from clearwing.sandbox.backend import (
     DockerSandboxBackend,
     SandboxBackend,
@@ -24,13 +25,19 @@ from clearwing.sandbox.backend import (
     SandboxRunConfig,
     sandbox_backend_from_env,
 )
-from clearwing.sandbox.container import ExecResult
+from clearwing.sandbox.container import ExecResult, SandboxContainer
 from clearwing.sandbox.hunter_sandbox import HunterSandbox
 from clearwing.sandbox.rpc_backend import (
     JsonRpcConnection,
     SandboxRpcError,
     SocketSandboxBackend,
 )
+from clearwing.sourcehunt.elaboration import ElaborationAgent
+from clearwing.sourcehunt.exploiter import AgenticExploiter
+from clearwing.sourcehunt.harness_generator import HarnessGenerator
+from clearwing.sourcehunt.nday_builder import NdayBuilder
+from clearwing.sourcehunt.proof import ProofFlowRunner, ProofRunConfig
+from clearwing.sourcehunt.stability import StabilityVerifier
 
 
 class _RpcPeer:
@@ -439,6 +446,63 @@ def test_hunter_sandbox_threads_gvisor_runtime_to_backend(tmp_path: Path, monkey
     assert isinstance(manager.backend, DockerSandboxBackend)
     assert manager.backend._enhanced_runtime == "kata-runtime"
     assert manager.gvisor_runtime == "kata-runtime"
+
+
+@pytest.fixture
+def started_runtimes(monkeypatch) -> list[str | None]:
+    """The Docker runtime of every container started, without a Docker daemon."""
+    started: list[str | None] = []
+    monkeypatch.delenv("CLEARWING_SANDBOX_ENDPOINT", raising=False)
+    monkeypatch.delenv("CLEARWING_SANDBOX_BACKEND", raising=False)
+    for name, replacement in {
+        "ensure_environment": lambda self, spec, on_output=None: SandboxEnvironment("i", True),
+        "available_cpus": lambda self: (4.0, "test"),
+        "_host_user": lambda self: None,
+    }.items():
+        monkeypatch.setattr(DockerSandboxBackend, name, replacement)
+    monkeypatch.setattr(SandboxContainer, "start", lambda self: started.append(self.config.runtime))
+    monkeypatch.setattr(SandboxContainer, "copy_tree_into", MagicMock())
+    monkeypatch.setattr(SandboxContainer, "exec", MagicMock(return_value=ExecResult(0, "", "", 0)))
+    return started
+
+
+@pytest.mark.parametrize(
+    "start_sandbox",
+    [
+        lambda manager: AgenticExploiter(None, manager)._spawn_sandbox(),
+        lambda manager: ElaborationAgent(None, manager)._spawn_sandbox(),
+        lambda manager: HarnessGenerator(None, manager)._spawn_sandbox(),
+        lambda manager: StabilityVerifier(manager)._run_in_container({"id": "f"}, 0, 0),
+        lambda manager: NdayBuilder(manager)._spawn_sandbox(),
+        lambda manager: HunterContext(
+            repo_path="/workspace", sandbox_manager=manager
+        ).get_sandbox_for_variant(["msan"]),
+    ],
+    ids=["exploiter", "elaboration", "harness", "stability", "nday", "hunt-variant"],
+)
+def test_every_stage_runs_under_the_managers_runtime(tmp_path, started_runtimes, start_sandbox):
+    # None of these callers passes a runtime, so spawn() has to supply it.
+    start_sandbox(HunterSandbox(repo_path=str(tmp_path), gvisor_runtime="kata-runtime"))
+
+    assert started_runtimes == ["kata-runtime"]
+
+
+def test_proof_sandbox_runs_under_the_configured_runtime(tmp_path, started_runtimes):
+    config = ProofRunConfig(output_dir=str(tmp_path), gvisor_runtime="kata-runtime")
+    ProofFlowRunner(repo_url="test", config=config)._build_sandbox_runner(str(tmp_path), ["c"])
+
+    assert started_runtimes == ["kata-runtime"]
+
+
+def test_spawn_runtime_argument(tmp_path, started_runtimes):
+    manager = HunterSandbox(repo_path=str(tmp_path))
+    manager.spawn()
+    manager.spawn(runtime="runsc")
+    assert started_runtimes == [None, "runsc"]
+
+    # The backend would start runsc here, so do not pretend it started kata.
+    with pytest.raises(ValueError, match="gvisor_runtime='kata-runtime'"):
+        manager.spawn(runtime="kata-runtime")
 
 
 class _HangingBuildProcess:
