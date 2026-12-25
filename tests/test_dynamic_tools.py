@@ -249,6 +249,7 @@ class TestSecurityHardening:
         assert "--network=none" in argv
         assert "--cap-drop=ALL" in argv
         assert "--security-opt=no-new-privileges" in argv
+        assert any(arg.startswith("--security-opt=seccomp=") for arg in argv)
         assert "--memory=512m" in argv
         assert "--pids-limit=128" in argv
         # The tool dir is mounted read-only and the file executed from /tool
@@ -270,16 +271,21 @@ class TestSecurityHardening:
                     "description": "d",
                     "parameters": [{"name": "name", "type": "str"}],
                     "python_code": (
+                        "try:\n"
+                        "    socket.socket(socket.AF_ALG, socket.SOCK_SEQPACKET)\n"
+                        "    blocked = False\n"
+                        "except PermissionError:\n"
+                        "    blocked = True\n"
                         "status = open('/proc/self/status').read()\n"
                         "echo = subprocess.run(['echo', name], capture_output=True, text=True)\n"
-                        "return [echo.stdout, 'NoNewPrivs:\\t1' in status]"
+                        "return [echo.stdout, 'NoNewPrivs:\\t1' in status, blocked]"
                     ),
                 }
             )
         finally:
             os.umask(old_umask)
         out = json.loads(_CUSTOM_TOOL_REGISTRY["test_greeting"].invoke({"name": "hi"}))
-        assert out == ["hi\n", True]
+        assert out == ["hi\n", True, True]
 
     def test_no_host_python_execution_path_in_module(self):
         # The maintainer-flagged `subprocess.run([sys.executable, "-I", ...])`

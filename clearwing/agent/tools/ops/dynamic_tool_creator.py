@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 from clearwing.agent.tooling import interrupt, tool
+from clearwing.sandbox.seccomp_profiles import write_seccomp_profile
 
 _CUSTOM_TOOL_REGISTRY: dict = {}
 
@@ -71,10 +72,17 @@ def _run_sandboxed(file_path: Path, kwargs: dict) -> str:
     """Execute a generated tool file inside a network-isolated Docker container.
 
     The tool's temp directory is mounted read-only at /tool, the container has
-    no network, all capabilities dropped, no-new-privileges, and memory/pid
-    limits. If Docker is unavailable the call fails closed - there is
-    deliberately no host-interpreter fallback.
+    no network, all capabilities dropped, no-new-privileges, the sourcehunt
+    seccomp profile, and memory/pid limits. If Docker is unavailable the call
+    fails closed - there is deliberately no host-interpreter fallback.
     """
+    with tempfile.TemporaryDirectory(prefix="clearwing_seccomp_") as profile_dir:
+        # The docker CLI reads the profile from a file, unlike the API.
+        profile = write_seccomp_profile("hunter", Path(profile_dir) / "seccomp.json")
+        return _docker_run(file_path, kwargs, profile)
+
+
+def _docker_run(file_path: Path, kwargs: dict, seccomp_profile: str) -> str:
     argv = [
         "docker",
         "run",
@@ -83,6 +91,7 @@ def _run_sandboxed(file_path: Path, kwargs: dict) -> str:
         "--network=none",
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",
+        f"--security-opt=seccomp={seccomp_profile}",
         "--memory=512m",
         "--pids-limit=128",
         "-v",
