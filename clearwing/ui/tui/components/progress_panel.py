@@ -9,6 +9,18 @@ from rich.text import Text
 from textual.reactive import reactive
 from textual.widgets import Static
 
+from .tool_renderers import plain_text
+
+
+def payload_to_dict(payload: Any) -> dict:
+    """Return an event payload as a dict without its None values, so defaults apply."""
+    if not isinstance(payload, dict):
+        try:
+            payload = asdict(payload)
+        except TypeError:  # neither a dict nor a dataclass
+            return {}
+    return {key: value for key, value in payload.items() if value is not None}
+
 
 class ProgressPanel(Static):
     """Compact progress display for campaigns, hunts, benchmarks, and evals."""
@@ -32,32 +44,24 @@ class ProgressPanel(Static):
     _benchmark: reactive[dict | None] = reactive(None)
     _eval: reactive[dict | None] = reactive(None)
 
-    def _payload_to_dict(self, payload: Any) -> dict:
-        if isinstance(payload, dict):
-            return payload
-        try:
-            return asdict(payload)
-        except Exception:
-            return {}
-
     def update_campaign(self, payload: Any) -> None:
-        self._campaign = self._payload_to_dict(payload)
+        self._campaign = payload_to_dict(payload)
         self._refresh_visibility()
 
     def update_sourcehunt(self, payload: Any) -> None:
-        self._sourcehunt = self._payload_to_dict(payload)
+        self._sourcehunt = payload_to_dict(payload)
         self._refresh_visibility()
 
     def update_hunt(self, payload: Any) -> None:
-        self._hunt = self._payload_to_dict(payload)
+        self._hunt = payload_to_dict(payload)
         self._refresh_visibility()
 
     def update_benchmark(self, payload: Any) -> None:
-        self._benchmark = self._payload_to_dict(payload)
+        self._benchmark = payload_to_dict(payload)
         self._refresh_visibility()
 
     def update_eval(self, payload: Any) -> None:
-        self._eval = self._payload_to_dict(payload)
+        self._eval = payload_to_dict(payload)
         self._refresh_visibility()
 
     def _refresh_visibility(self) -> None:
@@ -66,7 +70,8 @@ class ProgressPanel(Static):
             self.add_class("has-content")
         else:
             self.remove_class("has-content")
-        self.refresh()
+        # A new operation adds a line, so the panel's height has to be measured again.
+        self.refresh(layout=True)
 
     def render(self) -> Text:
         lines: list[str] = []
@@ -127,4 +132,4 @@ class ProgressPanel(Static):
 
         if not lines:
             return Text("")
-        return Text("\n".join(lines), style="dim cyan")
+        return Text(plain_text("\n".join(lines)), style="dim cyan")

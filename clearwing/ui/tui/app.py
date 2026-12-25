@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import threading
 
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -14,8 +13,9 @@ from clearwing.core.events import EventBus, EventType
 
 from .components.activity_feed import ActivityFeed
 from .components.input_bar import InputBar
-from .components.progress_panel import ProgressPanel
+from .components.progress_panel import ProgressPanel, payload_to_dict
 from .components.status_bar import StatusBar
+from .components.tool_renderers import plain_text
 from .screens.help_screen import HelpScreen
 from .screens.quit_screen import QuitScreen
 
@@ -82,8 +82,6 @@ class ClearwingApp(App):
 
     def on_mount(self) -> None:
         """Subscribe to EventBus events and start the agent loop."""
-        self._bus_mounted = True
-        self._app_thread_id = threading.get_ident()
         self.query_one(InputBar).focus()
 
         # Create the agent graph and start the background loop
@@ -124,7 +122,6 @@ class ClearwingApp(App):
 
     def on_unmount(self) -> None:
         """Unsubscribe from EventBus before the app tears down."""
-        self._bus_mounted = False
         bus = EventBus()
         bus.unsubscribe(EventType.MESSAGE, self._on_bus_message)
         bus.unsubscribe(EventType.TOOL_START, self._on_bus_tool_start)
@@ -143,67 +140,75 @@ class ClearwingApp(App):
         bus.unsubscribe(EventType.FINDING_RECORDED, self._on_bus_finding_recorded)
 
     # ------------------------------------------------------------------
-    # Event handlers — bridge from background threads into the TUI
+    # Event handlers — bridge from the emitting thread into the TUI
     # ------------------------------------------------------------------
 
-    def _safe_call_from_thread(self, callback, data):
-        if not getattr(self, "_bus_mounted", False):
-            return
+    def _post_to_app(self, callback, data):
+        """Queue *callback* on the app's message queue, from any thread.
+
+        The agent loop emits on the app's own thread and tools emit on worker
+        threads. ``call_from_thread`` refuses the first; ``call_later`` accepts
+        both and keeps the order in which events were emitted.
+        """
         try:
-            self.call_from_thread(callback, data)
-        except RuntimeError:
-            pass
+            queued = self.call_later(self._run_bus_handler, callback, data)
+        except RuntimeError:  # the event loop closed while the app was exiting
+            queued = False
+        if not queued:
+            logger.debug("TUI is closed, dropped an event for %s", callback.__name__)
+
+    def _run_bus_handler(self, callback, data):
+        # The emitter has moved on, so nothing above us catches this: Textual
+        # would close the whole app over one malformed event.
+        try:
+            callback(data)
+        except Exception:
+            logger.exception("TUI could not show an event in %s", callback.__name__)
 
     def _on_bus_message(self, data):
-        self._safe_call_from_thread(self._handle_message, data)
+        self._post_to_app(self._handle_message, data)
 
     def _on_bus_tool_start(self, data):
-        self._safe_call_from_thread(self._handle_tool_start, data)
+        self._post_to_app(self._handle_tool_start, data)
 
     def _on_bus_tool_result(self, data):
-        self._safe_call_from_thread(self._handle_tool_result, data)
+        self._post_to_app(self._handle_tool_result, data)
 
     def _on_bus_flag_found(self, data):
-        self._safe_call_from_thread(self._handle_flag_found, data)
+        self._post_to_app(self._handle_flag_found, data)
 
     def _on_bus_cost_update(self, data):
-        # The agent loop records its model calls on the app's own thread,
-        # where call_from_thread refuses to run.
-        if getattr(self, "_app_thread_id", None) == threading.get_ident():
-            if getattr(self, "_bus_mounted", False):
-                self._handle_cost_update(data)
-            return
-        self._safe_call_from_thread(self._handle_cost_update, data)
+        self._post_to_app(self._handle_cost_update, data)
 
     def _on_bus_error(self, data):
-        self._safe_call_from_thread(self._handle_error, data)
+        self._post_to_app(self._handle_error, data)
 
     def _on_bus_approval_needed(self, data):
-        self._safe_call_from_thread(self._handle_approval, data)
+        self._post_to_app(self._handle_approval, data)
 
     def _on_bus_campaign_progress(self, data):
-        self._safe_call_from_thread(self._handle_campaign_progress, data)
+        self._post_to_app(self._handle_campaign_progress, data)
 
     def _on_bus_sourcehunt_stage(self, data):
-        self._safe_call_from_thread(self._handle_sourcehunt_stage, data)
+        self._post_to_app(self._handle_sourcehunt_stage, data)
 
     def _on_bus_hunt_progress(self, data):
-        self._safe_call_from_thread(self._handle_hunt_progress, data)
+        self._post_to_app(self._handle_hunt_progress, data)
 
     def _on_bus_validation_result(self, data):
-        self._safe_call_from_thread(self._handle_validation_result, data)
+        self._post_to_app(self._handle_validation_result, data)
 
     def _on_bus_disclosure_update(self, data):
-        self._safe_call_from_thread(self._handle_disclosure_update, data)
+        self._post_to_app(self._handle_disclosure_update, data)
 
     def _on_bus_benchmark_progress(self, data):
-        self._safe_call_from_thread(self._handle_benchmark_progress, data)
+        self._post_to_app(self._handle_benchmark_progress, data)
 
     def _on_bus_eval_progress(self, data):
-        self._safe_call_from_thread(self._handle_eval_progress, data)
+        self._post_to_app(self._handle_eval_progress, data)
 
     def _on_bus_finding_recorded(self, data):
-        self._safe_call_from_thread(self._handle_finding_recorded, data)
+        self._post_to_app(self._handle_finding_recorded, data)
 
     # ------------------------------------------------------------------
     # Actual UI update methods (run on the Textual event loop thread)
@@ -211,30 +216,32 @@ class ClearwingApp(App):
 
     def _handle_message(self, data):
         feed = self.query_one(ActivityFeed)
-        msg_type = data.get("msg_type", "info") if isinstance(data, dict) else "info"
+        msg_type = data.get("type", "info") if isinstance(data, dict) else "info"
+        if msg_type == "agent":
+            return  # _agent_loop shows the full reply; this is its first 200 characters
         content = data.get("content", str(data)) if isinstance(data, dict) else str(data)
         feed.add_message(content, msg_type)
 
     def _handle_tool_start(self, data):
         feed = self.query_one(ActivityFeed)
-        tool_name = data.get("tool_name", "unknown") if isinstance(data, dict) else "unknown"
-        feed.add_tool_start(tool_name, data)
+        feed.add_tool_start(self._tool_name(data), payload_to_dict(data))
 
     def _handle_tool_result(self, data):
         feed = self.query_one(ActivityFeed)
-        tool_name = data.get("tool_name", "unknown") if isinstance(data, dict) else "unknown"
-        feed.add_tool_result(tool_name, data)
+        feed.add_tool_result(self._tool_name(data), payload_to_dict(data))
 
     def _handle_flag_found(self, data):
         feed = self.query_one(ActivityFeed)
-        flag = data.get("flag", str(data)) if isinstance(data, dict) else str(data)
-        context = data.get("context", "") if isinstance(data, dict) else ""
-        feed.add_flag(flag, context)
+        if not isinstance(data, dict):
+            data = {"flag": data}
+        # Flags in a model reply arrive one by one, flags in tool output as a list.
+        for found in data.get("flags") or [data]:
+            feed.add_flag(found.get("flag"), found.get("context"))
 
     def _handle_cost_update(self, data):
         bar = self.query_one(StatusBar)
         if isinstance(data, dict):
-            bar.update_cost(data.get("tokens", 0), data.get("cost_usd", 0.0))
+            bar.update_cost(data.get("tokens") or 0, data.get("cost_usd") or 0.0)
 
     def _handle_error(self, data):
         feed = self.query_one(ActivityFeed)
@@ -246,14 +253,10 @@ class ClearwingApp(App):
         prompt = data.get("prompt", str(data)) if isinstance(data, dict) else str(data)
         feed.add_message(f"APPROVAL NEEDED: {prompt}", "warning")
 
-    def _payload_dict(self, data) -> dict:
-        if isinstance(data, dict):
-            return data
-        try:
-            from dataclasses import asdict
-            return asdict(data)
-        except Exception:
-            return {}
+    def _tool_name(self, data) -> str:
+        # The agent runtime sends "tool", the sourcehunt hunter "tool_name".
+        d = payload_to_dict(data)
+        return plain_text(d.get("tool") or d.get("tool_name") or "unknown")
 
     def _handle_campaign_progress(self, data):
         self.query_one(ProgressPanel).update_campaign(data)
@@ -265,11 +268,11 @@ class ClearwingApp(App):
         self.query_one(ProgressPanel).update_hunt(data)
 
     def _handle_validation_result(self, data):
-        d = self._payload_dict(data)
+        d = payload_to_dict(data)
         self.query_one(ActivityFeed).add_validation(d)
 
     def _handle_disclosure_update(self, data):
-        d = self._payload_dict(data)
+        d = payload_to_dict(data)
         action = d.get("action", "update")
         fid = d.get("finding_id", "?")
         detail = d.get("detail", "")
@@ -285,7 +288,7 @@ class ClearwingApp(App):
         self.query_one(ProgressPanel).update_eval(data)
 
     def _handle_finding_recorded(self, data):
-        self.query_one(ActivityFeed).add_finding(data)
+        self.query_one(ActivityFeed).add_finding(payload_to_dict(data))
 
     # ------------------------------------------------------------------
     # Agent loop — runs as a Textual worker in the background
@@ -327,7 +330,6 @@ class ClearwingApp(App):
                         hasattr(last, "content")
                         and last.content
                         and getattr(last, "type", None) == "ai"
-                        and not getattr(last, "tool_calls", None)
                     ):
                         text = extract_text_content(last.content)
                         if text:
@@ -369,7 +371,6 @@ class ClearwingApp(App):
                                         hasattr(last, "content")
                                         and last.content
                                         and getattr(last, "type", None) == "ai"
-                                        and not getattr(last, "tool_calls", None)
                                     ):
                                         text = extract_text_content(last.content)
                                         if text:
