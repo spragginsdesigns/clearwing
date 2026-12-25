@@ -154,6 +154,15 @@ def last_finish_reason() -> str | None:
     return _LAST_FINISH_REASON.get()
 
 
+def _clear_finish_reason() -> None:
+    """Forget the previous completion's finish reason before starting a new one.
+
+    The native transport does not report one, so without this a reader would
+    see the value left behind by an earlier call in the same Task.
+    """
+    _LAST_FINISH_REASON.set(None)
+
+
 def _positive_float_env(name: str, default: float) -> float:
     raw = os.environ.get(name)
     if raw is None:
@@ -894,6 +903,7 @@ class AsyncLLMClient:
         cache_prefix: bool = False,
         prompt_cache_key: str | None = None,
     ) -> ChatResponse:
+        _clear_finish_reason()
         request_tools = None
         if tools:
             request_tools = [
@@ -1059,6 +1069,7 @@ class AsyncLLMClient:
                 prompt_cache_key=prompt_cache_key,
             )
 
+        _clear_finish_reason()
         request_tools = None
         if tools:
             request_tools = [
