@@ -22,6 +22,7 @@ from typing import Any
 
 from clearwing.agent.graph import _create_llm, create_agent
 from clearwing.agent.runtime import Command
+from clearwing.llm.messages import AIMessage
 from clearwing.providers import ProviderManager
 from clearwing.safety.guardrails import OutputGuardrail
 
@@ -209,6 +210,7 @@ class OperatorAgent:
         self._progress: list[str] = []
         self._escalated = False
         self._scan_gate_nudges = 0
+        self._last_agent_text = ""
 
     def run(self) -> OperatorResult:
         """Run the operator loop to completion (sync wrapper over :meth:`arun`)."""
@@ -260,7 +262,9 @@ class OperatorAgent:
         }
 
         deadline = start + self.config.timeout_minutes * 60
-        input_msg = initial_input
+        # None means an approved tool call was just resumed: the agent has already
+        # run to its next stop, so the next turn reads that reply from the state.
+        input_msg: dict[str, Any] | None = initial_input
 
         try:
             while self._turns < self.config.max_turns:
@@ -290,15 +294,11 @@ class OperatorAgent:
                 # Run one turn of the inner agent
                 self._turns += 1
                 agent_response = await self._arun_inner_turn(graph, config, input_msg)
+                self._report_agent_text(agent_response, resumed=input_msg is None)
 
-                if not agent_response:
-                    # Agent produced no output — might be done
-                    break
-
-                self._emit("agent", agent_response)
-                self._progress.append(f"Turn {self._turns}: {agent_response[:200]}")
-
-                # Handle interrupts (approval requests)
+                # Handle interrupts (approval requests). This comes before the
+                # empty-response check because a model often calls a gated tool
+                # without saying anything.
                 state = graph.get_state(config)
                 if state.next:
                     handled = await self._ahandle_interrupt(state, graph, config)
@@ -313,7 +313,14 @@ class OperatorAgent:
                             "please review and re-run with auto_approve_exploits=True "
                             "if authorized.",
                         )
+                    # Sending the last input again would restart the goals and,
+                    # for initial_input, overwrite every finding with its empty lists.
+                    input_msg = None
                     continue
+
+                if not agent_response:
+                    # Agent produced no output — might be done
+                    break
 
                 # Ask the operator LLM what to do next
                 decision = await self._adecide_next(operator_llm, agent_response)
@@ -396,8 +403,15 @@ class OperatorAgent:
             f"{callback_guidance}"
         )
 
-    async def _arun_inner_turn(self, graph, config: dict, input_msg: dict) -> str:
-        """Run one turn of the inner ReAct agent and extract its response text."""
+    async def _arun_inner_turn(self, graph, config: dict, input_msg: dict | None) -> str:
+        """Run one turn of the inner ReAct agent and extract its response text.
+
+        With no input, the turn already ran while resuming an approved tool
+        call, so only its text is read.
+        """
+        if input_msg is None:
+            return self._latest_agent_text(graph, config)
+
         last_ai_content = ""
         try:
             async for event in graph.astream(input_msg, config, stream_mode="values"):
@@ -420,6 +434,26 @@ class OperatorAgent:
             last_ai_content = f"[Agent error: {e}]"
 
         return last_ai_content
+
+    def _latest_agent_text(self, graph, config: dict) -> str:
+        """Return the last thing the agent said since its latest instruction."""
+        for message in reversed(graph.get_state(config).values.get("messages", [])):
+            if isinstance(message, dict):
+                break  # instructions are stored as the plain dicts this class sends
+            if isinstance(message, AIMessage) and message.text:
+                return message.text
+        return ""
+
+    def _report_agent_text(self, text: str, *, resumed: bool) -> None:
+        """Emit and log what the agent said during this turn, if anything.
+
+        A resumed turn in which the agent stayed silent still ends on the text
+        from before the approval, which has been reported already.
+        """
+        if text and not (resumed and text == self._last_agent_text):
+            self._emit("agent", text)
+            self._progress.append(f"Turn {self._turns}: {text[:200]}")
+        self._last_agent_text = text
 
     async def _ahandle_interrupt(self, state, graph, config: dict) -> bool:
         """Handle an interrupt (approval request) from the inner agent.
