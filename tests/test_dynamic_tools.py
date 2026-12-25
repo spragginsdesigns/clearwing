@@ -2,6 +2,8 @@
 
 import inspect
 import json
+import os
+import subprocess
 import sys
 from unittest.mock import patch
 
@@ -17,6 +19,13 @@ from clearwing.agent.tools.ops.dynamic_tool_creator import (
     get_custom_tools,
     list_custom_tools,
 )
+
+
+def _docker_available() -> bool:
+    try:
+        return subprocess.run(["docker", "info"], capture_output=True, timeout=10).returncode == 0
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return False
 
 
 @pytest.fixture
@@ -249,6 +258,28 @@ class TestSecurityHardening:
         # No host interpreter anywhere in the invocation
         assert sys.executable not in argv
         assert kwargs["capture_output"] is True
+
+    @pytest.mark.integration
+    @pytest.mark.skipif(not _docker_available(), reason="Docker daemon not available")
+    def test_tool_runs_in_a_real_container(self, approve):
+        old_umask = os.umask(0o077)
+        try:
+            create_custom_tool.invoke(
+                {
+                    "tool_name": "test_greeting",
+                    "description": "d",
+                    "parameters": [{"name": "name", "type": "str"}],
+                    "python_code": (
+                        "status = open('/proc/self/status').read()\n"
+                        "echo = subprocess.run(['echo', name], capture_output=True, text=True)\n"
+                        "return [echo.stdout, 'NoNewPrivs:\\t1' in status]"
+                    ),
+                }
+            )
+        finally:
+            os.umask(old_umask)
+        out = json.loads(_CUSTOM_TOOL_REGISTRY["test_greeting"].invoke({"name": "hi"}))
+        assert out == ["hi\n", True]
 
     def test_no_host_python_execution_path_in_module(self):
         # The maintainer-flagged `subprocess.run([sys.executable, "-I", ...])`

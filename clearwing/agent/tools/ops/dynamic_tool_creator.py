@@ -13,6 +13,10 @@ _CUSTOM_TOOL_REGISTRY: dict = {}
 # the installed package tree so an attacker cannot persist code on disk or
 # poison the import path.
 CUSTOM_TOOLS_DIR = Path(tempfile.mkdtemp(prefix="clearwing_custom_tools_"))
+# mkdtemp makes the directory 0700. Container root has no capabilities, so on
+# native Linux it counts as "other" and could not reach the tool file. 0711 lets
+# it open a file by name without letting other host users list the directory.
+CUSTOM_TOOLS_DIR.chmod(0o711)
 
 _NAME_RE = re.compile(r"^[a-z_][a-z0-9_]{0,40}$")
 _ALLOWED_PARAM_TYPES = frozenset({"str", "int", "float", "bool", "dict", "list"})
@@ -68,7 +72,7 @@ def _run_sandboxed(file_path: Path, kwargs: dict) -> str:
 
     The tool's temp directory is mounted read-only at /tool, the container has
     no network, all capabilities dropped, no-new-privileges, and memory/pid
-    limits. If Docker is unavailable the call fails closed — there is
+    limits. If Docker is unavailable the call fails closed - there is
     deliberately no host-interpreter fallback.
     """
     argv = [
@@ -214,6 +218,7 @@ def create_custom_tool(
     CUSTOM_TOOLS_DIR.mkdir(parents=True, exist_ok=True)
     file_path = CUSTOM_TOOLS_DIR / f"{tool_name}.py"
     file_path.write_text(file_content)
+    file_path.chmod(0o644)  # readable in the container whatever the umask is
 
     stub = _make_stub(tool_name, safe_description, parameters, file_path)
     _CUSTOM_TOOL_REGISTRY[tool_name] = stub
