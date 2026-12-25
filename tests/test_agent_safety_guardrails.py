@@ -14,6 +14,7 @@ from clearwing.agent.graph import build_react_graph
 from clearwing.agent.operator import OperatorAgent, OperatorConfig
 from clearwing.agent.runtime import Command, GraphInterrupt
 from clearwing.agent.tooling import interrupt, tool
+from clearwing.providers.binding import AgentLimits
 from clearwing.safety.guardrails import OutputGuardrail
 
 
@@ -52,7 +53,7 @@ class _FakeNativeClient:
         return await self.achat_stream(messages=messages, system=system, tools=tools)
 
 
-def _make_graph(client, tools, *, output_guardrail_tool_names=None):
+def _make_graph(client, tools, *, output_guardrail_tool_names=None, agent_limits=None):
     return build_react_graph(
         llm_with_tools=client,
         tools=tools,
@@ -66,6 +67,7 @@ def _make_graph(client, tools, *, output_guardrail_tool_names=None):
         enable_episodic_memory=False,
         enable_context_summarizer=False,
         enable_output_guardrail=True,
+        agent_limits=agent_limits,
     )
 
 
@@ -700,3 +702,91 @@ class TestOperatorRunAcrossInterrupts:
         await graph.ainvoke(Command(resume=True), thread)
 
         assert operator._latest_agent_text(graph, thread) == ""
+
+
+class TestAgentLimitsAcrossInterrupts:
+    """A resume continues the paused run, so it continues that run's limits too."""
+
+    _THREAD: dict = {"configurable": {"thread_id": "t-limits"}}
+
+    @staticmethod
+    def _graph(limits: AgentLimits, *, calls_per_turn: int = 1):
+        """A model that asks for gated scans in every turn and never finishes."""
+        client = _FakeNativeClient(
+            [
+                _FakeResponse(
+                    tool_calls=[
+                        _call(f"c{turn}-{i}", "enumerate_cipher_suites", host=f"h{turn}-{i}")
+                        for i in range(calls_per_turn)
+                    ]
+                )
+                for turn in range(20)
+            ]
+        )
+        return _make_graph(client, [enumerate_cipher_suites], agent_limits=limits), client
+
+    async def _answer_until_stopped(self, graph, *, approve: bool = True) -> int:
+        """Start a run and answer every approval request; return how many there were."""
+        await graph.ainvoke({"messages": [{"role": "user", "content": "go"}]}, self._THREAD)
+        answered = 0
+        while graph.get_state(self._THREAD).next and answered < 15:
+            await graph.ainvoke(Command(resume=approve), self._THREAD)
+            answered += 1
+        return answered
+
+    def _tool_results(self, graph) -> list[str]:
+        messages = graph.get_state(self._THREAD).values["messages"]
+        return [m.content for m in messages if getattr(m, "type", None) == "tool"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("approve", [True, False])
+    async def test_max_steps_counts_turns_from_before_the_approval(self, approve: bool):
+        graph, client = self._graph(AgentLimits(max_steps=3))
+
+        answered = await self._answer_until_stopped(graph, approve=approve)
+
+        assert (len(client.calls), answered) == (3, 3)
+
+    @pytest.mark.asyncio
+    async def test_max_tool_calls_counts_calls_from_before_the_approval(self):
+        graph, _ = self._graph(AgentLimits(max_tool_calls=2))
+
+        await self._answer_until_stopped(graph)
+
+        assert self._tool_results(graph) == ["weak ciphers on h0-0", "weak ciphers on h1-0"]
+
+    @pytest.mark.asyncio
+    async def test_a_batch_paused_twice_is_counted_once(self):
+        graph, _ = self._graph(AgentLimits(max_tool_calls=4), calls_per_turn=2)
+
+        answered = await self._answer_until_stopped(graph)
+
+        assert answered == 4
+        assert len(self._tool_results(graph)) == 4
+
+    @pytest.mark.asyncio
+    async def test_a_tool_approved_at_the_step_limit_still_runs(self):
+        graph, client = self._graph(AgentLimits(max_steps=1))
+
+        await self._answer_until_stopped(graph)
+
+        assert self._tool_results(graph) == ["weak ciphers on h0-0"]
+        assert len(client.calls) == 1  # but the model is not called again
+
+    @pytest.mark.asyncio
+    async def test_a_new_message_starts_with_fresh_limits(self):
+        graph, client = self._graph(AgentLimits(max_steps=2))
+
+        await self._answer_until_stopped(graph)
+        await self._answer_until_stopped(graph)
+
+        assert len(client.calls) == 4
+
+    @pytest.mark.asyncio
+    async def test_a_resume_with_nothing_pending_does_not_reset_the_limits(self):
+        graph, client = self._graph(AgentLimits(max_steps=2))
+
+        await self._answer_until_stopped(graph)
+        await graph.ainvoke(Command(resume=True), self._THREAD)
+
+        assert len(client.calls) == 2
