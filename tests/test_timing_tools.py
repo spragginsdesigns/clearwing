@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from unittest.mock import patch
 
 import pytest
@@ -21,8 +22,10 @@ from clearwing.crypto.stats import (
     confidence_interval,
     histogram,
     percentiles,
+    regularized_beta,
     reject_outliers_iqr,
     reject_outliers_zscore,
+    t_to_p,
     welch_t_test,
 )
 
@@ -60,6 +63,65 @@ class TestWelchTTest:
         t_stat, p_value = welch_t_test(a, b)
         assert p_value < 0.05
         assert abs(t_stat) > 2
+
+    def test_same_distribution_with_nearly_equal_means(self):
+        # Seed picked because the two sample means land almost on top of each other
+        # (t = 4e-5). scipy.stats.ttest_ind(a, b, equal_var=False) gives p = 0.99997.
+        rng = random.Random(6757)
+        a = [rng.gauss(100, 5) for _ in range(10)]
+        b = [rng.gauss(100, 5) for _ in range(10)]
+        _, p_value = welch_t_test(a, b)
+        assert p_value == pytest.approx(0.9999686582815109, abs=1e-9)
+
+    def test_shifted_distribution_has_tiny_p_value(self):
+        rng = random.Random(6757)
+        a = [rng.gauss(100, 5) for _ in range(10)]
+        b = [rng.gauss(150, 5) for _ in range(10)]
+        _, p_value = welch_t_test(a, b)
+        assert p_value < 1e-6
+
+
+class TestRegularizedBeta:
+    # Expected values: scipy 1.17.1 scipy.special.betainc(a, b, x), cross-checked with
+    # mpmath 1.3.0 betainc(a, b, 0, x, regularized=True) at 50 digits.
+    @pytest.mark.parametrize(
+        ("x", "a", "b", "expected"),
+        [
+            # a=5, b=0.5: the reflection point (a + 1) / (a + b + 2) is x = 0.8
+            (0.1, 5, 0.5, 2.5705896992293736e-06),
+            (0.78, 5, 0.5, 0.12398955515946045),
+            (0.82, 5, 0.5, 0.1692572059070283),
+            (0.9999, 5, 0.5, 0.9753939059547029),
+            (0.999999, 5, 0.5, 0.9975390657812117),
+            # largest a the t-test uses (df = 30), and x very close to 1
+            (0.99999, 15, 0.5, 0.986295538639543),
+            (0.99999999, 9, 0.5, 0.9996661529621654),
+            # a = b
+            (0.2, 2, 2, 0.104),
+            (0.5, 2, 2, 0.5),
+            (0.9, 2, 2, 0.972),
+            (0.999999, 0.5, 0.5, 0.9993633801215199),
+            # tiny and huge parameters
+            (0.001, 1e-3, 1e-3, 0.49655933563910565),
+            (0.999, 1e-3, 1e-3, 0.5034406643608944),
+            (0.48, 1e3, 1e3, 0.03677948327863957),
+            (0.52, 1e3, 1e3, 0.9632205167213604),
+            (0.999, 1e4, 0.5, 7.705811569294876e-06),
+            (0.99999999, 1e6, 0.5, 0.8875370973861506),
+        ],
+    )
+    def test_matches_reference(self, x, a, b, expected):
+        assert regularized_beta(x, a, b) == pytest.approx(expected, rel=1e-8)
+
+    def test_endpoints(self):
+        assert regularized_beta(0.0, 5, 0.5) == 0.0
+        assert regularized_beta(1.0, 5, 0.5) == 1.0
+
+    @pytest.mark.parametrize("df", [1, 5, 10, 18, 30])
+    def test_p_value_never_rises_as_t_grows(self, df):
+        p_values = [t_to_p(t, df) for t in (0.0, 1e-6, 1e-4, 1e-2, 0.1, 1.0, 5.0)]
+        assert p_values[0] == 1.0
+        assert p_values == sorted(p_values, reverse=True)
 
 
 class TestCohensD:
@@ -349,6 +411,28 @@ class TestTimingCompareWithMock:
             })
 
         assert result["significant"] is False
+
+
+class TestTimingCompareEqualTiming:
+    def test_equal_timing_is_not_flagged(self):
+        # Constant-time endpoint: both variants see the same 0.1 ms jitter and their
+        # means differ by 10 ns, far below anything the test could resolve.
+        jitter = [100.0, 100.1, 99.9, 100.2, 99.8, 100.05, 99.95, 100.15, 99.85, 100.0]
+        durations = [ms for base in jitter for ms in (base + 1e-5, base)]
+
+        with (
+            patch.object(timing_mod, "interrupt", return_value=True),
+            patch.object(
+                timing_mod, "_timed_request", side_effect=[(200, "ok", ms) for ms in durations]
+            ),
+        ):
+            result = timing_compare.invoke(
+                {"target": "https://example.com", "samples": len(jitter), "warmup": 0}
+            )
+
+        assert result["significant"] is False
+        assert result["p_value"] > 0.99
+        assert "No significant" in result["conclusion"]
 
 
 # --- timing_bitwise_probe ---

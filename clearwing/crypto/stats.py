@@ -54,6 +54,13 @@ def regularized_beta(x: float, a: float, b: float, iterations: int = 200) -> flo
     if x >= 1:
         return 1.0
 
+    # The continued fraction converges fast only below x = (a + 1) / (a + b + 2). Near
+    # x = 1 it runs out of iterations and returns a value far too small, so above that
+    # point evaluate the other tail and use I_x(a, b) = 1 - I_{1-x}(b, a).
+    reflect = x > (a + 1) / (a + b + 2)
+    if reflect:
+        x, a, b = 1 - x, b, a
+
     ln_prefix = a * math.log(x) + b * math.log(1 - x) - math.log(a)
     try:
         ln_beta = math.lgamma(a) + math.lgamma(b) - math.lgamma(a + b)
@@ -97,7 +104,8 @@ def regularized_beta(x: float, a: float, b: float, iterations: int = 200) -> flo
         result = math.exp(ln_prefix - ln_beta) * f
     except OverflowError:
         return 0.5
-    return min(max(result, 0.0), 1.0)
+    result = min(max(result, 0.0), 1.0)
+    return 1.0 - result if reflect else result
 
 
 def cohens_d(a: list[float], b: list[float]) -> float:
