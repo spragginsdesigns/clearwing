@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from clearwing.agent.graph import create_agent
-from clearwing.observability.telemetry import CostTracker
+from clearwing.observability.telemetry import CostTracker, RunCost
 
 from .sarif import SARIFGenerator
 
@@ -110,12 +110,6 @@ class CICDRunner:
         )
         config = {"configurable": {"thread_id": f"cicd-{session_id}"}}
 
-        # Set up cost tracking
-        cost_tracker = CostTracker()
-        cost_tracker.reset()
-        if self.cost_limit is not None:
-            cost_tracker.cost_limit = self.cost_limit
-
         # 3. Build goal message
         goal = self._build_goal()
 
@@ -141,17 +135,20 @@ class CICDRunner:
         timeout_seconds = self.timeout_minutes * 60
         deadline = start_time + timeout_seconds
 
-        async def _drive() -> None:
+        async def _drive(run_cost: RunCost) -> None:
             async for _event in graph.astream(initial_state, config, stream_mode="values"):
                 if time.monotonic() > deadline:
                     break
-                if cost_tracker and cost_tracker.is_over_limit():
+                if run_cost.is_over_limit():
                     break
 
-        try:
-            asyncio.run(_drive())
-        except Exception:
-            logger.warning("CI/CD agent loop failed", exc_info=True)
+        # ParallelExecutor runs several of these in one process, so cost and
+        # limit are kept per run instead of on the shared CostTracker totals.
+        with CostTracker().track_run(self.cost_limit) as run_cost:
+            try:
+                asyncio.run(_drive(run_cost))
+            except Exception:
+                logger.warning("CI/CD agent loop failed", exc_info=True)
 
         # 5. Collect findings
         final_state = graph.get_state(config)
@@ -161,9 +158,6 @@ class CICDRunner:
         exploit_results = state_values.get("exploit_results", [])
 
         findings = self._collect_findings(vulnerabilities, exploit_results)
-
-        total_cost = state_values.get("total_cost_usd", 0.0)
-        total_tokens = state_values.get("total_tokens", 0)
 
         # 6. Generate output
         exit_code = self._determine_exit_code(findings)
@@ -175,8 +169,8 @@ class CICDRunner:
             depth=self.depth,
             findings=findings,
             duration_seconds=round(duration, 2),
-            cost_usd=total_cost,
-            tokens_used=total_tokens,
+            cost_usd=run_cost.cost_usd,
+            tokens_used=run_cost.tokens,
             output_path=self.output_path,
         )
 

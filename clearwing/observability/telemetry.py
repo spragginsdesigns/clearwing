@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 from clearwing.core.events import EventBus, EventType
@@ -26,6 +29,25 @@ class CostSummary:
     total_cost_usd: float
     tool_calls: int
     by_tool: dict[str, ToolUsage]
+
+
+@dataclass
+class RunCost:
+    """LLM spend of one run, kept apart from the process-wide totals."""
+
+    cost_limit: float | None = None
+    cost_usd: float = 0.0
+    tokens: int = 0
+
+    def is_over_limit(self) -> bool:
+        """Return ``True`` if this run has a cost limit and has exceeded it."""
+        return self.cost_limit is not None and self.cost_usd > self.cost_limit
+
+
+# The run that LLM calls in the current context belong to. A ContextVar is
+# separate in every thread, and asyncio tasks and ``asyncio.to_thread`` inherit
+# it, so spend inside a tool still reaches the run that called the tool.
+_CURRENT_RUN: ContextVar[RunCost | None] = ContextVar("_CURRENT_RUN", default=None)
 
 
 class CostTracker:
@@ -140,6 +162,10 @@ class CostTracker:
             self.total_cost_usd += cost
             total_tokens = self.input_tokens + self.output_tokens
             total_cost_usd = self.total_cost_usd
+            run = _CURRENT_RUN.get()
+            if run is not None:
+                run.cost_usd += cost
+                run.tokens += input_tokens + output_tokens
 
         try:
             EventBus().emit(
@@ -162,6 +188,20 @@ class CostTracker:
         except Exception:
             pass  # telemetry should never break the caller
         return cost
+
+    @contextmanager
+    def track_run(self, cost_limit: float | None = None) -> Iterator[RunCost]:
+        """Also add LLM calls made inside the ``with`` block to a new ``RunCost``.
+
+        Use this for a per-run cost or limit: the tracker's own totals and
+        ``cost_limit`` are shared by every run in the process.
+        """
+        run = RunCost(cost_limit=cost_limit)
+        token = _CURRENT_RUN.set(run)
+        try:
+            yield run
+        finally:
+            _CURRENT_RUN.reset(token)
 
     def record_tool_call(self, tool_name: str, duration_ms: int) -> None:
         """Record a tool invocation and its wall-clock duration."""
