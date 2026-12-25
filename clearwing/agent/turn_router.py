@@ -14,6 +14,7 @@ from typing import Any
 
 from clearwing.core.event_payloads import RouteChangedPayload
 from clearwing.core.events import EventBus
+from clearwing.llm.budget import BudgetConfigurationError, BudgetExceeded
 from clearwing.providers.manager import ModelRoute, ProviderManager
 from clearwing.providers.router import (
     BASE_ROLE,
@@ -67,6 +68,23 @@ class TurnRouter:
         self._policies: dict[str, AdaptiveRoutingPolicy] = {}
         self._last_route: dict[str, tuple[str, str, str | None]] = {}
         self._last_blocked: dict[str, str] = {}
+        self._check_routes_fit_ledger()
+
+    def _check_routes_fit_ledger(self) -> None:
+        """Fail now if a model routing could switch to cannot run under the budget.
+
+        A ledger refuses a model whose price it does not know. Found out during
+        an outage, that would make the configured fallback useless.
+        """
+        for role in (BASE_ROLE, FRONTIER_ROLE):
+            for route in self.manager.turn_routes(role):
+                try:
+                    self._client_for(route)
+                except BudgetConfigurationError as exc:
+                    raise BudgetConfigurationError(
+                        f"adaptive routing could switch to {route.label}, "
+                        f"which cannot run under a spend budget: {exc}"
+                    ) from exc
 
     def policy(self, thread_id: str) -> AdaptiveRoutingPolicy:
         """The policy that watches this conversation."""
@@ -147,6 +165,9 @@ class TurnRouter:
             try:
                 client = self._client_for(route)
                 response = await client.achat_stream(**request, on_text_delta=relay.callback)
+            except (BudgetExceeded, BudgetConfigurationError):
+                # About our money, not the provider: never hide it behind an outage.
+                raise
             except Exception as exc:
                 # The first error is about the model the operator chose, so it
                 # says more than what its fallbacks ran into afterwards.
