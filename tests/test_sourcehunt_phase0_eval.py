@@ -494,3 +494,204 @@ def test_legacy_session_scorer_uses_instrumented_working_set(
     assert observation.report_failures == 1
     assert observation.input_tokens == 40
     assert observation.output_tokens == 10
+
+
+def _git(repo: Path, *arguments: str) -> str:
+    return subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=SourceHunt Test",
+            "-c",
+            "user.email=sourcehunt@example.invalid",
+            *arguments,
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def _built_c_checkout(root: Path) -> Path:
+    """A committed C project plus the untracked output of an out-of-tree build."""
+
+    checkout = root / "freerdp-cache-to-surface-oob"
+    (checkout / "src").mkdir(parents=True)
+    (checkout / "src" / "main.c").write_text('#include "config.h"\n', encoding="utf-8")
+    (checkout / "src" / "util.c").write_text("int util;\n", encoding="utf-8")
+    _git(checkout, "init", "-q")
+    _git(checkout, "add", "src")
+    _git(checkout, "commit", "-q", "-m", "fixture")
+
+    build = checkout / "build"
+    build.mkdir()
+    (build / "config.h").write_text(f'#define SRC "{checkout}/src"\n', encoding="utf-8")
+    (build / "trigger.bin").write_bytes(b"retained trigger")
+    (build / "harness.c").write_text("int harness;\n", encoding="utf-8")
+    (build / "compile_commands.json").write_text(
+        json.dumps(
+            [
+                {
+                    "directory": str(build),
+                    "file": str(checkout / "src" / "main.c"),
+                    "arguments": [
+                        "clang",
+                        f"-I{build}",
+                        "-isystem",
+                        f"{checkout}/src",
+                        f"-I{checkout}-other/include",
+                        f'-DROOT="{checkout}"',
+                        "-c",
+                        str(checkout / "src" / "main.c"),
+                    ],
+                },
+                {
+                    "directory": str(build),
+                    "file": "../src/util.c",
+                    "command": f"clang -I{build} -c ../src/util.c",
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+    return checkout
+
+
+async def _run_c_case(manifest, checkout: Path, compile_commands: Path, tmp_path, monkeypatch):
+    """Run the executor on a C case; return what a proof runner would have seen."""
+
+    import clearwing.eval.sourcehunt as sourcehunt_eval
+    import clearwing.sourcehunt.runner as sourcehunt_runner
+    from clearwing.sourcehunt.proof.extractors import CompilationDatabase
+
+    case = manifest.cases[0].model_copy(
+        update={
+            "repository": str(checkout),
+            "vulnerable_commit": _git(checkout, "rev-parse", "HEAD"),
+        }
+    )
+    assert case.language == "c"
+    spec = build_ablation_plan(
+        GroundTruthManifest(cases=[case]), _arms(), levels=[AblationLevel.REPOSITORY]
+    ).runs[0]
+    seen: dict = {}
+
+    class FakeRunner:
+        def __init__(self, **kwargs):
+            # The snapshot is deleted after the run, so inspect it here.
+            snapshot = Path(kwargs["local_path"]).resolve()
+            database = CompilationDatabase(kwargs["proof_compile_commands"], snapshot)
+            seen["snapshot"] = snapshot
+            seen["commands"] = database.for_translation_units(set(snapshot.rglob("*.c")))
+            seen["directories_exist"] = all(
+                command.directory.is_dir() for command in seen["commands"]
+            )
+            seen["files"] = {
+                path.relative_to(snapshot).as_posix(): path.read_text(encoding="utf-8")
+                for path in snapshot.rglob("*")
+                if path.is_file()
+            }
+
+        async def arun(self):
+            return None
+
+    monkeypatch.setattr(sourcehunt_runner, "SourceHuntRunner", FakeRunner)
+    monkeypatch.setattr(
+        sourcehunt_eval,
+        "inspect_ablation_session",
+        lambda run, _case, _session: _observation(run, found=True),
+    )
+    await execute_sourcehunt_run(
+        spec,
+        case,
+        checkout=checkout,
+        output_dir=tmp_path / "results",
+        provider_manager=object(),
+        budget_usd=1.0,
+        compile_commands=str(compile_commands),
+    )
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_c_compile_database_matches_the_archived_snapshot(
+    manifest: GroundTruthManifest,
+    tmp_path,
+    monkeypatch,
+) -> None:
+    checkout = _built_c_checkout(tmp_path)
+    database = checkout / "build" / "compile_commands.json"
+    original = database.read_text(encoding="utf-8")
+
+    seen = await _run_c_case(manifest, checkout, database, tmp_path, monkeypatch)
+
+    snapshot = seen["snapshot"]
+    assert [command.file for command in seen["commands"]] == [
+        snapshot / "src" / "main.c",
+        snapshot / "src" / "util.c",
+    ]
+    # Clang runs in the entry's directory, and only the snapshot is mounted.
+    assert seen["directories_exist"]
+    arguments = list(seen["commands"][0].arguments)
+    assert f"-I{snapshot}/build" in arguments
+    assert f"{snapshot}/src" in arguments
+    assert f'-DROOT="{snapshot}"' in arguments
+    # A sibling that merely shares the checkout's name as a prefix is another path.
+    assert f"-I{checkout}-other/include" in arguments
+    assert database.read_text(encoding="utf-8") == original
+
+
+@pytest.mark.asyncio
+async def test_c_snapshot_has_generated_headers_but_no_other_build_output(
+    manifest: GroundTruthManifest,
+    tmp_path,
+    monkeypatch,
+) -> None:
+    checkout = _built_c_checkout(tmp_path)
+
+    seen = await _run_c_case(
+        manifest, checkout, checkout / "build" / "compile_commands.json", tmp_path, monkeypatch
+    )
+
+    # main.c cannot be parsed without config.h. The trigger and the harness are
+    # answers, not build inputs, so they must stay out of a blind snapshot.
+    assert set(seen["files"]) == {"src/main.c", "src/util.c", "build/config.h"}
+    # Checkout directories are named after the case, which names the bug.
+    assert checkout.name not in seen["files"]["build/config.h"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("entries", "message"),
+    [
+        ([], "no command for any source file"),
+        (
+            [{"directory": "/moved/build", "file": "/moved/src/main.c", "arguments": ["clang"]}],
+            "no command for any source file",
+        ),
+        (
+            [{"directory": "/elsewhere", "file": "CHECKOUT/src/main.c", "arguments": ["clang"]}],
+            "outside the checkout",
+        ),
+        ({"directory": "/x"}, "JSON array"),
+        ([{"file": "src/main.c"}], "entry 0"),
+    ],
+)
+async def test_unusable_compile_database_stops_the_run(
+    manifest: GroundTruthManifest,
+    tmp_path,
+    monkeypatch,
+    entries,
+    message,
+) -> None:
+    checkout = _built_c_checkout(tmp_path)
+    database = tmp_path / "compile_commands.json"
+    database.write_text(
+        json.dumps(entries).replace("CHECKOUT", str(checkout)),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match=message):
+        await _run_c_case(manifest, checkout, database, tmp_path, monkeypatch)
