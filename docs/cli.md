@@ -222,7 +222,7 @@ use a lowered 70% threshold with 100 runs.
 ### Self-security (spec 013)
 
 ```bash
-  [--gvisor]                    # use gVisor runtime for container isolation
+  [--gvisor]                    # run sandboxes under gVisor; fails if runsc is not installed
   [--encrypt-artifacts]         # enable encrypted artifact storage
   [--no-behavior-monitor]       # disable behavioral monitoring
 ```

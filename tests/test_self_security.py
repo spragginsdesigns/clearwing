@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import tempfile
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -19,6 +21,16 @@ from clearwing.sourcehunt.behavior_monitor import (
     FILE_WRITE_THRESHOLD,
     BehaviorMonitor,
 )
+
+
+@pytest.fixture
+def missing_runsc(monkeypatch):
+    """A local Docker daemon that only has runc."""
+    for name in ("SANDBOX_ENDPOINT", "SANDBOX_BACKEND", "DOCKER_HOST"):
+        monkeypatch.delenv(f"CLEARWING_{name}", raising=False)
+    client = MagicMock(**{"info.return_value": {"Runtimes": {"runc": {}}}})
+    monkeypatch.setattr("docker.from_env", lambda: client)
+
 
 # --- SandboxConfig hardening tests -------------------------------------------
 
@@ -434,6 +446,63 @@ class TestRunnerSecurityOptions:
         runner = SourceHuntRunner(repo_url="test", depth="standard")
         assert runner._gvisor_runtime is None
 
+    @pytest.mark.parametrize(
+        ("backend", "info", "expected"),
+        [
+            ("docker", {"Runtimes": {"runc": {}, "runsc": {}}}, "runsc"),
+            ("docker", {"Runtimes": {"runc": {}}}, None),
+            # Docker cannot be asked: keep the request, never drop it.
+            ("docker", ConnectionError("no daemon"), "runsc"),
+            ("kubernetes", {"Runtimes": {"runc": {}}}, "runsc"),
+        ],
+    )
+    def test_gvisor_request_is_never_dropped(self, monkeypatch, backend, info, expected):
+        from clearwing.sourcehunt.runner import SourceHuntRunner
+
+        monkeypatch.delenv("CLEARWING_SANDBOX_ENDPOINT", raising=False)
+        monkeypatch.setenv("CLEARWING_SANDBOX_BACKEND", backend)
+        client = MagicMock()
+        client.info.side_effect = [info]
+        monkeypatch.setattr("docker.from_env", lambda: client)
+
+        if expected is None:
+            with pytest.raises(RuntimeError, match="'runsc' is not installed"):
+                SourceHuntRunner(repo_url="test", depth="standard", gvisor_runtime="runsc")
+        else:
+            runner = SourceHuntRunner(repo_url="test", depth="standard", gvisor_runtime="runsc")
+            assert runner._gvisor_runtime == expected
+
+    def test_runtime_check_asks_the_daemon_that_runs_the_sandboxes(self, monkeypatch):
+        from clearwing.sourcehunt.runner import SourceHuntRunner
+
+        monkeypatch.delenv("CLEARWING_SANDBOX_ENDPOINT", raising=False)
+        monkeypatch.delenv("CLEARWING_SANDBOX_BACKEND", raising=False)
+        monkeypatch.setenv("CLEARWING_DOCKER_HOST", "tcp://sidecar:2375")
+        local = MagicMock(**{"info.return_value": {"Runtimes": {"runc": {}}}})
+        sidecar = MagicMock(**{"info.return_value": {"Runtimes": {"runc": {}, "runsc": {}}}})
+        connect = MagicMock(return_value=sidecar)
+        monkeypatch.setattr("docker.from_env", lambda: local)
+        monkeypatch.setattr("docker.DockerClient", connect)
+
+        SourceHuntRunner(repo_url="test", gvisor_runtime="runsc")
+
+        assert connect.call_args.kwargs["base_url"] == "tcp://sidecar:2375"
+
+    @pytest.mark.parametrize(
+        ("depth", "flow", "starts_sandbox"),
+        [("quick", "legacy", False), ("standard", "legacy", True), ("quick", "proof", True)],
+    )
+    def test_missing_runtime_only_stops_runs_that_start_a_sandbox(
+        self, missing_runsc, depth, flow, starts_sandbox
+    ):
+        from clearwing.sourcehunt.runner import SourceHuntRunner
+
+        if starts_sandbox:
+            with pytest.raises(RuntimeError, match="not installed"):
+                SourceHuntRunner(repo_url="test", depth=depth, flow=flow, gvisor_runtime="runsc")
+        else:
+            SourceHuntRunner(repo_url="test", depth=depth, flow=flow, gvisor_runtime="runsc")
+
     def test_gvisor_runtime_configurable(self, monkeypatch):
         from clearwing.sourcehunt.runner import SourceHuntRunner
 
@@ -454,6 +523,31 @@ class TestRunnerSecurityOptions:
 
 
 class TestCLIFlags:
+    @staticmethod
+    def _run_cli(tmp_path, *options: str) -> tuple[int, str]:
+        """Run ``sourcehunt`` on an empty repo; return its exit code and output."""
+        from clearwing.ui.commands import sourcehunt
+
+        parser = argparse.ArgumentParser()
+        sourcehunt.add_parser(parser.add_subparsers())
+        args = parser.parse_args(
+            ["sourcehunt", str(tmp_path), "--output-dir", str(tmp_path / "out")]
+            + ["--base-url", "http://localhost:1", "--api-key", "unused", *options]
+        )
+        cli = MagicMock()
+        cli.config.get_providers_config.return_value = {}
+        cli.config.get_provider_section.return_value = {}
+        with pytest.raises(SystemExit) as exit_info:
+            sourcehunt.handle(cli, args)
+        printed = [str(call.args[0]) for call in cli.console.print.call_args_list if call.args]
+        return exit_info.value.code, "\n".join(printed)
+
+    def test_missing_gvisor_runtime_is_a_plain_error(self, tmp_path, missing_runsc):
+        code, output = self._run_cli(tmp_path, "--gvisor")
+
+        assert code == 1
+        assert "Error: Docker runtime 'runsc' is not installed" in output
+
     def test_gvisor_flag(self):
         import argparse
 
