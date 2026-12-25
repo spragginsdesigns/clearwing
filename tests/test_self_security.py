@@ -548,6 +548,15 @@ class TestCLIFlags:
         assert code == 1
         assert "Error: Docker runtime 'runsc' is not installed" in output
 
+    @pytest.mark.parametrize("mode", ["--reveng", "--watch", "--webhook"])
+    def test_gvisor_is_refused_where_it_would_be_ignored(self, tmp_path, monkeypatch, capsys, mode):
+        monkeypatch.delenv("GITHUB_WEBHOOK_SECRET", raising=False)
+        # Without the check, each mode stops here for its own reason instead.
+        code, _ = self._run_cli(tmp_path / "missing", "--gvisor", mode)
+
+        assert code == 2
+        assert f"--gvisor is not supported with {mode}" in capsys.readouterr().err
+
     def test_gvisor_flag(self):
         import argparse
 

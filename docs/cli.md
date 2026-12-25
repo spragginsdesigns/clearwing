@@ -223,6 +223,7 @@ use a lowered 70% threshold with 100 runs.
 
 ```bash
   [--gvisor]                    # run sandboxes under gVisor; fails if runsc is not installed
+                                # (not supported with --reveng, --watch or --webhook)
   [--encrypt-artifacts]         # enable encrypted artifact storage
   [--no-behavior-monitor]       # disable behavioral monitoring
 ```

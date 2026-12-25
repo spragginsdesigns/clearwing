@@ -791,6 +791,10 @@ def handle(cli, args):
         raise SystemExit(_handle_machine(args.machine_fd, enable_semgrep=args.semgrep))
     if not args.repo:
         args._command_parser.error("the following arguments are required: repo")
+    # These modes start their own sandboxes and cannot pass the runtime on yet.
+    for mode in ("reveng", "watch", "webhook"):
+        if args.gvisor and getattr(args, mode):
+            args._command_parser.error(f"--gvisor is not supported with --{mode}")
 
     from ...core.config import default_results_dir
     from ...providers import ProviderManager, resolve_llm_endpoint
