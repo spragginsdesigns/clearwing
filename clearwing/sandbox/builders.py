@@ -7,12 +7,9 @@ logical tool features, and commands needed to inspect the project.
 
 from __future__ import annotations
 
-import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -82,8 +79,17 @@ INCOMPATIBLE_SANITIZER_PAIRS: tuple[tuple[str, str], ...] = (
 
 
 def validate_sanitizer_combo(sanitizers: list[str]) -> None:
-    """Raise ValueError if the sanitizer list contains incompatible members."""
+    """Raise ValueError if the list has unknown or incompatible sanitizers.
+
+    Sanitizer names end up in a generated Dockerfile, so only the exact names
+    in ``_SANITIZER_COMPILE_FLAGS`` are accepted.
+    """
     s = set(sanitizers)
+    unknown = sorted(s - _SANITIZER_COMPILE_FLAGS.keys())
+    if unknown:
+        raise ValueError(
+            f"unknown sanitizers {unknown!r}; choose from {sorted(_SANITIZER_COMPILE_FLAGS)}"
+        )
     for a, b in INCOMPATIBLE_SANITIZER_PAIRS:
         if a in s and b in s:
             raise ValueError(
@@ -110,11 +116,7 @@ def compute_sanitizer_env(recipe: BuildRecipe, sanitizers: list[str]) -> dict[st
 
     flags: list[str] = []
     for san in sanitizers:
-        flag_list = _SANITIZER_COMPILE_FLAGS.get(san)
-        if flag_list is None:
-            logger.debug("Unknown sanitizer %r — skipping", san)
-            continue
-        flags.extend(flag_list)
+        flags.extend(_SANITIZER_COMPILE_FLAGS[san])
 
     # Debug + O1 + frame pointers give usable stack traces under instrumentation
     base_flags = "-g -O1 -fno-omit-frame-pointer"

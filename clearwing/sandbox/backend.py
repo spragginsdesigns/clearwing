@@ -21,6 +21,7 @@ from dataclasses import asdict, dataclass, field
 from types import ModuleType
 from typing import Protocol, runtime_checkable
 
+from .builders import validate_sanitizer_combo
 from .container import ExecResult, SandboxConfig, SandboxContainer
 from .image_prestage import DEFAULT_BASE_IMAGE_TAGS
 
@@ -353,6 +354,7 @@ class DockerSandboxBackend:
         base_image = self._profile_images.get(spec.profile)
         if base_image is None:
             raise ValueError(f"Docker sandbox does not support profile {spec.profile!r}")
+        validate_sanitizer_combo(spec.sanitizers)
 
         required_packages: list[str] = []
         for feature in spec.features:

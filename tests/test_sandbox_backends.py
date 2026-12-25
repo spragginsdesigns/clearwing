@@ -499,6 +499,30 @@ def test_build_watchdog_bounds_a_hanging_build():
     assert process.killed
 
 
+@pytest.mark.parametrize(
+    "sanitizer",
+    ["asan\nRUN id", "asan ", "ASAN", "", "asan;id", "$(id)", "asan\r", "bogus"],
+)
+def test_sanitizer_names_cannot_inject_dockerfile_lines(sanitizer):
+    process = MagicMock()
+    # Even a cached image must not skip the check.
+    process.run.return_value = MagicMock(returncode=0)
+    spec = SandboxEnvironmentSpec(cache_key="c" * 64, profile="c-cpp", sanitizers=[sanitizer])
+
+    with pytest.raises(ValueError, match="unknown sanitizers"):
+        DockerSandboxBackend(process=process).ensure_environment(spec)
+    process.Popen.assert_not_called()
+
+
+def test_known_sanitizers_are_still_accepted():
+    backend = DockerSandboxBackend()
+    for sanitizers in ([], ["asan", "ubsan"], ["msan"], ["tsan"], ["lsan"]):
+        spec = SandboxEnvironmentSpec(cache_key="c" * 64, profile="c-cpp", sanitizers=sanitizers)
+        assert f"# Sanitizer requirements: {','.join(sanitizers) or 'none'}\n" in (
+            backend._render_dockerfile(spec)
+        )
+
+
 def test_losing_a_concurrent_build_race_reuses_the_winners_image():
     # Docker's containerd image store fails the slower of two builds of the same
     # missing tag with "already exists", although the wanted image is there.
