@@ -40,6 +40,15 @@ mount is read-only, but that only stops writes to files: a process can still
 connect to a Unix socket or open a FIFO that lies inside the tree. Keep secrets
 and live sockets out of a tree before you hunt in it.
 
+Docker containers run under a default-deny seccomp profile and with
+`no-new-privileges`. The allowlist is Docker's own default profile with some
+calls removed; `clearwing/sandbox/seccomp_profiles.py` names the source version
+and every difference. A tool that uses a blocked call sees `EPERM`, for example
+`io_uring`, `bpf`, `userfaultfd`, `perf_event_open`, a new user namespace, or an
+`AF_PACKET` or `AF_ALG` socket. The 32-bit x86 `socketcall` is refused with
+`ENOSYS`, so a 32-bit program whose C library opens sockets through it cannot use
+sockets at all, not even local ones.
+
 Applications can inject a backend directly:
 
 ```python
