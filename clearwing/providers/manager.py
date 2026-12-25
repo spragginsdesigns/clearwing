@@ -806,8 +806,22 @@ class ProviderManager:
         if not route:
             raise ValueError(f"No route configured for task: {task}")
 
+        cache_key = self._route_cache_key(route)
+        if cache_key not in self._native_cache:
+            self._native_cache[cache_key] = self._create_native(
+                route.provider,
+                route.model,
+                task,
+                reasoning=route.effective_reasoning,
+                inference=route.inference,
+            )
+        return self._native_cache[cache_key]
+
+    @staticmethod
+    def _route_cache_key(route: ModelRoute) -> str:
+        """The key a route's client is cached under, for both filling and evicting."""
         inf = route.inference
-        cache_key = ":".join(
+        return ":".join(
             [
                 route.provider,
                 route.model,
@@ -817,15 +831,6 @@ class ProviderManager:
                 "native",
             ]
         )
-        if cache_key not in self._native_cache:
-            self._native_cache[cache_key] = self._create_native(
-                route.provider,
-                route.model,
-                task,
-                reasoning=route.effective_reasoning,
-                inference=inf,
-            )
-        return self._native_cache[cache_key]
 
     def _route_for_task(self, task: str) -> ModelRoute | None:
         """Resolve a task to a route: exact match, then its role, then default.
@@ -1005,10 +1010,11 @@ class ProviderManager:
 
     def set_route(self, task: str, provider: str, model: str, reason: str = ""):
         """Update or add a route for a task type."""
-        self._routes[task] = ModelRoute(task=task, provider=provider, model=model, reason=reason)
-        # Invalidate cache for this route
-        cache_key = f"{provider}:{model}:native"
-        self._native_cache.pop(cache_key, None)
+        route = ModelRoute(task=task, provider=provider, model=model, reason=reason)
+        self._routes[task] = route
+        # Drop any client already built for this route, so the next call picks
+        # up the provider's current settings (API key, base URL, pricing).
+        self._native_cache.pop(self._route_cache_key(route), None)
 
     def get_route_info(self) -> str:
         """Human-readable summary of current routing."""
