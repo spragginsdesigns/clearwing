@@ -3,11 +3,14 @@
 Uses a FakeSandbox with scripted exec() results so no docker required.
 The runner's contract is:
     - fail closed on any error
-    - still_crashes reflects whether the ORIGINAL crash kind reappears
+    - still_crashes is True when the ORIGINAL crash kind reappears
+    - still_crashes is True when a patch swaps it for a different crash
     - exit code fallback is used when the original crash has no specific kind
 """
 
 from __future__ import annotations
+
+import pytest
 
 from clearwing.sandbox.container import ExecResult
 from clearwing.sourcehunt.poc_runner import (
@@ -45,6 +48,21 @@ def _finding(**kwargs) -> dict:
     }
     base.update(kwargs)
     return base
+
+
+PATCH = "--- a/src/codec.c\n+++ b/src/codec.c\n@@ -1 +1 @@\n-bug\n+fix\n"
+
+
+def _patched_run(exit_code: int, output: str) -> _FakeSandbox:
+    """A sandbox where the patch applies and builds, then the PoC ends this way."""
+    return _FakeSandbox(
+        [
+            ExecResult(0, "", "", 0.1),  # mkdir && cp
+            ExecResult(0, "", "", 0.1),  # patch
+            ExecResult(0, "", "", 1.0),  # cc
+            ExecResult(0, f"{output}__EXITCODE__{exit_code}", "", 0.2),  # run
+        ]
+    )
 
 
 # --- replay happy path ------------------------------------------------------
@@ -89,21 +107,39 @@ class TestReplayPatched:
         assert report["still_crashes"] is True
         assert "reproduced" in report["notes"]
 
-    def test_different_crash_kind_counts_as_patched(self):
-        """If the original was a heap overflow and the new error is use-after-free,
-        the patch addressed the original theory → still_crashes=False."""
-        fake = _FakeSandbox(
-            [
-                ExecResult(0, "", "", 0.1),  # mkdir && cp
-                ExecResult(0, "", "", 0.1),  # patch
-                ExecResult(0, "", "", 1.0),  # cc
-                ExecResult(
-                    1, "==3==ERROR: AddressSanitizer: use-after-free\n__EXITCODE__1", "", 0.2
-                ),
-            ]
-        )
-        runner = PocRunner(fake)
-        report = runner.replay(_finding(), candidate_diff="--- a/x\n+++ b/x\n@@ @@")
+    @pytest.mark.parametrize(
+        ("exit_code", "output"),
+        [
+            (1, "==3==ERROR: AddressSanitizer: heap-use-after-free on address 0x6020\n"),
+            (1, "==3==ERROR: AddressSanitizer: SEGV on unknown address 0x0\n"),
+            (0, "codec.c:9:5: runtime error: signed integer overflow\n"),
+            (139, ""),
+            (134, "assertion failed\n"),
+        ],
+    )
+    def test_crash_swap_is_rejected(self, exit_code, output):
+        """A patch that trades the original crash for another one is not a fix."""
+        report = PocRunner(_patched_run(exit_code, output)).replay(_finding(), PATCH)
+        assert report["still_crashes"] is True
+        assert "different crash" in report["notes"]
+
+    @pytest.mark.parametrize(
+        ("exit_code", "output"),
+        [
+            (1, "error: input too long\n"),
+            (255, "error: input too long\n"),
+            (1, "==3==ERROR: LeakSanitizer: detected memory leaks\n"),
+        ],
+    )
+    def test_clean_rejection_of_the_poc_is_not_a_crash_swap(self, exit_code, output):
+        """Refusing the input is a good fix, and leaks were masked by the old abort."""
+        report = PocRunner(_patched_run(exit_code, output)).replay(_finding(), PATCH)
+        assert report["still_crashes"] is False
+
+    def test_runtime_error_already_in_the_original_evidence_is_not_new(self):
+        noise = "util.c:3:1: runtime error: left shift of negative value\n"
+        finding = _finding(crash_evidence=noise + _finding()["crash_evidence"])
+        report = PocRunner(_patched_run(0, noise)).replay(finding, PATCH)
         assert report["still_crashes"] is False
 
 
@@ -162,6 +198,13 @@ class TestReplayUnpatched:
         # applied=False is fine because we didn't try to apply anything
         assert report["compiled"] is True
         assert report["ran"] is True
+        assert report["still_crashes"] is False
+
+    def test_different_crash_without_a_patch_is_not_a_reproduction(self):
+        """Stability runs count reproductions of the original crash only."""
+        output = "==3==ERROR: AddressSanitizer: heap-use-after-free\n__EXITCODE__1"
+        fake = _FakeSandbox([ExecResult(0, "", "", 1.0), ExecResult(0, output, "", 0.2)])
+        report = PocRunner(fake).replay(_finding(), candidate_diff="")
         assert report["still_crashes"] is False
 
 

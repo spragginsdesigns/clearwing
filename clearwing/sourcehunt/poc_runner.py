@@ -33,6 +33,10 @@ from .state import Finding
 
 logger = logging.getLogger(__name__)
 
+# LeakSanitizer is left out on purpose: leaks are only reported when the program
+# runs to its end, so a good fix can reveal leaks the original crash was hiding.
+_SANITIZER_CRASH = re.compile(r"ERROR: (?:Address|UndefinedBehavior|Memory)Sanitizer")
+
 
 # --- Config -----------------------------------------------------------------
 
@@ -87,7 +91,8 @@ class PocRunner:
             applied (bool): diff apply succeeded
             compiled (bool): rebuild succeeded
             ran (bool): the PoC replay actually executed
-            still_crashes (bool): the original crash still reproduced
+            still_crashes (bool): the original crash still reproduced, or
+                the patch replaced it with a different crash
             exit_code (int): of the final PoC run
             stderr (str): captured stderr (capped)
             notes (str): short explanation of what happened
@@ -134,12 +139,13 @@ class PocRunner:
             report["notes"] = "PoC replay did not execute"
             return report
 
-        report["still_crashes"] = self._still_crashed(finding, exit_code, stderr)
-        report["notes"] = (
-            "crash reproduced after patch"
-            if report["still_crashes"]
-            else "PoC no longer crashes after patch"
-        )
+        if self._still_crashed(finding, exit_code, stderr):
+            report["notes"] = "crash reproduced after patch"
+        elif candidate_diff.strip() and self._new_crash(finding, exit_code, stderr):
+            report["notes"] = "patch replaced the original crash with a different crash"
+        else:
+            report["still_crashes"] = False
+            report["notes"] = "PoC no longer crashes after patch"
         return report
 
     # --- Step 1: diff apply -------------------------------------------------
@@ -312,13 +318,25 @@ class PocRunner:
 
         new_text = stderr.lower()
         if original_kind:
-            # Same kind → still crashes. Different kind → we consider the
-            # original crash gone (even if a NEW crash appeared, the
-            # patch addressed the original theory).
+            # Same kind → still crashes. Different kind → the original crash
+            # is gone; replay() checks separately for a crash swap.
             return original_kind in new_text
 
         # No specific kind in the original — fall back to exit code
         return exit_code != 0
+
+    def _new_crash(self, finding: Finding, exit_code: int, stderr: str) -> bool:
+        """True if a patched run crashed in a way the original evidence lacks.
+
+        A plain non-zero exit is not a crash: rejecting the PoC input with an
+        error is what a good fix often does.
+        """
+        # The shell reports death by signal N as 128+N; Linux has 64 signals.
+        if 128 < exit_code <= 192 or _SANITIZER_CRASH.search(stderr):
+            return True
+        # UBSan prints "runtime error" and carries on, so the exit code can be 0.
+        original = (finding.get("crash_evidence") or "").lower()
+        return "runtime error:" in stderr.lower() and "runtime error" not in original
 
 
 # --- Convenience factory ----------------------------------------------------
