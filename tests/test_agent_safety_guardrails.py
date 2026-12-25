@@ -8,7 +8,7 @@ import json
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from genai_pyo3 import ToolCall
+from genai_pyo3 import ChatMessage, ToolCall
 
 from clearwing.agent.graph import build_react_graph
 from clearwing.agent.operator import OperatorAgent, OperatorConfig
@@ -503,3 +503,200 @@ class TestOperatorInterruptAutoApproval:
 
         assert handled is True
         mock_graph.ainvoke.assert_awaited_once()
+
+
+class _FakeOperatorLLM:
+    """Supervisor model: replays decisions and records what it was shown."""
+
+    def __init__(self, decisions: list[str]) -> None:
+        self._decisions = list(decisions)
+        self.prompts: list[str] = []
+
+    async def aask_text(self, *, system, user):
+        self.prompts.append(user)
+        return _FakeResponse(text=self._decisions.pop(0))
+
+
+@tool
+def record_finding(description: str) -> dict:
+    """Record a finding. The default state updater stores it in `vulnerabilities`."""
+    return {"description": description}
+
+
+@tool
+def enumerate_cipher_suites(host: str) -> str:
+    """Approval-gated scan that the operator may approve by itself."""
+    return f"weak ciphers on {host}" if interrupt(f"Enumerate ciphers on {host}?") else "denied"
+
+
+def _call(call_id: str, name: str, **args) -> ToolCall:
+    return ToolCall(call_id, name, json.dumps(args))
+
+
+class TestOperatorRunAcrossInterrupts:
+    """Full operator runs on the real graph; only the two models are scripted."""
+
+    @staticmethod
+    async def _run(monkeypatch, responses, tools, *, decisions=("GOALS_COMPLETE",), **options):
+        client = _FakeNativeClient(responses)
+        supervisor = _FakeOperatorLLM(list(decisions))
+        graph = _make_graph(client, tools)
+        monkeypatch.setattr("clearwing.agent.operator.create_agent", lambda **_: graph)
+        monkeypatch.setattr("clearwing.agent.operator._create_llm", lambda *_, **__: supervisor)
+        config = OperatorConfig(goals=["scan"], target="10.0.0.1", **options)
+        result = await OperatorAgent(config).arun()
+        return result, client, supervisor
+
+    @pytest.mark.asyncio
+    async def test_turn_with_only_a_gated_tool_call_does_not_end_the_run(self, monkeypatch):
+        result, client, supervisor = await self._run(
+            monkeypatch,
+            [
+                _FakeResponse(tool_calls=[_call("c1", "record_finding", description="port 443")]),
+                _FakeResponse(tool_calls=[_call("c2", "enumerate_cipher_suites", host="h1")]),
+                _FakeResponse(text="Cipher scan finished."),
+            ],
+            [record_finding, enumerate_cipher_suites],
+        )
+
+        assert (result.status, result.error) == ("completed", "")
+        assert len(client.calls) == 3
+        # The supervisor decides on what the agent said after the approval.
+        assert "Cipher scan finished." in supervisor.prompts[0]
+
+    @pytest.mark.asyncio
+    async def test_findings_and_history_survive_an_auto_approved_scan(self, monkeypatch):
+        result, client, _ = await self._run(
+            monkeypatch,
+            [
+                _FakeResponse(tool_calls=[_call("c1", "record_finding", description="port 443")]),
+                _FakeResponse(
+                    text="Checking TLS next.",
+                    tool_calls=[_call("c2", "enumerate_cipher_suites", host="h1")],
+                ),
+                _FakeResponse(text="Cipher scan finished."),
+                # Only reached if the operator wrongly starts the goals over.
+                _FakeResponse(text="Starting over."),
+            ],
+            [record_finding, enumerate_cipher_suites],
+            decisions=["GOALS_COMPLETE"] * 5,
+        )
+
+        assert result.status == "completed"
+        assert result.findings == [{"description": "port 443"}]
+        # The goals were sent once, not again after the approval.
+        assert [m.role for m in client.calls[-1][0]].count("user") == 1
+
+    @pytest.mark.asyncio
+    async def test_consecutive_gated_tools_are_each_approved(self, monkeypatch):
+        result, client, _ = await self._run(
+            monkeypatch,
+            [
+                # Two gated calls in one batch, then a third in its own turn.
+                _FakeResponse(
+                    tool_calls=[
+                        _call("c1", "enumerate_cipher_suites", host="h1"),
+                        _call("c2", "enumerate_cipher_suites", host="h2"),
+                    ]
+                ),
+                _FakeResponse(tool_calls=[_call("c3", "enumerate_cipher_suites", host="h3")]),
+                _FakeResponse(tool_calls=[_call("c4", "record_finding", description="weak TLS")]),
+                _FakeResponse(text="All hosts done."),
+            ],
+            [record_finding, enumerate_cipher_suites],
+        )
+
+        assert result.status == "completed"
+        tool_results = {
+            m.tool_response_call_id: m.content for m in client.calls[-1][0] if m.role == "tool"
+        }
+        assert [tool_results[c] for c in ("c1", "c2", "c3")] == [
+            "weak ciphers on h1",
+            "weak ciphers on h2",
+            "weak ciphers on h3",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_silent_exploit_request_escalates_and_does_not_run(self, monkeypatch):
+        exploited: list[str] = []
+
+        @tool
+        def gated_exploit(target: str) -> str:
+            """Exploit a target after approval."""
+            if interrupt(f"Approve exploit of {target}?"):
+                exploited.append(target)
+            return "done"
+
+        result, _, _ = await self._run(
+            monkeypatch,
+            [_FakeResponse(tool_calls=[_call("c1", "gated_exploit", target="10.0.0.1")])],
+            [gated_exploit],
+        )
+
+        assert result.status == "escalated"
+        assert "approval required" in result.escalation_question
+        assert exploited == []
+
+    @pytest.mark.asyncio
+    async def test_max_turns_still_bounds_a_run_that_only_hits_approvals(self, monkeypatch):
+        result, client, _ = await self._run(
+            monkeypatch,
+            [
+                _FakeResponse(tool_calls=[_call(f"c{i}", "enumerate_cipher_suites", host="h")])
+                for i in range(20)
+            ],
+            [enumerate_cipher_suites],
+            max_turns=3,
+        )
+
+        assert (result.status, result.turns) == ("max_turns", 3)
+        assert len(client.calls) == 4  # the first turn plus one per approved resume
+
+    @pytest.mark.asyncio
+    async def test_silence_after_an_approval_keeps_the_text_from_before_it(self, monkeypatch):
+        said: list[str] = []
+        result, _, supervisor = await self._run(
+            monkeypatch,
+            [
+                _FakeResponse(tool_calls=[_call("c1", "record_finding", description="port 443")]),
+                _FakeResponse(
+                    text="Checking TLS next.",
+                    tool_calls=[_call("c2", "enumerate_cipher_suites", host="h1")],
+                ),
+                _FakeResponse(text=""),
+            ],
+            [record_finding, enumerate_cipher_suites],
+            on_message=lambda role, text: said.append(text) if role == "agent" else None,
+        )
+
+        assert result.status == "completed"
+        assert "Checking TLS next." in supervisor.prompts[0]
+        assert said == ["Checking TLS next."]  # reported once, not again after the resume
+
+    @pytest.mark.asyncio
+    async def test_history_compacted_during_the_resume_is_still_readable(self, monkeypatch):
+        class _CompactingClient(_FakeNativeClient):
+            async def achat_stream(self, *, messages, **kwargs):
+                response = await super().achat_stream(messages=messages, **kwargs)
+                if len(self.calls) == 3:
+                    # What compaction leaves behind: a summary that is a genai
+                    # ChatMessage, not one of the runtime's own message classes.
+                    history = graph.get_state(thread).values["messages"]
+                    history[0] = ChatMessage("user", "[Session Summary]")
+                return response
+
+        thread: dict = {}
+        client = _CompactingClient(
+            [
+                _FakeResponse(tool_calls=[_call("c1", "record_finding", description="port 443")]),
+                _FakeResponse(tool_calls=[_call("c2", "enumerate_cipher_suites", host="h1")]),
+                _FakeResponse(text=""),
+            ]
+        )
+        graph = _make_graph(client, [record_finding, enumerate_cipher_suites])
+        operator = OperatorAgent(OperatorConfig(goals=["scan"], target="10.0.0.1"))
+
+        await graph.ainvoke({"messages": [{"role": "user", "content": "go"}]}, thread)
+        await graph.ainvoke(Command(resume=True), thread)
+
+        assert operator._latest_agent_text(graph, thread) == ""
