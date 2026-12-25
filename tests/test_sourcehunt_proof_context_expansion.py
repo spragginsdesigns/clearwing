@@ -514,6 +514,23 @@ _NO_ENCODING = "required_structural_encoding_is_absent"
             },
             _NO_GUARD,
         ),
+        # Another live identifier reaches the same table with no guard at all.
+        (
+            {
+                "store.py": _TABLE
+                + _store("checked", _REJECT)
+                + _store("unchecked").replace("slice_num", "total")
+            },
+            _NO_GUARD,
+        ),
+        (
+            {
+                "store.py": _TABLE
+                + _store("checked", _REJECT.replace("0xFFFE", "0xFFFF"))
+                + _store("unchecked").replace("slice_num", "total")
+            },
+            _NO_GUARD,
+        ),
         (
             {
                 "store.py": _TABLE
@@ -545,6 +562,8 @@ _NO_ENCODING = "required_structural_encoding_is_absent"
         "one_of_two_callers",
         "one_of_two_writers",
         "one_of_two_writers_mechanical",
+        "writer_of_another_identifier",
+        "writer_of_another_identifier_mechanical",
         "same_method_name",
         "module_level_after_function",
         "merged_candidates",
