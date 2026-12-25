@@ -124,7 +124,12 @@ class CertificateCompiler:
             claim = self._claim(claim_id)
             if claim is not None:
                 assumption_ids.update(claim.assumption_ids)
-        dependencies = [fact for fact in facts if fact.id in set(candidate.fact_ids)]
+        # Expanded context lets a judgment cite code outside the candidate. A
+        # change to that code has to make the certificate stale as well. This
+        # covers evidence behind obligation claims, not `no_counterexample`
+        # answers, which support no claim.
+        dependency_ids = {*candidate.fact_ids, *self._cited_fact_ids(evidence)}
+        dependencies = [fact for fact in facts if fact.id in dependency_ids]
         files = sorted({fact.location.file for fact in dependencies if fact.location is not None})
         symbols = sorted(
             {
@@ -300,6 +305,15 @@ class CertificateCompiler:
                     if evidence is not None:
                         evidence_ids.add(evidence.logical_id)
         return evidence_ids
+
+    def _cited_fact_ids(self, evidence_ids: set[str]) -> set[str]:
+        return {
+            str(fact_id)
+            for evidence_id in evidence_ids
+            if (evidence := self._evidence(evidence_id)) is not None
+            for observation in evidence.observations
+            for fact_id in observation.get("cited_fact_ids", [])
+        }
 
     def _report_claims(self, obligations: list[Obligation]) -> list[dict[str, object]]:
         report_claims: list[dict[str, object]] = []

@@ -33,6 +33,7 @@ from .falsifier import BoundedFalsifier, FalsificationPlanner
 from .graph import ProofGraph, revise
 from .learning import LearnedMechanismGenerator, LearningRegistry, RetrospectiveCompiler
 from .models import (
+    EXPAND_CONTEXT,
     Action,
     ActionStatus,
     Candidate,
@@ -55,6 +56,7 @@ from .resolvers import (
 )
 from .scheduler import ActionScheduler, InvestigationBudget, is_dynamic_action
 from .snapshot import capture_snapshot
+from .source_index import SourceIndex
 from .store import ProofStore
 from .telemetry import ProofTelemetryCompiler
 from .validation import (
@@ -469,6 +471,7 @@ class ProofFlowRunner:
                 calibration=scheduler_calibration,
             )
             threats = store.latest_threats(snapshot.id)
+            source = SourceIndex(extraction.facts, repo_path)
             await self._investigate_candidates(
                 store,
                 graph,
@@ -479,6 +482,7 @@ class ProofFlowRunner:
                 command_runner=command_runner,
                 validation_manifest=validation_manifest,
                 repo_path=Path(repo_path),
+                source=source,
                 threat_models={
                     candidate.logical_id: threats.get(candidate.threat_model_id or "")
                     for candidate in candidates
@@ -761,10 +765,11 @@ class ProofFlowRunner:
         command_runner: CommandRunner | None,
         validation_manifest: ValidationManifest | None,
         repo_path: Path,
+        source: SourceIndex,
         threat_models: dict[str, Any | None],
     ) -> None:
         mechanical = MechanicalResolver()
-        context_builder = ContextPacketBuilder()
+        context_builder = ContextPacketBuilder(source=source)
         candidate_by_id = {
             identifier: candidate
             for candidate in candidates
@@ -779,6 +784,18 @@ class ProofFlowRunner:
             threat_model = threat_models.get(candidate.logical_id)
             obligation_id = running.obligation_ids[0]
             obligation = graph.obligations[obligation_id]
+            requested_context = [str(item) for item in running.inputs.get("requested_context", [])]
+            if running.template == EXPAND_CONTEXT:
+                # This step gathers source; it never resolves the obligation.
+                # FAILED means a retry would see nothing new, so the scheduler
+                # goes straight to the frontier route.
+                found = context_builder.can_expand(candidate, facts, requested_context)
+                scheduler.complete(
+                    running,
+                    status=ActionStatus.COMPLETED if found else ActionStatus.FAILED,
+                    error=None if found else "no further source context is available",
+                )
+                continue
             resolution = None
             output_evidence_ids: list[str] = []
             if is_dynamic_action(running.template):
@@ -813,6 +830,8 @@ class ProofFlowRunner:
                         threat_model=threat_model,
                         assumptions=list(graph.assumptions.values()),
                         evaluation_hints=self.config.evaluation_hints,
+                        expand=bool(running.inputs.get("expanded_context")),
+                        requested_context=requested_context,
                     )
                     store.append(packet)
                     try:
@@ -831,6 +850,9 @@ class ProofFlowRunner:
                                 candidate,
                                 obligation,
                                 packet,
+                                facts=facts,
+                                evidence_records=list(graph.evidence.values()),
+                                claim_records=list(graph.claims.values()),
                             )
                     except Exception as exc:
                         logger.warning(
@@ -863,6 +885,7 @@ class ProofFlowRunner:
                 evidence_ids=[evidence.logical_id for evidence in resolution.evidence]
                 or output_evidence_ids,
                 claim_ids=[claim.logical_id for claim in resolution.claims],
+                missing_context=resolution.missing_context,
             )
 
     @staticmethod

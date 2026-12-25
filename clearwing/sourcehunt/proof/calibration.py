@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from .models import Action, ActionStatus, StrictModel
+from .models import EXPAND_CONTEXT, Action, ActionStatus, StrictModel
 from .store import ProofStore
 
 
@@ -103,6 +103,10 @@ class SchedulerCalibrationCompiler:
             actions = list(store.latest(Action).values())
             calls = _calls_by_action(root / "spend-ledger.jsonl")
             for action in actions:
+                # Expansion never outputs a claim or evidence itself, so scoring
+                # it here would only teach the scheduler to put it off.
+                if action.template == EXPAND_CONTEXT:
+                    continue
                 key = profile_key(action.template, action.model_route)
                 aggregate = aggregates[key]
                 aggregate["template"] = action.template

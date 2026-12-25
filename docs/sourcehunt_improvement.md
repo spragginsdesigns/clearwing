@@ -2140,8 +2140,9 @@ separate from implementation status.
 - Completeness-aware bounded packets containing the threat model, prior atomic
   claims, evidence summaries, and only cited repository facts.
 - A global value-of-information scheduler with shared run-wide action, model,
-  dynamic, exploration, and falsification accounting; local judgments receive
-  one bounded frontier escalation.
+  dynamic, exploration, and falsification accounting; local judgments blocked
+  on missing context receive one deterministic source expansion and local
+  retry, then one bounded frontier escalation.
 - A bounded exploratory lane, finite independent falsifier, strict
   manifest-driven sandbox validation, evidence-class gates, rejection and
   incomplete certificates, and unsupported-claim auditing.

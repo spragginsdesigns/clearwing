@@ -28,6 +28,8 @@ from .models import (
 )
 from .store import ProofStore
 
+_MAX_MISSING_CONTEXT = 10
+
 
 @dataclass
 class Resolution:
@@ -36,6 +38,8 @@ class Resolution:
     evidence: list[Evidence] = field(default_factory=list)
     derivations: list[Derivation] = field(default_factory=list)
     blocked_reason: str | None = None
+    # Set only for a blocked judgment that names what it lacked.
+    missing_context: list[str] = field(default_factory=list)
 
 
 class BoundedJudgment(StrictModel):
@@ -1065,8 +1069,9 @@ Use only the supplied packet. Unknown or missing edges remain unknown. Cite
 every fact, evidence item, prior claim, and assumption used by its supplied
 ID. Assumptions remain labeled assumptions and cannot prove themselves. Do
 not infer remote reachability, exploitability, or memory corruption from a
-crash alone. Return §blocked§ when named missing context is required, and
-§conflicting_evidence§ when supplied facts conflict."""
+crash alone. Code in other functions shown in `source_slices` is context and
+cannot be the basis of `disproven`. Return §blocked§ when named missing
+context is required, and §conflicting_evidence§ when supplied facts conflict."""
 
     def __init__(self, llm: Any):
         self.llm = llm
@@ -1076,6 +1081,10 @@ crash alone. Return §blocked§ when named missing context is required, and
         candidate: Candidate,
         obligation: Obligation,
         packet: ContextPacket,
+        *,
+        facts: list[Fact] | None = None,
+        evidence_records: list[Evidence] | None = None,
+        claim_records: list[Claim] | None = None,
     ) -> Resolution:
         response = await self.llm.aask_text(
             system=self.SYSTEM_PROMPT,
@@ -1135,7 +1144,32 @@ crash alone. Return §blocked§ when named missing context is required, and
             return Resolution(
                 status=status,
                 blocked_reason="; ".join(judgment.missing_context) or judgment.conclusion,
+                missing_context=(
+                    judgment.missing_context[:_MAX_MISSING_CONTEXT]
+                    if status == ObligationStatus.BLOCKED
+                    else []
+                ),
             )
+        if status == ObligationStatus.DISPROVEN:
+            # Source slices show facts the generator did not tie to this
+            # candidate, such as a guard in one of several callers. Nothing here
+            # can check that such a guard covers every path.
+            cited = _cited_fact_ids(judgment, evidence_records or [], claim_records or [])
+            outside = cited - set(candidate.fact_ids)
+            if outside:
+                places = {
+                    fact.id: f"{fact.id} at {fact.location.file}:{fact.location.line}"
+                    for fact in facts or []
+                    if fact.location is not None
+                }
+                named = ", ".join(places.get(item, item) for item in sorted(outside))
+                return Resolution(
+                    status=ObligationStatus.BLOCKED,
+                    blocked_reason=(
+                        "Refutation cites context outside the candidate's own facts "
+                        f"({named}); expanded context can support a proof but cannot refute."
+                    ),
+                )
         supports = status == ObligationStatus.PROVEN
         claim = Claim(
             snapshot_id=candidate.snapshot_id,
@@ -1197,6 +1231,45 @@ crash alone. Return §blocked§ when named missing context is required, and
             evidence=[evidence],
             derivations=[derivation],
         )
+
+
+def _cited_fact_ids(
+    judgment: BoundedJudgment,
+    evidence: list[Evidence],
+    claims: list[Claim],
+) -> set[str]:
+    """Return the facts a judgment cites, directly or through claims and evidence.
+
+    Without the indirect ones, a claim proven from a caller's code could be cited
+    in place of the caller's facts. An ID with no record is returned as it is, so
+    a citation that cannot be followed is never mistaken for a candidate fact.
+    """
+
+    records: dict[str, object] = {}
+    for item in [*evidence, *claims]:
+        records.update({item.id: item, item.logical_id: item})
+    fact_ids = set(judgment.cited_fact_ids)
+    pending = [*judgment.cited_evidence_ids, *judgment.cited_claim_ids]
+    followed: set[str] = set()
+    while pending:
+        identifier = pending.pop()
+        if identifier in followed:
+            continue
+        followed.add(identifier)
+        record = records.get(identifier)
+        if isinstance(record, Claim):
+            pending.extend(record.supporting_evidence_ids)
+            pending.extend(record.contradicting_evidence_ids)
+        elif isinstance(record, Evidence):
+            # Only model judgments use these keys. Mechanical rules read nothing
+            # but the candidate's own facts, so their evidence needs no check.
+            for observation in record.observations:
+                fact_ids.update(observation.get("cited_fact_ids", []))
+                pending.extend(observation.get("cited_evidence_ids", []))
+                pending.extend(observation.get("cited_claim_ids", []))
+        else:
+            fact_ids.add(identifier)
+    return fact_ids
 
 
 def apply_resolution(

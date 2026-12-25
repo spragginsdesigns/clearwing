@@ -110,6 +110,7 @@ from .scheduler import (
     is_dynamic_action,
 )
 from .snapshot import SnapshotError, capture_snapshot
+from .source_index import SourceIndex
 from .store import ProofStore
 from .telemetry import ProofTelemetryCompiler
 from .validation import (
@@ -210,6 +211,7 @@ __all__ = [
     "SchedulerCalibration",
     "SchedulerCalibrationCompiler",
     "SanitizerValidationBackend",
+    "SourceIndex",
     "SourceLocation",
     "StateMachineGenerator",
     "TemporalSafetyGenerator",
