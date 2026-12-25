@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,11 +50,17 @@ class _FakeDocker:
         if cmd[:2] == ["docker", "load"]:
             if self.load_fail:
                 return _Result(1, "", "load error")
-            self.loaded = cmd[cmd.index("-i") + 1]
-            self.loaded_all = getattr(self, "loaded_all", [])
-            self.loaded_all.append(self.loaded)
+            self.loaded = self._image_bytes(cmd, kw)
             return _Result(0)
         return _Result(0)
+
+    @staticmethod
+    def _image_bytes(cmd, kw):
+        """What the docker CLI reads: the -i file, or else its standard input."""
+        if "-i" in cmd:
+            return Path(cmd[cmd.index("-i") + 1]).read_bytes()
+        with os.fdopen(os.dup(kw["stdin"].fileno()), "rb") as stdin:
+            return stdin.read()
 
 
 def _pinned_manifest(profiles):
@@ -132,7 +139,7 @@ def test_import_verifies_loads_and_installs_pins():
     d2 = _FakeDocker()
     store = ImagePinStore(path=f"{tempfile.mkdtemp()}/pins.json")
     manifest = import_bundle(out, process=d2, pin_store=store)
-    assert d2.loaded == str(Path(out) / BUNDLE_IMAGES_DIR / "node.tar")
+    assert d2.loaded == (Path(out) / BUNDLE_IMAGES_DIR / "node.tar").read_bytes()
     installed = store.load()
     assert installed.pins["node"].repo_digest == "node@sha256:" + "e" * 64
     assert installed.pins["node"].tag_ref == offline_image_tag("node")
@@ -183,7 +190,29 @@ def test_import_refuses_an_entry_without_a_checksum(tmp_path):
     assert docker.calls == []
 
     import_bundle(bundle, process=docker, verify=False)
-    assert docker.loaded == str(bundle / BUNDLE_IMAGES_DIR / "python.tar")
+    assert docker.loaded == b"IMAGE"
+
+
+@pytest.mark.parametrize("how", ["overwrite", "replace"])
+def test_import_loads_the_bytes_it_checked(tmp_path, how):
+    # Someone who can write to the bundle changes the tar after the checksum.
+    bundle = _bundle_with_entry(tmp_path, "python.tar", hashlib.sha256(b"GOOD").hexdigest())
+    tar = bundle / BUNDLE_IMAGES_DIR / "python.tar"
+    tar.write_bytes(b"GOOD")
+
+    class SwapBeforeLoad(_FakeDocker):
+        def run(self, cmd, **kw):
+            if how == "replace":
+                (tmp_path / "evil.tar").write_bytes(b"EVIL")
+                (tmp_path / "evil.tar").replace(tar)
+            else:
+                tar.write_bytes(b"EVIL")
+            return super().run(cmd, **kw)
+
+    docker = SwapBeforeLoad()
+    import_bundle(bundle, process=docker)
+    assert tar.read_bytes() == b"EVIL"
+    assert docker.loaded == b"GOOD"
 
 
 @pytest.mark.parametrize("verify", [True, False])

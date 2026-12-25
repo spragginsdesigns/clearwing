@@ -66,6 +66,12 @@ setuid programs no longer raise privileges, which matters only after switching t
 a non-root user. A Kali container created by an older version keeps its old
 settings until `kali_cleanup` removes it.
 
+`clearwing prestage --import` copies each image tar to a private temporary file,
+checks the SHA-256 of that copy and loads the same copy, so set `TMPDIR` to a
+directory with room for the largest tar. The checksums come from the bundle's own
+manifest, which is not signed: they detect damage in transit and changes during
+the import, not a bundle that was replaced as a whole.
+
 When enhanced isolation (`--gvisor`) is requested, a sandbox either runs under
 that runtime or does not start; Clearwing never falls back to the default
 runtime. `sourcehunt --reveng`, `--watch` and `--webhook` cannot use it yet and
