@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from clearwing.data.fts import literal_fts_query
+
 # Knowledge categories
 CATEGORIES = (
     "successful_exploits",
@@ -262,6 +264,7 @@ class SemanticMemory:
         top_k: int,
     ) -> list[Knowledge]:
         """FTS5 keyword search fallback."""
+        fts_query = literal_fts_query(query)
         with self._lock, self._get_connection() as conn:
             if category:
                 rows = conn.execute(
@@ -274,7 +277,7 @@ class SemanticMemory:
                     ORDER BY rank
                     LIMIT ?
                     """,
-                    (query, category, top_k),
+                    (fts_query, category, top_k),
                 ).fetchall()
             else:
                 rows = conn.execute(
@@ -287,7 +290,7 @@ class SemanticMemory:
                     ORDER BY rank
                     LIMIT ?
                     """,
-                    (query, top_k),
+                    (fts_query, top_k),
                 ).fetchall()
         return [self._row_to_knowledge(r) for r in rows]
 

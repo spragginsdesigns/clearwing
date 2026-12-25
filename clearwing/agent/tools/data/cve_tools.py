@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import zipfile
 from pathlib import Path
 from typing import Any
 
 from clearwing.agent.tooling import interrupt, tool
+from clearwing.data.fts import literal_fts_query
 
 _CVE_ZIP_URL = "https://github.com/CVEProject/cvelistV5/archive/refs/heads/main.zip"
 _DB_NAME = "cve.db"
+
+# The FTS5 syntax cve_search documents: AND, OR, NOT, "exact phrase", prefix*.
+_FTS5_SYNTAX = re.compile(r'\b(?:AND|OR|NOT)\b|"|\w\*')
 
 
 def _db_dir() -> Path:
@@ -275,7 +280,8 @@ def cve_search(
     Args:
         query: Search terms (e.g. "1password", "SRP authentication bypass",
             "AES-GCM nonce reuse"). Supports FTS5 syntax: AND, OR, NOT,
-            "exact phrase", prefix*.
+            "exact phrase", prefix*. When using it, quote hyphenated
+            terms: "AES-GCM" OR SRP.
         min_cvss: Minimum CVSS score filter (0.0-10.0).
         max_results: Maximum number of results to return.
         date_after: Only include CVEs published after this date (YYYY-MM-DD).
@@ -290,11 +296,7 @@ def cve_search(
         return {"error": str(e)}
 
     try:
-        fts_query = query
-        if not any(op in query.upper() for op in ("AND", "OR", "NOT", '"')):
-            terms = query.split()
-            if len(terms) > 1:
-                fts_query = " AND ".join(f'"{t}"' if " " in t else t for t in terms)
+        fts_query = query if _FTS5_SYNTAX.search(query) else literal_fts_query(query)
 
         sql = """
             SELECT c.cve_id, c.cvss_score, c.cvss_severity, c.description,
