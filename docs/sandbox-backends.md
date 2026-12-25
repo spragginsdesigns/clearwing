@@ -53,6 +53,19 @@ sockets at all, not even local ones.
 mounts only the binary, not the directory around it, so a library that the binary
 expects next to itself is not visible.
 
+Two agent tools start containers of their own:
+
+| Tool | `no-new-privileges` | Seccomp profile | Capabilities |
+|---|---|---|---|
+| Runtime-created tools (`create_custom_tool`) | yes | Docker's default | none |
+| Kali container (`kali_setup`) | yes | Docker's default | Docker's default |
+
+The Kali container keeps Docker's defaults because the hunt profile blocks the
+`AF_PACKET` sockets that port scanners and sniffers use. Inside it, `sudo` and other
+setuid programs no longer raise privileges, which matters only after switching to
+a non-root user. A Kali container created by an older version keeps its old
+settings until `kali_cleanup` removes it.
+
 When enhanced isolation (`--gvisor`) is requested, a sandbox either runs under
 that runtime or does not start; Clearwing never falls back to the default
 runtime. `sourcehunt --reveng`, `--watch` and `--webhook` cannot use it yet and

@@ -50,6 +50,9 @@ def kali_setup() -> dict:
         command="sleep infinity",
         name=CONTAINER_NAME,
         network_mode=network_mode,
+        # Docker's default seccomp profile and capabilities stay: the hunter
+        # profile blocks the packet sockets that scanners and sniffers need.
+        security_opt=["no-new-privileges:true"],
         detach=True,
         tty=True,
     )

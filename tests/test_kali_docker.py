@@ -1,8 +1,12 @@
 """Tests for Kali Docker tool (requires Docker daemon)."""
 
 import shutil
+import uuid
+from unittest.mock import MagicMock
 
 import pytest
+
+from clearwing.agent.tools.ops import kali_docker_tool
 
 docker_available = shutil.which("docker") is not None
 
@@ -95,3 +99,36 @@ class TestKaliDocker:
         finally:
             container.stop(timeout=2)
             container.remove()
+
+    def test_kali_container_cannot_gain_privileges(self, monkeypatch):
+        try:
+            docker_lib.from_env().images.get("kalilinux/kali-rolling")
+        except docker_lib.errors.ImageNotFound:
+            pytest.skip("needs the kalilinux/kali-rolling image")
+        name = f"clearwing-kali-test-{uuid.uuid4().hex[:8]}"  # never the user's container
+        monkeypatch.setattr(kali_docker_tool, "CONTAINER_NAME", name)
+        monkeypatch.setattr(kali_docker_tool, "interrupt", lambda prompt: True)
+        container_id = kali_docker_tool.kali_setup.invoke({})["container_id"]
+
+        def run(command):
+            return kali_docker_tool.kali_execute.invoke(
+                {"container_id": container_id, "command": command}
+            )["output"]
+
+        try:
+            assert "NoNewPrivs:\t1" in run("cat /proc/self/status")
+            # Root keeps CAP_NET_RAW and packet sockets, which nmap and tcpdump need.
+            packet_socket = "socket(S, 17, 3, 768) and print q(ok) or print $!"
+            assert run(f"perl -e '{packet_socket}'") == "ok"
+        finally:
+            kali_docker_tool.kali_cleanup.invoke({"container_id": container_id})
+
+
+def test_kali_setup_asks_for_no_new_privileges(monkeypatch):
+    errors = pytest.importorskip("docker").errors
+    fake = MagicMock()
+    fake.containers.get.side_effect = errors.NotFound("no container")
+    monkeypatch.setattr("docker.from_env", lambda: fake)
+
+    assert kali_docker_tool.kali_setup.invoke({})["status"] == "created"
+    assert fake.containers.run.call_args.kwargs["security_opt"] == ["no-new-privileges:true"]
