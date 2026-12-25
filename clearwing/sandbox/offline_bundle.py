@@ -192,18 +192,35 @@ def import_bundle(
     """Verify, ``docker load`` each tar, and install a bundle on the air-gapped host.
 
     Integrity is checked per tar against the manifest's SHA-256 (there is no
-    return channel to re-request a corrupt transfer). On success the pin
-    manifest is written so the backend's offline map resolves, and every fat
+    return channel to re-request a corrupt transfer), so an entry without one is
+    refused, as is a tar outside the bundle's images directory. On success the
+    pin manifest is written so the backend's offline map resolves, and every fat
     image is loaded for direct use.
     """
     d = Path(bundle_dir)
+    # Resolve only the bundle itself: if "images" is a symlink that leaves the
+    # bundle, its tars must count as outside.
+    images_root = d.resolve() / BUNDLE_IMAGES_DIR
     manifest = BundleManifest.from_dict(
         json.loads((d / BUNDLE_MANIFEST_NAME).read_text(encoding="utf-8"))
     )
 
+    if not manifest.entries:
+        raise RuntimeError(f"bundle {d} lists no images")
+
     for entry in manifest.entries:
         tar_path = d / BUNDLE_IMAGES_DIR / entry.image_tar
-        if verify and entry.sha256:
+        if not tar_path.resolve().is_relative_to(images_root):
+            raise RuntimeError(
+                f"bundle entry {entry.profile!r} points outside the images directory: "
+                f"{entry.image_tar!r}"
+            )
+        if verify:
+            if not entry.sha256:
+                raise RuntimeError(
+                    f"bundle integrity check failed for {entry.image_tar}: "
+                    "the manifest has no sha256 for it"
+                )
             actual = _sha256_file(tar_path)
             if actual != entry.sha256:
                 raise RuntimeError(
