@@ -93,10 +93,9 @@ create a new plan and checkpoint under a new experiment ID.
 
 ### Model endpoint requirement
 
-`clearwing eval sourcehunt-run` varies the model name per arm but currently
-uses one OpenAI-compatible endpoint configuration for the campaign. The
-simplest setup is a gateway that can route both the local and frontier model
-names:
+`clearwing eval sourcehunt-run` varies the model name per arm. The simplest
+setup is one OpenAI-compatible gateway that can route both the local and
+frontier model names, passed as `--base-url`:
 
 ```bash
 export EVAL_GATEWAY_URL=https://your-gateway.example/v1
@@ -105,10 +104,25 @@ export LOCAL_MODEL=your-pinned-local-model
 export FRONTIER_MODEL=your-pinned-frontier-model
 ```
 
-If the local and frontier models cannot be reached through one endpoint, run
-the arms with an external tier-aware executor and import the resulting
-sessions with `clearwing eval sourcehunt-observe`. Do not point a local model
-name at a frontier-only endpoint or silently substitute a different model.
+If the two tiers are served by different endpoints, pass one URL per tier in
+place of `--base-url "$EVAL_GATEWAY_URL"` in the commands below:
+
+```text
+--local-base-url http://localhost:8000/v1
+--frontier-base-url https://your-frontier.example/v1
+```
+
+A tier without its own URL uses `--base-url`. With only `--local-base-url`, the
+frontier tier uses Anthropic directly; `--frontier-base-url` alone is an error.
+`--api-key` (or `CLEARWING_API_KEY`) is sent to both endpoints, so only name
+endpoints that may see that key. The command prints the endpoint of each tier
+when it is first used; check it, and stop if it is wrong. Do not point a local
+model name at a frontier-only endpoint or silently substitute a different
+model.
+
+If the tiers need different API keys, run the arms with an external tier-aware
+executor and import the resulting sessions with
+`clearwing eval sourcehunt-observe`.
 
 Use immutable model revisions where the provider offers them. A moving
 `latest` alias invalidates longitudinal comparisons.
