@@ -1046,12 +1046,27 @@ and the extracted facts cannot show that every path is guarded: indirect calls
 are unresolved and control dominators are not available. A model refutation may
 rest only on the facts the generator attached to the candidate. If it cites
 anything else, directly or through an earlier claim or evidence item, the
-obligation stays blocked. Generators attach a guard only when it sits in the
-function that holds the suspected operation, and when several functions hold
-one, only when each of them has such a guard. Code outside every function has
-no known scope, so a guard there is never attached. `proof_falsifier` is a distinct role
-with a finite counterexample objective; its failure to find a counterexample
-does not count as positive evidence.
+obligation stays blocked.
+
+The structured and learned generators attach a guard only when it sits in the
+function that holds the suspected operation. When several functions hold one,
+each of them needs such a guard. In files with parsed function ranges, code
+outside every function has no known scope, so a guard there is never attached.
+For a reserved-sentinel candidate, a guard
+counts only if it rejects the reserved value of what that store writes, and a
+refutation that cites guards must cite one for every store. A guard neither has
+to come before the operation nor lie on every path to it, except that the
+mechanical sentinel rule requires an earlier line.
+
+There are two exceptions. Function ranges come from the call graph, which parses
+C, C++, Python, JavaScript, and Go. In other languages, such as TypeScript and
+Java, the function is the last definition seen above the line, so two methods
+with one name in a file count as one function. The exploratory lane is the other
+exception: the model chooses the facts of its own candidates, so a guard from
+another function can be among them.
+
+`proof_falsifier` is a distinct role with a finite counterexample objective; its
+failure to find a counterexample does not count as positive evidence.
 
 ## Manual ASan Reproduction
 

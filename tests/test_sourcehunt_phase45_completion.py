@@ -45,7 +45,7 @@ from clearwing.sourcehunt.proof import (
     TemporalSafetyGenerator,
     ValidationManifest,
 )
-from clearwing.sourcehunt.proof.extractors import CommandResult
+from clearwing.sourcehunt.proof.extractors import CommandResult, FactExtractor
 from clearwing.ui.commands import eval as eval_command
 from clearwing.ui.commands import sourcehunt as sourcehunt_command
 
@@ -678,6 +678,36 @@ def test_phase5_retrospective_promotes_only_complete_proof_carrying_discoveries(
     assert generated[0].suspected_mechanism == candidate.suspected_mechanism
     assert generated[0].proof_plan_ids == ["injection-boundary-v2"]
     assert generated[0].generator.startswith("promoted:")
+
+
+def test_a_learned_mechanism_keeps_a_guard_only_beside_its_operation(tmp_path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    guard = "        if not user_input.isdigit():\n            return None\n"
+    method = "    def run(self, user_input):\n{guard}        return eval(user_input)\n"
+    (repo / "service.py").write_text(
+        "class Checked:\n" + method.format(guard=guard) + "class Open:\n" + method.format(guard=""),
+        encoding="utf-8",
+    )
+    (repo / "single.py").write_text(
+        "class Single:\n" + method.format(guard=guard), encoding="utf-8"
+    )
+    facts = FactExtractor(repo, "snapshot-2").extract().facts
+    bundle, _facts, _candidate = _exploratory_proof_fixture(tmp_path)
+    promoted = LearningRegistry.promote([bundle]).mechanisms[0]
+    seed = promoted.generator_seed.model_copy(
+        update={"required_fact_kinds": ["guard", "call"], "operation_markers": []}
+    )
+    registry = LearningRegistry.model_construct(
+        mechanisms=[promoted.model_copy(update={"generator_seed": seed})]
+    )
+
+    generated = LearnedMechanismGenerator(registry).generate("snapshot-2", facts)
+
+    guards = {fact.id: fact.location.file for fact in facts if fact.kind == "guard"}
+    assert len(guards) == 2
+    attached = [[guards[item] for item in c.fact_ids if item in guards] for c in generated]
+    assert sorted(attached) == [[], ["single.py"]]
 
 
 def test_phase5_refuses_to_promote_incomplete_falsification(tmp_path) -> None:

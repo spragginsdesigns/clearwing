@@ -19,6 +19,7 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
+from .guards import GuardScopes
 from .models import (
     Action,
     ActionStatus,
@@ -392,6 +393,7 @@ class LearnedMechanismGenerator:
             if fact.location is None:
                 continue
             scopes[(fact.location.file, fact.location.function)].append(fact)
+        guard_scopes = GuardScopes(facts)
         candidates: list[Candidate] = []
         for promoted in self.registry.mechanisms:
             seed = promoted.generator_seed
@@ -405,6 +407,15 @@ class LearnedMechanismGenerator:
                 ):
                     continue
                 matched = [fact for fact in scope_facts if fact.kind in required]
+                operations = [fact for fact in matched if fact.kind != "guard"]
+                # Two methods with one name share this scope, so a guard is kept
+                # only when it sits in the function of every operation.
+                attached = [
+                    fact
+                    for fact in matched
+                    if fact.kind != "guard"
+                    or all(guard_scopes.same_function(fact, item) for item in operations)
+                ]
                 candidates.append(
                     Candidate(
                         snapshot_id=snapshot_id,
@@ -434,15 +445,15 @@ class LearnedMechanismGenerator:
                             }
                         ],
                         suspected_invariants=seed.suspected_invariants,
-                        fact_ids=sorted(fact.id for fact in matched),
+                        fact_ids=sorted(fact.id for fact in attached),
                         proof_plan_ids=seed.proof_plan_ids,
                         generator=f"promoted:{promoted.id}",
                         generator_version=self.version,
                         experimental=False,
                     )
                 )
-        by_id = {candidate.logical_id: candidate for candidate in candidates}
-        return sorted(by_id.values(), key=lambda candidate: candidate.logical_id)
+        # The pipeline merges equal candidates and settles which guards remain.
+        return sorted(candidates, key=lambda candidate: candidate.logical_id)
 
 
 class LearningCoverageSnapshot(StrictModel):
