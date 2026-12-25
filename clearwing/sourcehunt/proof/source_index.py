@@ -23,8 +23,8 @@ _C_FAMILY = {"c", "cpp"}
 # The call-graph builder skips files above the same size.
 _MAX_FILE_BYTES = 2_000_000
 _DECLARATION_KINDS = {"variable", "field", "parameter"}
-# Generators attach these kinds by symbol name from anywhere in the repository,
-# so their location does not say where the suspected operation happens.
+# These kinds are not the suspected operation. Except for guards, generators
+# attach them by symbol name from anywhere in the repository.
 _SUPPORTING_KINDS = {
     "guard",
     "call",

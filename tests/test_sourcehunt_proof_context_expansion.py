@@ -476,6 +476,131 @@ async def test_a_guard_only_a_slice_surfaced_cannot_refute(tmp_path, files, plac
     assert place in (obligation.blocked_reason or "")
 
 
+def _store(name: str, guard: str = "", indent: str = "") -> str:
+    """Return a function that stores a live identifier, guarded or not."""
+
+    body = (
+        f"def {name}(slice_num, index):\n"
+        "    slice_num += 1\n"
+        f"{guard}"
+        "    state_table[index] = slice_num\n"
+    )
+    return "".join(f"{indent}{line}\n" for line in body.splitlines())
+
+
+_TABLE = "state_table = [0xFFFF] * 8\n"
+_REJECT = "    if slice_num >= 0xFFFE:\n        return None\n"
+_NAMED_CALLER = _GUARDED_CALLER.replace("count", "slice_num")
+_EVALUATE = "def {name}(user_input):\n{guard}    return eval(user_input)\n"
+_DIGITS_ONLY = "    if not user_input.isdigit():\n        return None\n"
+_NO_ENCODING = "required_structural_encoding_is_absent"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("files", "predicate"),
+    [
+        (
+            {"decoder.py": _DECODER, "entry.py": _NAMED_CALLER, "replay.py": _OPEN_CALLER},
+            _NO_GUARD,
+        ),
+        ({"store.py": _TABLE + _store("checked", _REJECT) + _store("unchecked")}, _NO_GUARD),
+        # 0xFFFF is the value the mechanical guard rule recognises.
+        (
+            {
+                "store.py": _TABLE
+                + _store("checked", _REJECT.replace("0xFFFE", "0xFFFF"))
+                + _store("unchecked")
+            },
+            _NO_GUARD,
+        ),
+        (
+            {
+                "store.py": _TABLE
+                + "class Checked:\n"
+                + _store("put", _REJECT, "    ")
+                + "class Unchecked:\n"
+                + _store("put", indent="    ")
+            },
+            _NO_GUARD,
+        ),
+        ({"store.py": _TABLE + _store("put") + "if slice_num >= 0xFFFE:\n    exit()\n"}, _NO_GUARD),
+        # Both calls look the same, so the pipeline merges them into one candidate.
+        (
+            {
+                "checked.py": _EVALUATE.format(name="checked", guard=_DIGITS_ONLY),
+                "unchecked.py": _EVALUATE.format(name="unchecked", guard=""),
+            },
+            _NO_ENCODING,
+        ),
+        (
+            {
+                "evaluate.py": "if user_input is None:\n    exit()\n"
+                + _EVALUATE.format(name="evaluate", guard="")
+            },
+            _NO_ENCODING,
+        ),
+    ],
+    ids=[
+        "one_of_two_callers",
+        "one_of_two_writers",
+        "one_of_two_writers_mechanical",
+        "same_method_name",
+        "module_level_after_function",
+        "merged_candidates",
+        "module_level_before_function",
+    ],
+)
+async def test_a_guard_in_another_function_cannot_refute(tmp_path, files, predicate) -> None:
+    result, store, _calls = await _investigate(tmp_path, files, _refute_with_every_guard(predicate))
+
+    assert result.certificates
+    assert CertificateKind.REJECTION not in {item.kind for item in result.certificates}
+    obligations = [
+        item for item in store.latest(Obligation).values() if item.predicate == predicate
+    ]
+    assert obligations
+    assert ObligationStatus.DISPROVEN not in {item.status for item in obligations}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guarded", [True, False], ids=["same_function", "caller"])
+async def test_the_falsifier_can_only_cite_a_guard_beside_the_operation(tmp_path, guarded) -> None:
+    def answer(route, packet):
+        if route != "proof_falsifier":
+            return {"status": "unknown", "conclusion": "Unclear."}
+        guards = [item["id"] for item in packet["facts"] if item["kind"] == "guard"]
+        target = next(item for item in packet["obligations"] if item["predicate"] == _NO_GUARD)
+        if not guards:
+            return {"status": "no_counterexample", "conclusion": "No guard was supplied."}
+        return {
+            "status": "counterexample_found",
+            "conclusion": "A guard rejects the value.",
+            "contradicted_obligation_id": target["id"],
+            "cited_fact_ids": guards,
+        }
+
+    decoder = _DECODER
+    if guarded:
+        decoder = decoder.replace("    state_table[index]", f"{_REJECT}    state_table[index]")
+    files = {"decoder.py": decoder, "entry.py": _NAMED_CALLER, "replay.py": _OPEN_CALLER}
+    result, _store_, calls = await _investigate(tmp_path, files, answer, falsify=True)
+
+    assert any(route == "proof_falsifier" for route, _packet in calls)
+    kinds = [item.kind for item in result.certificates]
+    assert kinds == [CertificateKind.REJECTION if guarded else CertificateKind.INCOMPLETE]
+
+
+@pytest.mark.asyncio
+async def test_a_guard_beside_every_operation_still_refutes(tmp_path) -> None:
+    files = {"store.py": _TABLE + _store("first", _REJECT) + _store("second", _REJECT)}
+    result, _store_, _calls = await _investigate(
+        tmp_path, files, _refute_with_every_guard(_NO_GUARD)
+    )
+
+    assert [item.kind for item in result.certificates] == [CertificateKind.REJECTION]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cite", ["claim", "evidence"])
 @pytest.mark.parametrize("pass_records", [True, False])

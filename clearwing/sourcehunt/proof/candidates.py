@@ -7,7 +7,15 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Protocol, cast
 
-from .models import Assumption, Candidate, Fact, ObligationStatus, ThreatModel
+from .models import (
+    Assumption,
+    Candidate,
+    Fact,
+    ObligationStatus,
+    SourceLocation,
+    ThreatModel,
+)
+from .source_index import SourceIndex
 
 
 @dataclass(frozen=True)
@@ -36,6 +44,7 @@ class ReservedSentinelGenerator:
         guards = [fact for fact in facts if fact.kind == "guard"]
         accesses = [fact for fact in facts if fact.kind in {"memory_access", "memory_write"}]
         calls = [fact for fact in facts if fact.kind == "call"]
+        scopes = _GuardScopes(facts)
 
         by_storage: dict[str, list[Fact]] = defaultdict(list)
         for sentinel in sentinels:
@@ -76,7 +85,23 @@ class ReservedSentinelGenerator:
                     or (fact.kind == "counter_update" and source in _expression(fact))
                 )
             ]
-            relevant_guards = [fact for fact in guards if source and source in _expression(fact)]
+            stores = [
+                fact
+                for fact in writes
+                if source in _identifiers(str(fact.properties.get("rhs", "")))
+            ]
+            store_guards = [
+                [
+                    guard
+                    for guard in guards
+                    if source in _expression(guard) and scopes.same_function(guard, store)
+                ]
+                for store in stores
+            ]
+            # One unguarded store is enough to reach the reserved value.
+            relevant_guards = (
+                [guard for found in store_guards for guard in found] if all(store_guards) else []
+            )
             relevant_accesses = [
                 fact
                 for fact in accesses
@@ -156,6 +181,7 @@ class AllocationAccessGenerator:
             for fact in facts
             if fact.kind in {"call", "call_edge", "reachability", "taint_path"}
         ]
+        scopes = _GuardScopes(facts)
         candidates: list[Candidate] = []
         for allocation in allocations:
             related_writes = [
@@ -192,7 +218,7 @@ class AllocationAccessGenerator:
                 local_guards = [
                     fact
                     for fact in guards
-                    if _same_scope(fact, allocation)
+                    if scopes.same_function(fact, write)
                     and relevant_symbols.intersection(
                         set(
                             fact.properties.get("guarded_symbols")
@@ -270,6 +296,7 @@ class InjectionBoundaryGenerator:
     }
 
     def generate(self, snapshot_id: str, facts: list[Fact]) -> list[Candidate]:
+        scopes = _GuardScopes(facts)
         candidates: list[Candidate] = []
         for fact in facts:
             callee = str(fact.properties.get("callee", "")).lower()
@@ -288,7 +315,7 @@ class InjectionBoundaryGenerator:
                 item
                 for item in facts
                 if item.id != fact.id
-                and _same_scope(item, fact)
+                and scopes.same_scope(item, fact)
                 and (
                     item.kind == "encoding"
                     or (
@@ -404,6 +431,7 @@ class AuthorizationBoundaryGenerator:
 
     def generate(self, snapshot_id: str, facts: list[Fact]) -> list[Candidate]:
         guards = [fact for fact in facts if fact.kind in {"guard", "authorization_policy"}]
+        scopes = _GuardScopes(facts)
         candidates: list[Candidate] = []
         for fact in facts:
             callee = str(fact.properties.get("callee", "")).lower()
@@ -412,7 +440,7 @@ class AuthorizationBoundaryGenerator:
             local_guards = [
                 guard
                 for guard in guards
-                if _same_scope(fact, guard)
+                if scopes.same_scope(guard, fact)
                 and any(
                     token in _expression(guard).lower()
                     for token in ("auth", "permit", "role", "owner", "principal")
@@ -447,6 +475,7 @@ class CryptographicPropertyGenerator:
     }
 
     def generate(self, snapshot_id: str, facts: list[Fact]) -> list[Candidate]:
+        scopes = _GuardScopes(facts)
         candidates: list[Candidate] = []
         for fact in facts:
             if fact.kind not in {"call", "assignment"}:
@@ -462,7 +491,7 @@ class CryptographicPropertyGenerator:
                 item
                 for item in facts
                 if item.id != fact.id
-                and _same_scope(item, fact)
+                and scopes.same_scope(item, fact)
                 and item.kind in {"crypto_contract", "crypto_precondition", "guard"}
             ]
             candidates.append(
@@ -488,6 +517,7 @@ class ParserBoundaryGenerator:
 
     def generate(self, snapshot_id: str, facts: list[Fact]) -> list[Candidate]:
         guards = [fact for fact in facts if fact.kind == "guard"]
+        scopes = _GuardScopes(facts)
         candidates: list[Candidate] = []
         for fact in facts:
             if fact.kind not in {"memory_access", "memory_write"}:
@@ -511,7 +541,7 @@ class ParserBoundaryGenerator:
             local_guards = [
                 guard
                 for guard in guards
-                if _same_scope(fact, guard)
+                if scopes.same_function(guard, fact)
                 and any(extent in _expression(guard) for extent in extents)
             ]
             local_boundaries = [
@@ -550,6 +580,7 @@ class StateMachineGenerator:
     version = "2"
 
     def generate(self, snapshot_id: str, facts: list[Fact]) -> list[Candidate]:
+        scopes = _GuardScopes(facts)
         candidates: list[Candidate] = []
         for fact in facts:
             if fact.kind != "assignment":
@@ -565,7 +596,7 @@ class StateMachineGenerator:
                 item
                 for item in facts
                 if item.id != fact.id
-                and _same_scope(item, fact)
+                and scopes.same_scope(item, fact)
                 and item.kind in {"guard", "state_model", "state_transition"}
             ]
             candidates.append(
@@ -594,6 +625,7 @@ class ConcurrencyResourceGenerator:
     _THREAD_MARKERS = {"pthread_create", "thread", "spawn", "go"}
 
     def generate(self, snapshot_id: str, facts: list[Fact]) -> list[Candidate]:
+        scopes = _GuardScopes(facts)
         candidates: list[Candidate] = []
         loops = [fact for fact in facts if fact.kind == "loop"]
         allocations = [fact for fact in facts if fact.kind == "allocation"]
@@ -604,7 +636,7 @@ class ConcurrencyResourceGenerator:
             local_limits = [
                 fact
                 for fact in facts
-                if _same_scope(fact, allocation) and fact.kind in {"guard", "resource_limit"}
+                if scopes.same_scope(fact, allocation) and fact.kind in {"guard", "resource_limit"}
             ]
             candidates.append(
                 Candidate(
@@ -700,6 +732,7 @@ class CandidatePipeline:
         snapshot_id: str,
         facts: list[Fact],
     ) -> CandidateGenerationResult:
+        guard_ids = {fact.id for fact in facts if fact.kind == "guard"}
         merged: dict[str, Candidate] = {}
         duplicates: list[dict[str, str]] = []
         for generator in self.generators:
@@ -716,11 +749,18 @@ class CandidatePipeline:
                         "merged_into": existing.logical_id,
                     }
                 )
+                fact_ids = set(existing.fact_ids) | set(candidate.fact_ids)
+                # Identity ignores location, so this may join two functions. A
+                # guard in one of them must not answer for the other.
+                if guard_ids.isdisjoint(existing.fact_ids) or guard_ids.isdisjoint(
+                    candidate.fact_ids
+                ):
+                    fact_ids -= guard_ids
                 payload = existing.model_dump(mode="python")
                 payload.update(
                     {
                         "id": "",
-                        "fact_ids": sorted(set(existing.fact_ids) | set(candidate.fact_ids)),
+                        "fact_ids": sorted(fact_ids),
                         "evidence_ids": sorted(
                             set(existing.evidence_ids) | set(candidate.evidence_ids)
                         ),
@@ -883,6 +923,49 @@ def _same_scope(left: Fact, right: Fact) -> bool:
     if left.location.function and right.location.function:
         return left.location.function == right.location.function
     return abs(left.location.line - right.location.line) <= 80
+
+
+class _GuardScopes:
+    """Decide which guards sit in the function that holds a suspected operation.
+
+    A model may refute a candidate with any guard attached to it, and a guard in
+    another function, such as one of several callers, does not cover every path.
+    When the function of either fact is unknown the guard is left out: that can
+    leave a candidate unresolved, but it cannot reject a real one.
+    """
+
+    def __init__(self, facts: list[Fact]):
+        ranges = [fact for fact in facts if fact.kind == "function_range"]
+        self._index = SourceIndex(ranges)
+        self._parsed_files = {fact.location.file for fact in ranges if fact.location}
+        # Generators compare every guard with every operation.
+        self._functions: dict[tuple[str, int, str], str | None] = {}
+
+    def same_function(self, guard: Fact, operation: Fact) -> bool:
+        left, right = guard.location, operation.location
+        if left is None or right is None or left.file != right.file:
+            return False
+        function = self._function(left)
+        return function is not None and function == self._function(right)
+
+    def same_scope(self, fact: Fact, operation: Fact) -> bool:
+        if fact.kind == "guard":
+            return self.same_function(fact, operation)
+        return _same_scope(fact, operation)
+
+    def _function(self, location: SourceLocation) -> str | None:
+        key = (location.file, location.line, location.function)
+        if key not in self._functions:
+            self._functions[key] = self._find_function(location)
+        return self._functions[key]
+
+    def _find_function(self, location: SourceLocation) -> str | None:
+        # The line-based name is the last definition seen above the line. It
+        # cannot tell apart two methods with one name, or see a function end.
+        if location.file in self._parsed_files:
+            function = self._index.function_at(location.file, location.line)
+            return function.id if function else None
+        return location.function or None
 
 
 def _same_file_function(left: Fact, right: Fact) -> bool:
