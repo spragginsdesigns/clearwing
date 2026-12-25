@@ -248,8 +248,9 @@ class TestHunterSandboxSpawn:
             f"seccomp option must be inline JSON, not a path: {value[:60]}"
         )
         parsed = json.loads(value)
-        assert parsed.get("defaultAction") == "SCMP_ACT_ALLOW"
-        assert any("mount" in rule.get("names", []) for rule in parsed.get("syscalls", []))
+        assert parsed.get("defaultAction") == "SCMP_ACT_ERRNO"
+        assert not any("mount" in rule["names"] for rule in parsed["syscalls"])
+        assert "no-new-privileges:true" in sec_opts
 
     def test_spawn_with_scratch_mount(self, temp_repo: Path, mock_docker):
         (temp_repo / "Makefile").write_text("all:\n")

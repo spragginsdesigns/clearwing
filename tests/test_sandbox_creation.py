@@ -358,7 +358,7 @@ class TestSpawnContainer:
         # Must not be a path
         assert not value.startswith("/")
         parsed = json.loads(value)
-        assert parsed.get("defaultAction") == "SCMP_ACT_ALLOW"
+        assert parsed.get("defaultAction") == "SCMP_ACT_ERRNO"
 
     def test_spawn_caps_dropped(self, c_repo: Path, mock_docker):
         mock_docker.images.get.return_value = MagicMock()

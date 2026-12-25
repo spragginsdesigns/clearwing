@@ -349,6 +349,74 @@ class TestImageBuildActuallyWorks:
 # ---------------------------------------------------------------------------
 
 
+# Prints how each system call fails. EPERM and ENOSYS here come from the filter:
+# with these arguments the kernel itself would accept the call, or return EINVAL
+# (EOPNOTSUPP for socketpair).
+SECCOMP_PROBE = """
+#define _GNU_SOURCE
+#include <errno.h>
+#include <pthread.h>
+#include <sched.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+static char zeros[128];
+static int pair[2];
+
+static void report(const char *name, long result) {
+    printf("%s %s\\n", name, result < 0 ? strerrorname_np(errno) : "ALLOWED");
+}
+
+static void *thread(void *arg) { return arg; }
+
+#ifdef __x86_64__
+/* The 32-bit socket call, made from a 64-bit program. The argument block must
+   lie below 4 GiB because the kernel reads its address as a 32-bit value. */
+static long socketcall_socket(int family, int type) {
+    unsigned *args = mmap(0, 4096, PROT_READ | PROT_WRITE,
+                          MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
+    args[0] = family;
+    args[1] = type;
+    long result;
+    __asm__ volatile("int $0x80" : "=a"(result)
+                     : "a"(102), "b"(1), "c"(args) : "memory", "r8", "r9", "r10", "r11");
+    if (result >= 0) return result;
+    errno = -result;
+    return -1;
+}
+#else
+static long socketcall_socket(int family, int type) { errno = ENOSYS; return -1; }
+#endif
+
+int main(void) {
+    pthread_t t;
+    report("socket(AF_INET)", socket(AF_INET, SOCK_STREAM, 0));
+    report("socket(AF_ALG)", socket(AF_ALG, SOCK_SEQPACKET, 0));
+    report("socketcall(AF_ALG)", socketcall_socket(AF_ALG, SOCK_SEQPACKET));
+    report("socketpair(AF_UNIX)", socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+    report("socketpair(AF_ALG)", socketpair(AF_ALG, SOCK_SEQPACKET, 0, pair));
+    report("io_uring_setup", syscall(SYS_io_uring_setup, 4, zeros));
+    report("bpf", syscall(SYS_bpf, 0, zeros, sizeof zeros));
+    report("userfaultfd", syscall(SYS_userfaultfd, 1));
+    fflush(stdout);
+    long child = syscall(SYS_clone, CLONE_NEWUSER | SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) _exit(0);
+    report("clone(CLONE_NEWUSER)", child);
+    report("clone3", syscall(SYS_clone3, 0, 0));
+    printf("pthread_create %s\\n", pthread_create(&t, 0, thread, 0) ? "failed" : "ok");
+    pthread_join(t, 0);
+    printf("NoNewPrivs: %d\\n", prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0));
+    return 0;
+}
+"""
+
+
 class TestContainerSpawnAndExec:
     """Verify that spawned containers can execute commands correctly."""
 
@@ -511,6 +579,71 @@ class TestContainerSpawnAndExec:
         finally:
             container.stop()
             chown_tree(f"{os.getuid()}:{os.getgid()}")  # so pytest can delete it
+
+    @pytest.mark.integration
+    @pytest.mark.timeout(120)
+    def test_seccomp_profile_blocks_kernel_attack_surface(self, c_repo: Path):
+        """Each blocked call must fail in the filter, not later in the kernel."""
+        sb = HunterSandbox(repo_path=str(c_repo))
+        container = sb.spawn()
+
+        try:
+            container.write_file("/scratch/probe.c", SECCOMP_PROBE.encode())
+            result = container.exec(
+                "gcc -w -pthread -o /scratch/probe /scratch/probe.c && /scratch/probe"
+            )
+            assert result.exit_code == 0, result.stderr
+            assert result.stdout.splitlines() == [
+                "socket(AF_INET) ALLOWED",
+                "socket(AF_ALG) EPERM",
+                "socketcall(AF_ALG) ENOSYS",
+                "socketpair(AF_UNIX) ALLOWED",
+                "socketpair(AF_ALG) EPERM",
+                "io_uring_setup EPERM",
+                "bpf EPERM",
+                "userfaultfd EPERM",
+                "clone(CLONE_NEWUSER) EPERM",
+                "clone3 ENOSYS",
+                "pthread_create ok",
+                "NoNewPrivs: 1",
+            ]
+        finally:
+            sb.cleanup(remove_image=True)
+
+    @pytest.mark.integration
+    @pytest.mark.timeout(120)
+    def test_sanitizers_and_gdb_work_under_the_seccomp_profile(self, c_repo: Path):
+        sb = HunterSandbox(repo_path=str(c_repo))
+        container = sb.spawn()
+
+        try:
+            container.write_file(
+                "/scratch/bugs.c",
+                b"#include <stdlib.h>\n"
+                b"int main(int argc, char **argv) {\n"
+                b"  if (argc > 1) return (0x7fffffff + argc) & 1;\n"
+                b"  char *p = malloc(8); free(p); return p[0];\n"
+                b"}\n",
+            )
+            build = container.exec(
+                "gcc -g -fsanitize=address,undefined -o /scratch/bugs /scratch/bugs.c"
+            )
+            assert build.exit_code == 0, build.stderr
+
+            asan = container.exec("/scratch/bugs")
+            assert "AddressSanitizer: heap-use-after-free" in asan.stderr
+            ubsan = container.exec("/scratch/bugs overflow")
+            assert "runtime error: signed integer overflow" in ubsan.stderr
+
+            # Compile without sanitizers: LeakSanitizer refuses to run in gdb.
+            gdb = container.exec(
+                "gcc -g -o /scratch/plain /scratch/bugs.c && "
+                "gdb -batch -ex 'break main' -ex run -ex bt /scratch/plain"
+            )
+            assert "Breakpoint 1, main" in gdb.stdout, gdb.stderr
+            assert "disabling address space randomization" not in gdb.stderr
+        finally:
+            sb.cleanup(remove_image=True)
 
     @pytest.mark.integration
     @pytest.mark.timeout(120)

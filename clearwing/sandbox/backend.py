@@ -610,7 +610,7 @@ RUN mkdir -p /scratch
                 env=env,
                 working_dir=config.working_dir,
                 pids_limit=config.pids_limit,
-                security_opt=[f"seccomp={seccomp_json}"],
+                security_opt=[f"seccomp={seccomp_json}", "no-new-privileges:true"],
                 cap_drop=["ALL"],
                 cap_add=["SYS_PTRACE"],
                 runtime=self._enhanced_runtime if config.isolation == "enhanced" else None,

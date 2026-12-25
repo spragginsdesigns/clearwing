@@ -53,43 +53,83 @@ class TestSandboxConfigHardening:
 
 
 class TestSeccompProfiles:
-    def test_hunter_profile_blocks_mount(self):
-        profile = get_seccomp_profile("hunter")
-        blocked = profile["syscalls"][0]["names"]
-        assert "mount" in blocked
-
-    def test_hunter_profile_blocks_kexec(self):
-        profile = get_seccomp_profile("hunter")
-        blocked = profile["syscalls"][0]["names"]
-        assert "kexec_load" in blocked
-
-    def test_hunter_profile_blocks_unshare(self):
-        profile = get_seccomp_profile("hunter")
-        blocked = profile["syscalls"][0]["names"]
-        assert "unshare" in blocked
+    @staticmethod
+    def _allowed(mode: str) -> set[str]:
+        """Every syscall the profile allows, with or without argument filters."""
+        return {
+            name
+            for rule in get_seccomp_profile(mode)["syscalls"]
+            if rule["action"] == "SCMP_ACT_ALLOW"
+            for name in rule["names"]
+        }
 
     @pytest.mark.parametrize("mode", ["hunter", "exploit"])
-    def test_profiles_block_the_per_uid_kernel_keyring(self, mode):
-        blocked = get_seccomp_profile(mode)["syscalls"][0]["names"]
-        assert {"add_key", "keyctl", "request_key"} <= set(blocked)
+    @pytest.mark.parametrize(
+        "syscall",
+        [
+            "io_uring_setup",
+            "io_uring_enter",
+            "io_uring_register",
+            "bpf",
+            "userfaultfd",
+            "perf_event_open",
+            "add_key",
+            "keyctl",
+            "request_key",
+            "mount",
+            "fsopen",
+            "fsconfig",
+            "fsmount",
+            "move_mount",
+            "open_tree",
+            "mount_setattr",
+            "pivot_root",
+            "kexec_load",
+            "init_module",
+            "clone3",
+            "socketcall",
+        ],
+    )
+    def test_kernel_attack_surface_is_denied(self, mode, syscall):
+        assert get_seccomp_profile(mode)["defaultAction"] == "SCMP_ACT_ERRNO"
+        assert syscall not in self._allowed(mode)
 
-    def test_exploit_profile_allows_unshare(self):
-        profile = get_seccomp_profile("exploit")
-        blocked = profile["syscalls"][0]["names"]
-        assert "unshare" not in blocked
+    @pytest.mark.parametrize("mode", ["hunter", "exploit"])
+    def test_debuggers_and_sanitizers_keep_what_they_need(self, mode):
+        needed = {"ptrace", "personality", "process_vm_readv", "seccomp", "execve", "mmap"}
+        assert needed <= self._allowed(mode)
 
-    def test_exploit_profile_still_blocks_mount(self):
-        profile = get_seccomp_profile("exploit")
-        blocked = profile["syscalls"][0]["names"]
-        assert "mount" in blocked
+    @pytest.mark.parametrize("mode", ["hunter", "exploit"])
+    def test_clone3_looks_unimplemented_so_glibc_falls_back_to_clone(self, mode):
+        rules = [r for r in get_seccomp_profile(mode)["syscalls"] if r["names"] == ["clone3"]]
+        assert rules == [{"names": ["clone3"], "action": "SCMP_ACT_ERRNO", "errnoRet": 38}]
+
+    @pytest.mark.parametrize("mode", ["hunter", "exploit"])
+    def test_socket_family_limit_covers_socketcall_and_socketpair(self, mode):
+        # The proof that this blocks AF_ALG is the live probe in
+        # test_sandbox_integration.py; this only guards the rules it needs.
+        profile = get_seccomp_profile(mode)
+        (socketcall,) = [r for r in profile["syscalls"] if "socketcall" in r["names"]]
+        assert socketcall["action"] == "SCMP_ACT_ERRNO"
+        assert socketcall["errnoRet"] != profile["defaultErrnoRet"]  # else runc skips it
+
+        (socketpair,) = [r for r in profile["syscalls"] if "socketpair" in r["names"]]
+        assert socketpair["args"] == [{"index": 0, "value": 1, "op": "SCMP_CMP_EQ"}]
+
+    def test_only_exploit_profile_allows_new_namespaces(self):
+        assert not {"unshare", "setns"} & self._allowed("hunter")
+        assert {"unshare", "setns"} <= self._allowed("exploit")
+
+        clone_new_user = 0x10000000
+        (clone,) = [r for r in get_seccomp_profile("hunter")["syscalls"] if "clone" in r["names"]]
+        assert clone["args"][0]["op"] == "SCMP_CMP_MASKED_EQ"
+        assert clone["args"][0]["value"] & clone_new_user
 
     def test_write_seccomp_profile(self):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "seccomp.json"
             result = write_seccomp_profile("hunter", path)
-            assert path.exists()
-            data = json.loads(path.read_text())
-            assert data["defaultAction"] == "SCMP_ACT_ALLOW"
+            assert json.loads(path.read_text()) == HUNTER_SECCOMP
             assert result == str(path)
 
     def test_default_returns_hunter(self):
