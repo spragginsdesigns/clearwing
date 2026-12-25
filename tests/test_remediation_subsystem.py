@@ -179,6 +179,66 @@ def test_diff_parser_rejects_non_diff_and_path_escape() -> None:
     assert any("mode changes" in reason for reason in mode_change.errors)
 
 
+def test_diff_parser_counts_content_that_looks_like_file_headers() -> None:
+    """``--x;`` removed and ``++i;`` added are written ``---x;`` and ``+++i;``."""
+    diff = GOOD_DIFF + "---count;\n--- old SQL comment\n" + "+++i;\n+++ /dev/null\n" * 200
+
+    summary = analyze_unified_diff(diff)
+
+    assert (summary.added_lines, summary.removed_lines) == (401, 3)
+    assert summary.touched_files == ["src/a.c"]
+    assert summary.creates_or_deletes_files is False
+    assert summary.errors == []
+
+
+@pytest.mark.parametrize("header", ["@@ -1 +1 @@", "@@ -1,99 +1,99 @@"])
+def test_diff_size_is_what_git_applies_not_what_the_header_claims(
+    tmp_path: Path, header: str
+) -> None:
+    """``git apply --recount`` ignores hunk counts, so the policy must as well."""
+    repo = _repo(tmp_path)
+    diff = GOOD_DIFF.replace("@@ -1 +1 @@", header) + "+++i;\n" * 300
+
+    decision, summary = RemediationPolicy().post_diff(
+        repo, FindingSnapshot.from_finding(_finding()), diff
+    )
+    transaction = PatchTransaction(repo, diff, summary.touched_files)
+    transaction.apply(transaction.prepare())
+
+    assert _git(repo, "diff", "--numstat").split() == ["301", "1", "src/a.c"]
+    assert (summary.added_lines, summary.removed_lines) == (301, 1)
+    assert decision.allowed is False
+
+
+@pytest.mark.parametrize("separator", ["", "\n", "junk\n", "@@ junk\n"])
+def test_diff_parser_finds_a_second_file_without_a_git_header(separator: str) -> None:
+    plain = GOOD_DIFF.split("\n", 1)[1]
+
+    summary = analyze_unified_diff(plain + separator + plain.replace("src/a.c", "src/b.c"))
+
+    assert summary.touched_files == ["src/a.c", "src/b.c"]
+
+
+def test_diff_parser_counts_a_context_line_joined_by_a_no_newline_marker(tmp_path: Path) -> None:
+    """The marker on a hunk's last context line pulls ``check();`` into a comment."""
+    repo = _repo(tmp_path)
+    (repo / "src/a.c").write_text("int value = 0;\n// note\ncheck();\n", encoding="utf-8")
+    diff = GOOD_DIFF + " // note\n\\ No newline at end of file\n"
+    transaction = PatchTransaction(repo, diff, ["src/a.c"], require_clean_target_paths=False)
+    transaction.apply(transaction.prepare())
+    summary = analyze_unified_diff(diff)
+
+    assert (repo / "src/a.c").read_text(encoding="utf-8") == "int value = 1;\n// notecheck();\n"
+    assert (summary.added_lines, summary.removed_lines) == (1, 2)
+
+
+def test_diff_parser_splits_lines_only_where_git_does() -> None:
+    """A form feed is content: it must not end the hunk and hide what follows."""
+    summary = analyze_unified_diff(GOOD_DIFF + "+a\fjunk\n+b\u2028junk\n+c\n")
+
+    assert (summary.added_lines, summary.removed_lines) == (4, 1)
+
+
 def test_patch_transaction_applies_and_restores_exact_bytes(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     transaction = PatchTransaction(repo, GOOD_DIFF, ["src/a.c"])

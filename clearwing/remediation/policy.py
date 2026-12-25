@@ -41,16 +41,51 @@ def _diff_path(value: str) -> str | None:
     return cast(str | None, safe_repo_relative_path(value))
 
 
+def _reads_as_file_header(lines: list[str], index: int) -> bool:
+    """True if a hunk line could also open the next file: ``---``, ``+++``, ``@@ -``."""
+    start = index if lines[index].startswith("--- ") else index - 1
+    header = lines[start : start + 3]
+    return len(header) == 3 and all(
+        line.startswith(prefix)
+        for line, prefix in zip(header, ("--- ", "+++ ", "@@ -"), strict=True)
+    )
+
+
 def analyze_unified_diff(diff: str) -> DiffSummary:  # noqa: C901
-    """Extract changed paths and size without trusting model-authored headers."""
+    """Extract changed paths and size without trusting model-authored headers.
+
+    Hunk boundaries follow ``git apply --recount``, which is what applies the
+    patch: the counts in ``@@ -a,b +c,d @@`` are ignored and a hunk runs until a
+    line that cannot be hunk content. Inside a hunk ``---x`` is a removed line
+    and ``+++x`` an added one, not file headers.
+    """
 
     summary = DiffSummary()
     touched: set[str] = set()
     old_path: str | None = None
     new_path: str | None = None
     saw_hunk = False
+    in_hunk = False
 
-    for line in diff.splitlines():
+    # Not splitlines(): git ends lines at "\n" only, never at a form feed.
+    lines = diff.split("\n")
+    for index, line in enumerate(lines):
+        if in_hunk:
+            if line.startswith("+"):
+                summary.added_lines += 1
+            elif line.startswith("-"):
+                summary.removed_lines += 1
+            elif line.startswith("\\"):
+                # "No newline" after a hunk's last context line makes git join it
+                # to the line that follows in the file. Count it as a change.
+                if lines[index - 1].startswith(" "):
+                    summary.removed_lines += 1
+            elif line and not line.startswith(" "):
+                in_hunk = False
+            # git and GNU patch disagree on a header here, so record its paths too.
+            if in_hunk and not _reads_as_file_header(lines, index):
+                continue
+
         if line.startswith("diff --git "):
             old_path = None
             new_path = None
@@ -85,10 +120,7 @@ def analyze_unified_diff(diff: str) -> DiffSummary:  # noqa: C901
                     touched.add(parsed)
         elif line.startswith("@@"):
             saw_hunk = True
-        elif saw_hunk and line.startswith("+") and not line.startswith("+++"):
-            summary.added_lines += 1
-        elif saw_hunk and line.startswith("-") and not line.startswith("---"):
-            summary.removed_lines += 1
+            in_hunk = True
 
         if line.startswith(
             (
