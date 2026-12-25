@@ -736,12 +736,10 @@ class CandidatePipeline:
                     }
                 )
                 fact_ids = set(existing.fact_ids) | set(candidate.fact_ids)
-                # Identity ignores location, so this may join two functions. A
-                # guard in one of them must not answer for the other.
-                if guard_ids.isdisjoint(existing.fact_ids) or guard_ids.isdisjoint(
-                    candidate.fact_ids
-                ):
-                    fact_ids -= guard_ids
+                # Identity ignores location, so this may join two functions. Only
+                # a guard attached to both sides covers the operation in each.
+                shared = set(existing.fact_ids) & set(candidate.fact_ids)
+                fact_ids -= guard_ids - shared
                 payload = existing.model_dump(mode="python")
                 payload.update(
                     {
