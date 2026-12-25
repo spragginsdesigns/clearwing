@@ -9,16 +9,21 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 from genai_pyo3 import ToolCall
 
-from clearwing.agent.graph import build_react_graph
+from clearwing.agent.graph import build_react_graph, create_agent
 from clearwing.agent.runtime import Command
 from clearwing.agent.tooling import interrupt, tool
 from clearwing.core.events import EventBus, EventType
 from clearwing.llm import native
+from clearwing.llm.budget import BudgetConfigurationError, BudgetExceeded, SpendLedger
+from clearwing.llm.native import AsyncLLMClient
 from clearwing.providers import ProviderManager
 from clearwing.providers.binding import AgentLimits, BindingValidationError, lower_reasoning
 from clearwing.providers.router import (
@@ -635,8 +640,6 @@ class TestGraphBudget:
     async def test_budget_runs_out_during_the_frontier_turn(self, monkeypatch):
         # The frontier call no longer fits. The cheaper base role takes the turn,
         # and with the ledger at zero no further escalation happens.
-        from clearwing.llm.budget import BudgetExceeded
-
         ledger = SimpleNamespace(remaining_usd=5.0)
         manager = _manager(adaptive={"low_budget_usd": 1.0, "cooldown_turns": 0})
         world = _World(manager, [_reply(call=_PING)] * 7 + [_reply("done")], monkeypatch, ledger)
@@ -724,6 +727,13 @@ class TestGraphFailover:
             await _run(graph)
         assert world.served == [CLAUDE] * 4
 
+    async def test_budget_error_is_not_hidden_behind_the_outage(self, monkeypatch):
+        world = _World(_manager(["deepseek"]), [], monkeypatch)
+        world.down = {CLAUDE: _DOWN, DEEPSEEK: BudgetExceeded("does not fit")}
+        with pytest.raises(BudgetExceeded):
+            await _run(world.graph())
+        assert world.served == [CLAUDE, CLAUDE, DEEPSEEK]
+
     async def test_rejected_request_does_not_fail_over(self, monkeypatch):
         world = _World(_manager(["deepseek"]), [], monkeypatch)
         world.down[CLAUDE] = RuntimeError("Status: 400 Bad Request")
@@ -771,3 +781,58 @@ class TestGraphFailover:
             DEEPSEEK,
             DEEPSEEK,
         ]
+
+
+# ---------------------------------------------------------------------------
+# create_agent with a real SpendLedger and real clients (their network call is faked)
+# ---------------------------------------------------------------------------
+
+
+def _ledger(tmp_path) -> SpendLedger:
+    return SpendLedger(limit_usd=5, session_id="s", repo_url="r", output_dir=tmp_path)
+
+
+def _documented_manager() -> ProviderManager:
+    """The manager built from the YAML example in docs/model-roles.md."""
+    docs = Path(__file__).parents[1] / "docs" / "model-roles.md"
+    section = docs.read_text(encoding="utf-8").split("### Adaptive routing", 1)[1]
+    example = re.search(r"```yaml\n(.*?)```", section, re.S).group(1)
+    return ProviderManager.from_config(yaml.safe_load(example))
+
+
+@pytest.mark.asyncio
+class TestCreateAgentWithBudget:
+    @pytest.fixture(autouse=True)
+    def _isolated(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("CLEARWING_HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("OPENAI_API_KEY", "test")
+
+    @pytest.mark.parametrize(
+        "roles",
+        [
+            {"fallback": ["deepseek"]},
+            {"frontier": {"model": "deepseek"}},
+            {"frontier": {"model": "opus", "fallback": [{"model": "deepseek"}]}},
+        ],
+        ids=["fallback", "frontier", "frontier-fallback"],
+    )
+    async def test_unpriced_model_fails_at_creation(self, tmp_path, roles):
+        with pytest.raises(BudgetConfigurationError, match="deepseek/deepseek-chat"):
+            create_agent(provider_manager=_manager(**roles), spend_ledger=_ledger(tmp_path))
+
+    async def test_documented_example_fails_over_under_a_budget(self, tmp_path, monkeypatch):
+        served = []
+
+        async def achat_stream(client, **request):
+            served.append((client.model_name, client.spend_ledger))
+            if client.provider_name == "anthropic":
+                raise _DOWN
+            return _reply("done")
+
+        monkeypatch.setattr(AsyncLLMClient, "achat_stream", achat_stream)
+        ledger = _ledger(tmp_path)
+        graph = create_agent(provider_manager=_documented_manager(), spend_ledger=ledger)
+        await _run(graph)
+        models = [model for model, _ in served]
+        assert models == [models[0], models[0], "gpt-5.4"]
+        assert all(used is ledger for _, used in served)

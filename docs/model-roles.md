@@ -288,7 +288,7 @@ off unless `enabled: true`:
 model_roles:
   providers: [anthropic]
   models:
-    backup: { provider: deepseek, model: deepseek-chat }
+    backup: { provider: openai-responses, model: gpt-5.4 }
   roles:
     researcher:
       fallback: [{ model: backup }]
@@ -319,14 +319,17 @@ fails, the usual role takes the turn instead.
 
 **Low budget.** This needs a `SpendLedger` on the agent
 (`create_agent(..., spend_ledger=...)`). Without a ledger or without
-`low_budget_usd`, the effort never changes.
+`low_budget_usd`, the effort never changes. With a ledger, every model that
+routing could switch to must have a known price: the usual role, `frontier` and
+the fallbacks of both. Otherwise `create_agent` fails and names the model. No
+Clearwing command passes a ledger to the agent yet, so this is for library use.
 
 **Failover.** A 429, a 5xx, a timeout or a connection error counts as a
 failure. The client's own rate-limit retries come first. After
 `breaker_failures` of them the next usable `fallback:` entry takes over. Other
 errors, such as a 400 or 401, are raised at once, and so is any error after
 part of the reply was already shown. If every route fails, you get the first
-error.
+error. A budget error is always raised as itself.
 
 Failover never weakens independent review. A producing role skips fallbacks
 in the family of the reviewer or of the reviewer's own fallbacks, and the
