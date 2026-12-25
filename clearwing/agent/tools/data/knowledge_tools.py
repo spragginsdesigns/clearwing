@@ -2,6 +2,7 @@
 
 from clearwing.agent.tooling import tool
 from clearwing.data.knowledge import KnowledgeGraph
+from clearwing.data.knowledge.reasoner import answer_path_query
 
 
 @tool
@@ -21,6 +22,8 @@ def query_knowledge_graph(query: str) -> str:
     - "key chain for key:auk:target" -- full key derivation chain
     - "certificates for target" -- TLS certificates
     - "kdf config for target" -- KDF configurations
+    - "attack paths from 10.0.0.1 to CVE-2021-41773" -- easiest paths first
+    - "blast radius of 10.0.0.1" -- everything reachable, easiest first
 
     Args:
         query: Natural language query string.
@@ -32,7 +35,7 @@ def query_knowledge_graph(query: str) -> str:
         from clearwing.core.config import clearwing_home
 
         kg = KnowledgeGraph(persist_path=str(clearwing_home() / "knowledge_graph.json"))
-        return kg.query(query)
+        return answer_path_query(kg, query) or kg.query(query)
     except Exception as e:
         return f"Error querying knowledge graph: {e}"
 
