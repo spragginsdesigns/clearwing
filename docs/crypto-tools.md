@@ -754,7 +754,9 @@ cve_search(
 ```
 
 Results are sorted by CVSS score descending. Supports FTS5 syntax: `AND`, `OR`,
-`NOT`, `"exact phrase"`, `prefix*`.
+`NOT`, `"exact phrase"`, `prefix*`. A query using none of these is matched as
+literal words, so `CVE-2024-1234` and `AES-GCM nonce reuse` need no quoting; inside
+an FTS5 expression, quote hyphenated terms: `"AES-GCM" OR SRP`.
 
 ### `cve_lookup`
 

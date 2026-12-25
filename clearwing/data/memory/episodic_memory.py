@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from clearwing.data.fts import literal_fts_query
+
 # Valid event types
 EVENT_TYPES = (
     "port_found",
@@ -248,7 +250,7 @@ class EpisodicMemory:
         return [self._row_to_episode(r) for r in rows]
 
     def search(self, target: str, query: str) -> list[Episode]:
-        """Full-text search over episode content for a given *target*."""
+        """Return *target*'s episodes containing every word of *query*, best match first."""
         with self._lock, self._get_connection() as conn:
             rows = conn.execute(
                 """
@@ -259,7 +261,7 @@ class EpisodicMemory:
                 WHERE episodes_fts MATCH ? AND e.target = ?
                 ORDER BY rank
                 """,
-                (query, target),
+                (literal_fts_query(query), target),
             ).fetchall()
         return [self._row_to_episode(r) for r in rows]
 
