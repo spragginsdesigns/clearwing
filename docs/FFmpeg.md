@@ -1052,11 +1052,19 @@ The structured and learned generators attach a guard only when it sits in the
 function that holds the suspected operation. When several functions hold one,
 each of them needs such a guard. In files with parsed function ranges, code
 outside every function has no known scope, so a guard there is never attached.
-For a reserved-sentinel candidate, a guard
-counts only if it rejects the reserved value of what that store writes, and a
-refutation that cites guards must cite one for every store. A guard neither has
-to come before the operation nor lie on every path to it, except that the
-mechanical sentinel rule requires an earlier line.
+
+For a reserved-sentinel candidate, a refutation that cites guards must cite one
+for every store. The check reads the text of the guard; it does not follow
+control flow. A guard counts when it is in the store's function, its line or one
+of the next three has a statement such as `return` or `raise`, and it compares
+what the store writes with a number that covers the reserved value. If the
+source does not spell that value out, 0xFFFF is assumed. When a model judges the
+guard, a named constant whose value the facts do not give is accepted too, such
+as `>= MAX_SLICES` or `== INVALID_SLICE`.
+
+The check does not establish that the statement belongs to the guard's branch,
+that the guard lies on every path to the store, or that the value stays the same
+in between. Only the mechanical rule requires the guard to be on an earlier line.
 
 There are two exceptions. Function ranges come from the call graph, which parses
 C, C++, Python, JavaScript, and Go. In other languages, such as TypeScript and
