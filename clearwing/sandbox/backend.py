@@ -23,7 +23,7 @@ from typing import Protocol, runtime_checkable
 
 from .builders import validate_sanitizer_combo
 from .container import ExecResult, SandboxConfig, SandboxContainer
-from .image_prestage import DEFAULT_BASE_IMAGE_TAGS
+from .image_prestage import DEFAULT_BASE_IMAGE_TAGS, check_image_ref
 
 
 @dataclass(frozen=True)
@@ -354,6 +354,7 @@ class DockerSandboxBackend:
         base_image = self._profile_images.get(spec.profile)
         if base_image is None:
             raise ValueError(f"Docker sandbox does not support profile {spec.profile!r}")
+        check_image_ref(base_image, pinned=False)  # online builds use plain tags
         validate_sanitizer_combo(spec.sanitizers)
 
         required_packages: list[str] = []
@@ -423,6 +424,7 @@ RUN mkdir -p /scratch
         """
         if profile not in self._profile_images:
             raise ValueError(f"Docker sandbox does not support profile {profile!r}")
+        check_image_ref(base_ref, pinned=True)
         required, optional = self._offline_package_split()
         required_block = self._apt_install_block(required, optional=False)
         optional_block = self._offline_besteffort_block(optional)

@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
 
-from .image_prestage import PinManifest
+from .image_prestage import PinManifest, check_image_ref
 
 BUNDLE_MANIFEST_NAME = "bundle_manifest.json"
 BUNDLE_IMAGES_DIR = "images"
@@ -209,6 +209,10 @@ def import_bundle(
         raise RuntimeError(f"bundle {d} lists no images")
 
     for entry in manifest.entries:
+        try:
+            check_image_ref(entry.base_repo_digest, pinned=True)
+        except ValueError as exc:
+            raise RuntimeError(f"bundle entry {entry.profile!r}: {exc}") from exc
         tar_path = d / BUNDLE_IMAGES_DIR / entry.image_tar
         if not tar_path.resolve().is_relative_to(images_root):
             raise RuntimeError(

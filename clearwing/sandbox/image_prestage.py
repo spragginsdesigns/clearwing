@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import os
 import platform as _platform_mod
+import re
 import subprocess
 import time
 from collections.abc import Callable, Mapping
@@ -65,6 +66,22 @@ OFFLINE_IMAGE_PREFIX = "clearwing-sandbox-offline"
 
 def offline_image_tag(profile: str) -> str:
     return f"{OFFLINE_IMAGE_PREFIX}:{profile}"
+
+
+_IMAGE_REF = re.compile(r"[A-Za-z0-9][\w.:/-]*(@sha256:[0-9a-f]{64})?", re.ASCII)
+
+
+def check_image_ref(ref: str, *, pinned: bool) -> str:
+    """Return ``ref`` if it is ``name[:tag][@sha256:<64 hex>]``, else raise ValueError.
+
+    These references end up in a Dockerfile ``FROM`` line, where a newline would
+    start another build instruction. ``pinned`` makes the digest mandatory.
+    """
+    match = _IMAGE_REF.fullmatch(ref)
+    if match is None or (pinned and match[1] is None):
+        kind = "digest-pinned image reference" if pinned else "image reference"
+        raise ValueError(f"not a valid {kind}: {ref!r}")
+    return ref
 
 
 # Docker Hub base tags are multi-arch; a sandbox builds for one platform. Pull
