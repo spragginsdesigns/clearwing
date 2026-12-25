@@ -22,10 +22,12 @@ from clearwing.llm.messages import (
     ToolMessage,
     _coerce_chat_messages,
 )
-from clearwing.llm.native import NativeToolSpec, response_text
+from clearwing.llm.native import NativeToolSpec, last_finish_reason, response_text
 from clearwing.observability.otel import get_oi_tracer
 from clearwing.observability.telemetry import CostTracker
 from clearwing.providers.binding import AgentLimits
+from clearwing.providers.manager import ProviderManager
+from clearwing.providers.router import AdaptiveRoutingConfig
 from clearwing.safety.audit import AuditLogger
 from clearwing.safety.guardrails import InputGuardrail, OutputGuardrail
 
@@ -37,6 +39,7 @@ from .protocols import (
     SystemPromptFactory,
 )
 from .tooling import AgentTool, InterruptRequest, tool_execution_context
+from .turn_router import TurnRouter
 
 logger = logging.getLogger(__name__)
 tracer = get_oi_tracer(__name__)
@@ -77,6 +80,12 @@ def _append_context_update(messages: list[Any], context: str) -> None:
                 return
             break
     messages.append(HumanMessage(content=context, name=_CONTEXT_UPDATE_NAME))
+
+
+_TRUNCATED_NUDGE = (
+    "Your last reply was cut off by the output limit before it called a tool. "
+    "Continue the task: keep the reasoning short and make the next tool call."
+)
 
 
 def _parse_tool_output(content: str) -> Any:
@@ -167,6 +176,8 @@ class NativeAgentGraph:
         agent_limits: AgentLimits | None = None,
         dynamic_context_fn: DynamicContextFactory | None = None,
         summary_llm: LLMInvokable | None = None,
+        provider_manager: ProviderManager | None = None,
+        adaptive_routing: AdaptiveRoutingConfig | None = None,
     ) -> None:
         self.llm = llm
         self.summary_llm = summary_llm
@@ -197,6 +208,12 @@ class NativeAgentGraph:
             else None
         )
         self.event_bus = EventBus() if enable_event_bus and capabilities.has("events") else None
+        # None turns adaptive routing off: self.llm takes every turn.
+        self.turn_router: TurnRouter | None = None
+        if adaptive_routing is not None:
+            if provider_manager is None:
+                raise ValueError("adaptive_routing needs a provider_manager to route with")
+            self.turn_router = TurnRouter(llm, provider_manager, adaptive_routing, self.event_bus)
         self.input_guardrail = (
             InputGuardrail() if enable_input_guardrail and capabilities.has("guardrails") else None
         )
@@ -238,6 +255,8 @@ class NativeAgentGraph:
         # Only new input starts a new run. A resume (above) continues the paused
         # one, or a run that keeps asking for approval would never hit its limits.
         self._usage[thread_id] = _RunUsage()
+        if self.turn_router:
+            self.turn_router.policy(thread_id).observe_new_run()
         async for event in self._arun_loop(thread_id):
             yield event
 
@@ -309,6 +328,8 @@ class NativeAgentGraph:
             last = state["messages"][-1]
             tool_calls = getattr(last, "tool_calls", []) or []
             if not tool_calls:
+                if self.turn_router and self.turn_router.should_retry_truncated(thread_id):
+                    continue
                 break
             if max_tool_calls is not None and usage.tool_calls >= max_tool_calls:
                 logger.info("agent loop stopped: reached max_tool_calls=%d", max_tool_calls)
@@ -350,6 +371,10 @@ class NativeAgentGraph:
         if self.dynamic_context_fn:
             _append_context_update(messages, self.dynamic_context_fn(state))
 
+        thread_id = self._find_thread_id_for_state(state) if self.turn_router else ""
+        if self.turn_router and self.turn_router.policy(thread_id).truncated:
+            messages.append(HumanMessage(content=_TRUNCATED_NUDGE))
+
         sys_prompt = self.system_prompt_fn(state)
         # Coerce the runtime's internal message model (AIMessage/ToolMessage/
         # HumanMessage/dict) into genai ChatMessage objects, pulling the system
@@ -359,16 +384,30 @@ class NativeAgentGraph:
         system, chat_messages = _coerce_chat_messages(messages)
         system = "\n\n".join(part for part in (sys_prompt, system) if part) or sys_prompt
 
-        provider_name = getattr(self.llm, "provider_name", None)
-        response = await self.llm.achat_stream(
-            messages=chat_messages,
-            system=system,
-            tools=self.native_tools or None,
-            on_text_delta=self.on_text_delta,
+        request: dict[str, Any] = {
+            "messages": chat_messages,
+            "system": system,
+            "tools": self.native_tools or None,
             # History only grows at the end between compactions, so everything
             # sent last turn can be read back from the provider's prompt cache.
             # It is a billing hint: the model receives the same input either way.
-            cache_prefix=True,
+            "cache_prefix": True,
+        }
+        client = self.llm
+        if self.turn_router:
+            decision = self.turn_router.decide(thread_id)
+            response, client = await self.turn_router.call(
+                thread_id, decision, request, self.on_text_delta
+            )
+        else:
+            response = await client.achat_stream(**request, on_text_delta=self.on_text_delta)
+        provider_name = getattr(client, "provider_name", None)
+        # self.model_name is the configured name of self.llm. A turn served by
+        # another client is priced and audited under that client's own model.
+        model_name = (
+            self.model_name
+            if client is self.llm
+            else getattr(client, "model_name", self.model_name)
         )
         usage = response.usage
         input_tokens = (usage.prompt_tokens or 0) if usage else 0
@@ -388,23 +427,27 @@ class NativeAgentGraph:
                     "output_tokens": (usage.completion_tokens or 0) if usage else 0,
                     "total_tokens": (usage.total_tokens or 0) if usage else 0,
                 },
-                "model": response.provider_model_name or self.model_name,
+                "model": response.provider_model_name or model_name,
             },
         )
         state.setdefault("messages", []).append(ai_message)
+        if self.turn_router:
+            self.turn_router.policy(thread_id).observe_reply(
+                [(call.fn_name, call.fn_arguments) for call in tool_calls], last_finish_reason()
+            )
 
         if self.cost_tracker and (input_tokens or output_tokens):
             call_cost_usd = self.cost_tracker.record_llm_call(
                 input_tokens,
                 output_tokens,
-                self.model_name,
+                model_name,
                 provider=provider_name,
             )
             state["total_cost_usd"] = self.cost_tracker.total_cost_usd
             state["total_tokens"] = self.cost_tracker.input_tokens + self.cost_tracker.output_tokens
             if self.audit_logger:
                 self.audit_logger.log_llm_call(
-                    model=self.model_name,
+                    model=model_name,
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
                     cost_usd=call_cost_usd,
@@ -434,6 +477,11 @@ class NativeAgentGraph:
         events: list[dict[str, Any]] = []
         result_messages: list[BaseMessage] = []
         new_flags: list[dict[str, str]] = []
+        policy = (
+            self.turn_router.policy(self._find_thread_id_for_state(state))
+            if self.turn_router
+            else None
+        )
 
         for index, tool_call in enumerate(tool_calls):
             # tool_call is a genai ToolCall: .call_id / .fn_name / .fn_arguments
@@ -546,6 +594,10 @@ class NativeAgentGraph:
                     state["graph_data"] = graph_data
 
             data = _parse_tool_output(content)
+            if policy:
+                policy.observe_tool_result(
+                    is_error=isinstance(data, dict) and bool(data.get("error"))
+                )
             extra_updates = self.state_updater_fn(tool_name, data, state) or {}
             for key, value in extra_updates.items():
                 state[key] = value

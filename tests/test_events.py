@@ -35,6 +35,7 @@ class TestEventType:
             "DISCLOSURE_UPDATE",
             "BENCHMARK_PROGRESS",
             "EVAL_PROGRESS",
+            "ROUTE_CHANGED",
         }
         actual = {e.name for e in EventType}
         assert expected == actual

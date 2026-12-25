@@ -16,6 +16,7 @@ if TYPE_CHECKING:
         DisclosureUpdatePayload,
         EvalProgressPayload,
         HuntProgressPayload,
+        RouteChangedPayload,
         SourcehuntStagePayload,
         ValidationResultPayload,
     )
@@ -61,6 +62,7 @@ class EventType(enum.Enum):
     HUNTER_STATUS = "hunter_status"
     HUNTER_REASONING = "hunter_reasoning"
     TRACE_STEP = "trace_step"
+    ROUTE_CHANGED = "route_changed"
 
 
 class EventBus:
@@ -171,6 +173,9 @@ class EventBus:
 
     def emit_eval_progress(self, payload: EvalProgressPayload) -> None:
         self.emit(EventType.EVAL_PROGRESS, payload)
+
+    def emit_route_changed(self, payload: RouteChangedPayload) -> None:
+        self.emit(EventType.ROUTE_CHANGED, payload)
 
     def emit_asset_discovered(self, payload: AssetDiscoveredPayload) -> None:
         self.emit(EventType.ASSET_DISCOVERED, payload)

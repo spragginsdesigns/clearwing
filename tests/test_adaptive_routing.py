@@ -1,13 +1,26 @@
-"""Adaptive role routing: the policy and its configuration, with a fake clock."""
+"""Adaptive role routing: the policy with plain values, then the real agent graph.
+
+Offline throughout. The unit tests drive the policy with a fake clock. The
+integration tests run the real ``NativeAgentGraph`` and a real ``ProviderManager``
+whose clients are replaced by scripted fakes, one per model.
+"""
 
 from __future__ import annotations
 
 import asyncio
+import json
+from types import SimpleNamespace
 
 import pytest
+from genai_pyo3 import ToolCall
 
+from clearwing.agent.graph import build_react_graph
+from clearwing.agent.runtime import Command
+from clearwing.agent.tooling import interrupt, tool
+from clearwing.core.events import EventBus, EventType
+from clearwing.llm import native
 from clearwing.providers import ProviderManager
-from clearwing.providers.binding import BindingValidationError, lower_reasoning
+from clearwing.providers.binding import AgentLimits, BindingValidationError, lower_reasoning
 from clearwing.providers.router import (
     FRONTIER_ROLE,
     AdaptiveRoutingConfig,
@@ -327,3 +340,404 @@ class TestFallbackRoutes:
     def test_effort_limit_lowers_every_route(self):
         routes = _manager(["deepseek"]).turn_routes("default", max_effort="low")
         assert {route.effective_reasoning for route in routes} == {"low"}
+
+
+# ---------------------------------------------------------------------------
+# The real agent graph
+# ---------------------------------------------------------------------------
+
+
+@tool
+def ping(host: str) -> str:
+    """Ping a host."""
+    return json.dumps({"host": host, "alive": True})
+
+
+@tool
+def broken(n: int) -> str:
+    """A tool that always fails."""
+    raise RuntimeError(f"boom {n}")
+
+
+@tool
+def approve_me(target: str) -> str:
+    """A tool that asks for approval."""
+    if not interrupt(f"Approve {target}?"):
+        return json.dumps({"error": "declined"})
+    return json.dumps({"ok": True})
+
+
+def _reply(text="", call=None, finish=None):
+    calls = [ToolCall("c", call[0], json.dumps(call[1]))] if call else []
+    return SimpleNamespace(
+        first_text=text,
+        texts=[text] if text else [],
+        tool_calls=calls,
+        usage=None,
+        provider_model_name=None,
+        finish=finish,
+    )
+
+
+_PING = ("ping", {"host": "10.0.0.5"})
+_DOWN = RuntimeError("Status: 503 Service Unavailable")
+
+
+class _World:
+    """One script shared by every model, so a test reads as "turn by turn".
+
+    Each script entry answers one LLM call, whichever model receives it.
+    ``down`` lists models that fail instead, without using up an entry.
+    """
+
+    def __init__(self, manager, script, monkeypatch, ledger=None):
+        self.manager = manager
+        self.script = list(script)
+        self.served: list[str] = []
+        self.requests: list[dict] = []
+        self.down: dict[str, Exception] = {}
+        self.stream_before_failing = False
+        self.ledger = ledger
+        self._clients: dict[tuple, _FakeModel] = {}
+        monkeypatch.setattr(manager, "client_for_route", self.client)
+
+    def client(self, route, task=None):
+        key = (route.model, route.effective_reasoning)
+        return self._clients.setdefault(key, _FakeModel(self, route))
+
+    def graph(self, **options):
+        defaults = {
+            "system_prompt_fn": lambda state: "sys",
+            "model_name": "base",
+            "session_id": None,
+            "enable_cost_tracker": False,
+            "enable_episodic_memory": False,
+            "enable_audit": False,
+            "enable_knowledge_graph": False,
+            "enable_input_guardrail": False,
+            "enable_output_guardrail": False,
+            "enable_event_bus": True,
+            "enable_context_summarizer": False,
+            "provider_manager": self.manager,
+            "adaptive_routing": self.manager.adaptive_routing,
+        }
+        base = self.client(self.manager.turn_routes("default")[0])
+        base.spend_ledger = self.ledger
+        return build_react_graph(
+            llm_with_tools=base,
+            tools=[ping, broken, approve_me],
+            **{**defaults, **options},
+        )
+
+
+class _FakeModel:
+    context_budget_tokens = None
+    spend_ledger = None
+
+    def __init__(self, world, route):
+        self.world = world
+        self.model_name = route.model
+        self.provider_name = route.provider
+        self.effort = route.effective_reasoning
+
+    def with_spend_ledger(self, ledger, *, stage):
+        self.spend_ledger = ledger
+        return self
+
+    async def achat_stream(self, *, messages, system, on_text_delta=None, **options):
+        world = self.world
+        world.served.append(self.model_name)
+        world.requests.append({"system": system, "effort": self.effort, "messages": messages})
+        await asyncio.sleep(0)
+        if self.model_name in world.down:
+            if world.stream_before_failing and on_text_delta:
+                on_text_delta("partial")
+            raise world.down[self.model_name]
+        reply = world.script.pop(0)
+        native._LAST_FINISH_REASON.set(reply.finish)
+        return reply
+
+
+@pytest.fixture
+def route_events():
+    events: list = []
+    EventBus().subscribe(EventType.ROUTE_CHANGED, events.append)
+    yield events
+    EventBus().unsubscribe(EventType.ROUTE_CHANGED, events.append)
+
+
+def _thread(name="t1"):
+    return {"configurable": {"thread_id": name}}
+
+
+async def _run(graph, thread="t1"):
+    turn = {"messages": [{"role": "user", "content": "go"}], "target": "10.0.0.5"}
+    return (await graph.ainvoke(turn, _thread(thread))).values
+
+
+CLAUDE, OPUS, DEEPSEEK, GLM = (m["model"] for m in (_CLAUDE, _OPUS, _DEEPSEEK, _GLM))
+
+
+@pytest.mark.asyncio
+class TestGraphEscalation:
+    async def test_repeated_call_gets_one_frontier_turn(self, monkeypatch, route_events):
+        world = _World(_manager(), [_reply(call=_PING)] * 5 + [_reply("done")], monkeypatch)
+        await _run(world.graph())
+        assert world.served == [CLAUDE, CLAUDE, CLAUDE, OPUS, CLAUDE, CLAUDE]
+        assert [(e.role, e.model) for e in route_events] == [
+            ("frontier", OPUS),
+            ("default", CLAUDE),
+        ]
+        assert "same tool call" in route_events[0].reason
+        assert {r["system"] for r in world.requests} == {"sys"}
+
+    async def test_tool_errors_get_one_frontier_turn(self, monkeypatch):
+        script = [_reply(call=("broken", {"n": n})) for n in range(5)] + [_reply("done")]
+        world = _World(_manager(), script, monkeypatch)
+        await _run(world.graph())
+        assert world.served == [CLAUDE, CLAUDE, CLAUDE, OPUS, CLAUDE, CLAUDE]
+
+    async def test_cut_off_reply_is_retried_by_frontier(self, monkeypatch):
+        script = [_reply("thinking", finish="length"), _reply(call=_PING), _reply("done")]
+        world = _World(_manager(), script, monkeypatch)
+        await _run(world.graph())
+        assert world.served == [CLAUDE, OPUS, CLAUDE]
+        assert "cut off" in world.requests[1]["messages"][-1].content
+
+    async def test_cut_off_frontier_reply_does_not_loop(self, monkeypatch):
+        script = [_reply("a", finish="length"), _reply("b", finish="length")]
+        world = _World(_manager(), script, monkeypatch)
+        await _run(world.graph())
+        assert world.served == [CLAUDE, OPUS]
+
+    async def test_off_by_default(self, monkeypatch, route_events):
+        world = _World(_manager(), [_reply(call=_PING)] * 5 + [_reply("done")], monkeypatch)
+        await _run(world.graph(provider_manager=None, adaptive_routing=None))
+        assert world.served == [CLAUDE] * 6
+        assert route_events == []
+
+    async def test_frontier_same_as_base_never_escalates(self, monkeypatch, route_events, caplog):
+        caplog.set_level("INFO", logger="clearwing.agent.turn_router")
+        manager = _manager(frontier={"model": "claude"})
+        effort = manager.turn_routes("frontier")[0].effective_reasoning
+        manager = _manager(
+            frontier={"model": "claude", "inference": {"reasoning": effort}},
+            researcher={"model": "claude", "inference": {"reasoning": effort}},
+        )
+        world = _World(manager, [_reply(call=_PING)] * 5 + [_reply("done")], monkeypatch)
+        await _run(world.graph())
+        assert world.served == [CLAUDE] * 6
+        assert route_events == []
+        logged = [r.getMessage() for r in caplog.records]
+        assert len(logged) == 1
+        assert "frontier is the same model and effort" in logged[0]
+
+    async def test_frontier_failure_falls_back_to_the_base_role(self, monkeypatch):
+        world = _World(_manager(), [_reply(call=_PING)] * 4 + [_reply("done")], monkeypatch)
+        world.down[OPUS] = RuntimeError("Status: 401 Unauthorized")
+        await _run(world.graph())
+        assert world.served == [CLAUDE, CLAUDE, CLAUDE, OPUS, CLAUDE, CLAUDE]
+
+    async def test_new_user_input_starts_with_clean_counters(self, monkeypatch):
+        world = _World(_manager(), [_reply(call=_PING)] * 4, monkeypatch)
+        graph = world.graph(agent_limits=AgentLimits(max_steps=2))
+        await _run(graph)
+        await _run(graph)
+        # Four identical calls in a row, but only two for each request.
+        assert world.served == [CLAUDE] * 4
+
+    async def test_agent_limits_count_the_same(self, monkeypatch):
+        script = [_reply(call=_PING)] * 20
+        limits = AgentLimits(max_steps=5)
+        on = _World(_manager(), script, monkeypatch)
+        await _run(on.graph(agent_limits=limits))
+        off = _World(_manager(), script, monkeypatch)
+        await _run(off.graph(agent_limits=limits, adaptive_routing=None))
+        assert len(on.served) == len(off.served) == 5
+
+    async def test_escalation_survives_an_approval_pause(self, monkeypatch):
+        # The frontier turn itself asks for approval. Resuming must not grant a
+        # second frontier turn, and the base role finishes.
+        script = [_reply(call=_PING)] * 3 + [
+            _reply(call=("approve_me", {"target": "x"})),
+            _reply(call=_PING),
+            _reply("done"),
+        ]
+        world = _World(_manager(), script, monkeypatch)
+        graph = world.graph()
+        await _run(graph)
+        assert world.served == [CLAUDE, CLAUDE, CLAUDE, OPUS]
+        await graph.ainvoke(Command(resume=True), _thread())
+        assert world.served == [CLAUDE, CLAUDE, CLAUDE, OPUS, CLAUDE, CLAUDE]
+
+    async def test_threads_on_one_graph_do_not_share_stalls(self, monkeypatch, route_events):
+        # Six identical calls in total, but only two per thread between them.
+        world = _World(_manager(), [_reply(call=_PING)] * 4 + [_reply("done")] * 2, monkeypatch)
+        graph = world.graph()
+        await asyncio.gather(_run(graph, "a"), _run(graph, "b"))
+        assert world.served == [CLAUDE] * 6
+        assert route_events == []
+
+
+@pytest.mark.asyncio
+class TestGraphBudget:
+    async def test_downshift_then_budget_restored(self, monkeypatch, route_events):
+        ledger = SimpleNamespace(remaining_usd=5.0)
+        manager = _manager(adaptive={"low_budget_usd": 1.0})
+        world = _World(manager, [_reply(call=_PING), _reply("done")], monkeypatch, ledger)
+        usual = manager.turn_routes("default")[0].effective_reasoning
+        graph = world.graph()
+
+        original = ping.func
+
+        def spend(host):
+            ledger.remaining_usd = 0.5
+            return original(host)
+
+        monkeypatch.setattr(ping, "func", spend)
+        await _run(graph)
+        assert [r["effort"] for r in world.requests] == [usual, "low"]
+        assert usual != "low"
+        assert [e.reasoning_effort for e in route_events] == ["low"]
+        assert "budget below $1" in route_events[0].reason
+        assert all(c.spend_ledger is ledger for c in world._clients.values())
+
+    async def test_budget_runs_out_during_the_frontier_turn(self, monkeypatch):
+        # The frontier call no longer fits. The cheaper base role takes the turn,
+        # and with the ledger at zero no further escalation happens.
+        from clearwing.llm.budget import BudgetExceeded
+
+        ledger = SimpleNamespace(remaining_usd=5.0)
+        manager = _manager(adaptive={"low_budget_usd": 1.0, "cooldown_turns": 0})
+        world = _World(manager, [_reply(call=_PING)] * 7 + [_reply("done")], monkeypatch, ledger)
+        world.down[OPUS] = BudgetExceeded("frontier call does not fit")
+        graph = world.graph()
+        original = world.client
+
+        def client(route, task=None):
+            if route.model == OPUS:
+                ledger.remaining_usd = 0.0
+            return original(route, task)
+
+        monkeypatch.setattr(manager, "client_for_route", client)
+        await _run(graph)
+        assert world.served.count(OPUS) == 1
+        assert world.served[-1] == CLAUDE
+        assert world.requests[-1]["effort"] == "low"
+
+
+@pytest.mark.asyncio
+class TestGraphFailover:
+    async def test_fails_over_and_stays_until_probe(self, monkeypatch, route_events):
+        world = _World(_manager(["deepseek"]), [_reply(call=_PING), _reply("done")], monkeypatch)
+        world.down[CLAUDE] = _DOWN
+        await _run(world.graph())
+        # Two failures open the circuit; the next turn does not try it again.
+        assert world.served == [CLAUDE, CLAUDE, DEEPSEEK, DEEPSEEK]
+        assert [e.model for e in route_events] == [DEEPSEEK]
+        assert "503" in route_events[0].reason
+
+    async def test_recovered_provider_is_probed_and_used_again(self, monkeypatch):
+        world = _World(_manager(["deepseek"]), [_reply("one"), _reply("two")], monkeypatch)
+        world.down[CLAUDE] = _DOWN
+        graph = world.graph()
+        clock = _Clock()
+        graph.turn_router.breaker._clock = clock
+        await _run(graph)
+        world.down.clear()
+        clock.now += 121
+        await _run(graph)
+        assert world.served == [CLAUDE, CLAUDE, DEEPSEEK, CLAUDE]
+
+    async def test_no_fallback_surfaces_the_error_after_one_call(self, monkeypatch):
+        world = _World(_manager(), [], monkeypatch)
+        world.down[CLAUDE] = _DOWN
+        with pytest.raises(RuntimeError) as caught:
+            await _run(world.graph())
+        assert caught.value is _DOWN
+        assert world.served == [CLAUDE]
+
+    async def test_only_dependent_fallback_surfaces_the_error(self, monkeypatch):
+        world = _World(_manager(["qwen"]), [], monkeypatch)
+        world.down[CLAUDE] = _DOWN
+        with pytest.raises(RuntimeError) as caught:
+            await _run(world.graph())
+        assert caught.value is _DOWN
+        assert world.served == [CLAUDE]
+
+    async def test_everything_down_raises_the_first_error(self, monkeypatch):
+        world = _World(_manager(["opus", "deepseek", "glm"]), [], monkeypatch)
+        world.down = {
+            CLAUDE: _DOWN,
+            **{m: RuntimeError(f"Status: 500 {m}") for m in (OPUS, DEEPSEEK, GLM)},
+        }
+        with pytest.raises(RuntimeError) as caught:
+            await _run(world.graph())
+        assert caught.value is _DOWN
+        assert GLM in str(caught.value.__cause__)
+        assert world.served == [CLAUDE, CLAUDE, OPUS, OPUS, DEEPSEEK, DEEPSEEK, GLM, GLM]
+
+    async def test_retries_are_bounded_when_no_circuit_opens(self, monkeypatch):
+        # Each failure has left the window before the next one happens.
+        adaptive = {"breaker_window_seconds": 1}
+        world = _World(_manager(["deepseek"], adaptive=adaptive), [], monkeypatch)
+        world.down[CLAUDE] = _DOWN
+        graph = world.graph()
+        clock = _Clock()
+
+        def slow_clock():
+            clock.now += 5
+            return clock.now
+
+        graph.turn_router.breaker._clock = slow_clock
+        with pytest.raises(RuntimeError, match="503"):
+            await _run(graph)
+        assert world.served == [CLAUDE] * 4
+
+    async def test_rejected_request_does_not_fail_over(self, monkeypatch):
+        world = _World(_manager(["deepseek"]), [], monkeypatch)
+        world.down[CLAUDE] = RuntimeError("Status: 400 Bad Request")
+        with pytest.raises(RuntimeError, match="400"):
+            await _run(world.graph())
+        assert world.served == [CLAUDE]
+
+    async def test_no_retry_after_text_was_shown(self, monkeypatch):
+        world = _World(_manager(["deepseek"]), [], monkeypatch)
+        world.down[CLAUDE] = _DOWN
+        world.stream_before_failing = True
+        graph = world.graph()
+        shown: list[str] = []
+        graph.on_text_delta = shown.append
+        with pytest.raises(RuntimeError):
+            await _run(graph)
+        assert world.served == [CLAUDE]
+        assert shown == ["partial"]
+
+    async def test_flapping_provider_loses_no_turn(self, monkeypatch):
+        script = [_reply(call=("ping", {"host": str(n)})) for n in range(6)] + [_reply("done")]
+        world = _World(_manager(["deepseek"]), script, monkeypatch)
+        base = world.client(world.manager.turn_routes("default")[0])
+        real, calls = base.achat_stream, []
+
+        async def flapping(**request):
+            calls.append(1)
+            if len(calls) % 2 == 0:
+                world.served.append(CLAUDE)
+                raise _DOWN
+            return await real(**request)
+
+        base.achat_stream = flapping
+        await _run(world.graph())
+        assert world.script == []
+        # ok, fail+ok, fail opens the circuit, then the fallback takes over.
+        assert world.served == [
+            CLAUDE,
+            CLAUDE,
+            CLAUDE,
+            CLAUDE,
+            DEEPSEEK,
+            DEEPSEEK,
+            DEEPSEEK,
+            DEEPSEEK,
+            DEEPSEEK,
+        ]
