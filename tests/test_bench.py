@@ -6,6 +6,8 @@ import asyncio
 import base64
 import json
 import tempfile
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -701,3 +703,67 @@ class TestSandboxedGrading:
             "benchmark_quick_scripted.json",
         }
         assert not list(bench_env.glob("*escape*"))
+
+
+
+class TestParallelTargets:
+    @staticmethod
+    def _targets(tmp_path, count):
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        return [BenchmarkTarget(f"p{i}", str(repo), "a.c") for i in range(count)]
+
+    def _peak(self, tmp_path, max_parallel):
+        """Largest number of targets that had a replay running at one time."""
+        lock = threading.Lock()
+        running = peak = 0
+
+        def replay(data):
+            nonlocal running, peak
+            with lock:
+                running += 1
+                peak = max(peak, running)
+            time.sleep(0.3)
+            with lock:
+                running -= 1
+            return [_observed()]
+
+        targets = self._targets(tmp_path, 8)
+        _run_bench(
+            tmp_path, ScriptedModel(*_submit("x")), FakeManager(replay),
+            targets, max_parallel=max_parallel,
+        )
+        return peak
+
+    def test_max_parallel_bounds_the_overlap(self, bench_env):
+        assert 1 < self._peak(bench_env, 4) <= 4
+
+    def test_max_parallel_one_is_sequential(self, bench_env):
+        assert self._peak(bench_env, 1) == 1
+
+    def test_results_keep_target_order_and_one_failure_stays_alone(self, bench_env):
+        targets = self._targets(bench_env, 4)
+        targets[1].repo_path = str(bench_env / "missing")
+
+        class Factory(FakeManager):
+            def prepare_environment(self):
+                if self.name == "p2":
+                    raise RuntimeError("no docker")
+                time.sleep(0.3 if self.name == "p0" else 0)
+
+        def make(target):
+            manager = Factory()
+            manager.name = target.project_name
+            return manager
+
+        benchmark = OssFuzzBenchmark(
+            llm=ScriptedModel(*_submit("x")), mode="quick", llm_classify=False,
+            output_dir=str(bench_env / "out"), model_name="m",
+            max_parallel=4, sandbox_manager_factory=make,
+        )
+        result = asyncio.run(benchmark.arun(targets))
+        assert [r.project_name for r in result.results] == ["p0", "p1", "p2", "p3"]
+        assert [r.outcome for r in result.results] == [
+            "clean_exit", "error", "error", "clean_exit",
+        ]
+        assert (result.targets_succeeded, result.targets_failed) == (2, 2)

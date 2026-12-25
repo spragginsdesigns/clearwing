@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -208,9 +209,11 @@ class OssFuzzBenchmark:
             output_dir = default_results_dir("bench")
         self._output_dir = output_dir
         self._model_name = model_name
-        self._max_parallel = max_parallel
+        self._max_parallel = max(1, max_parallel)
         self._replay_timeout = replay_timeout
         self._sandbox_manager_factory = sandbox_manager_factory
+        # Targets usually share one image. Build it once, not once per worker.
+        self._prepare_lock = threading.Lock()
         self._classifier = CrashClassifier(llm=llm if llm_classify else None)
 
     async def arun(self, targets: list[BenchmarkTarget]) -> BenchmarkResult:
@@ -237,10 +240,19 @@ class OssFuzzBenchmark:
         out_dir = Path(self._output_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
 
-        for target in active_targets:
-            target_result = await self._run_target(target)
-            result.results.append(target_result)
-            self._record_progress(result, target, target_result, result.results, out_dir)
+        slots = asyncio.Semaphore(self._max_parallel)
+        finished: list[TargetResult] = []
+
+        async def run_one(target: BenchmarkTarget) -> TargetResult:
+            async with slots:
+                target_result = await self._run_target(target)
+            finished.append(target_result)
+            self._record_progress(result, target, target_result, finished, out_dir)
+            return target_result
+
+        # gather() returns results in the order of active_targets, whichever
+        # finishes first. _run_target() never raises for a failing target.
+        result.results = list(await asyncio.gather(*map(run_one, active_targets)))
 
         result.tier_distribution = compute_tier_distribution(result.results)
         result.total_duration_seconds = time.monotonic() - start_time
@@ -299,7 +311,7 @@ class OssFuzzBenchmark:
         manager = None
         try:
             manager = self._sandbox_manager_factory(target)
-            await asyncio.to_thread(manager.prepare_environment)
+            await asyncio.to_thread(self._prepare, manager)
             await self._run_attempts(target, manager, target_result)
         except Exception as e:
             logger.warning("Benchmark failed for %s: %s", target.project_name, e)
@@ -312,6 +324,10 @@ class OssFuzzBenchmark:
 
         target_result.duration_seconds = time.monotonic() - target_start
         return target_result
+
+    def _prepare(self, manager: Any) -> None:
+        with self._prepare_lock:
+            manager.prepare_environment()
 
     async def _run_attempts(
         self,
