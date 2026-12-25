@@ -317,6 +317,15 @@ Nothing happens, and the reason is logged, when `frontier` is the same model
 and effort as the usual role or when the budget is low. If the frontier call
 fails, the usual role takes the turn instead.
 
+> **Warning: local models.** Escalation sends the whole conversation, tool
+> output included, to the `frontier` model. If you bind only `researcher` to a
+> local model such as Ollama, `frontier` still resolves to a hosted one
+> (Anthropic by default), so a stall sends the conversation to that provider
+> when its API key is set. If you chose a local model for privacy, bind
+> `frontier` and every `fallback:` to local models too, or leave adaptive
+> routing off. The `utility` role, which writes context summaries, is also
+> hosted by default, with or without adaptive routing.
+
 **Low budget.** This needs a `SpendLedger` on the agent
 (`create_agent(..., spend_ledger=...)`). Without a ledger or without
 `low_budget_usd`, the effort never changes. With a ledger, every model that
