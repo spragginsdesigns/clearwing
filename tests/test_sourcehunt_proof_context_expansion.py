@@ -557,6 +557,18 @@ _NO_ENCODING = "required_structural_encoding_is_absent"
             },
             _NO_GUARD,
         ),
+        # A comparison with no limit, or with one whose value is anyone's guess.
+        *[
+            (
+                {
+                    "store.py": _TABLE
+                    + _store("checked", _REJECT.replace("0xFFFE", "0xFFFF"))
+                    + _store("unchecked", _REJECT.replace(">= 0xFFFE", condition))
+                },
+                _NO_GUARD,
+            )
+            for condition in ("== None", "== index", ">= index", "== MAX_SLICES")
+        ],
         (
             {
                 "store.py": _TABLE
@@ -603,6 +615,10 @@ _NO_ENCODING = "required_structural_encoding_is_absent"
         "second_guard_is_irrelevant",
         "second_guard_is_irrelevant_mechanical",
         "second_guard_is_irrelevant_unspelled_sentinel",
+        "second_guard_equals_none",
+        "second_guard_equals_a_variable",
+        "second_guard_is_limited_by_a_variable",
+        "second_guard_equals_a_limit",
         "same_method_name",
         "module_level_after_function",
         "merged_candidates",
@@ -658,6 +674,34 @@ async def test_a_guard_beside_every_operation_still_refutes(tmp_path) -> None:
     )
 
     assert [item.kind for item in result.certificates] == [CertificateKind.REJECTION]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("condition", [">= MAX_SLICES", "== INVALID_SLICE"])
+@pytest.mark.parametrize("model_refutes", [True, False], ids=["model", "mechanical"])
+async def test_only_a_model_may_trust_a_named_constant(tmp_path, condition, model_refutes) -> None:
+    text = (
+        "function put(slice_num, index) {\n"
+        "  slice_table[0] = 0xFFFF;\n"
+        "  slice_num += 1;\n"
+        f"  if (slice_num {condition}) return; // 0xFFFF\n"
+        "  slice_table[index] = slice_num;\n"
+        "}\n"
+    )
+    refute = _refute_with_every_guard(_NO_GUARD)
+
+    def answer(route, packet):
+        if model_refutes:
+            return refute(route, packet)
+        return {"status": "unknown", "conclusion": "Unclear."}
+
+    result, _store_, _calls = await _investigate(tmp_path, {"store.js": text}, answer)
+
+    candidates = {
+        item.logical_id for item in result.candidates if item.suspected_mechanism == _SENTINEL
+    }
+    kinds = [item.kind for item in result.certificates if item.candidate_id in candidates]
+    assert kinds == [CertificateKind.REJECTION if model_refutes else CertificateKind.INCOMPLETE]
 
 
 @pytest.mark.asyncio
