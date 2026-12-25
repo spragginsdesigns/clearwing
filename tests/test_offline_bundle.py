@@ -1,9 +1,12 @@
 """Tests for offline sandbox-image bundles (air-gap / data-diode export+import)."""
 
+import hashlib
 import json
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+
+import pytest
 
 from clearwing.sandbox.image_prestage import (
     BaseImagePin,
@@ -153,6 +156,65 @@ def test_import_detects_corruption():
         assert False, "expected integrity error"
     except RuntimeError as e:
         assert "integrity" in str(e)
+
+
+def _bundle_with_entry(root: Path, image_tar: str, sha256: str) -> Path:
+    bundle = root / "bundle"
+    (bundle / BUNDLE_IMAGES_DIR).mkdir(parents=True)
+    entry = {
+        "profile": "python",
+        "base_repo_digest": "python@sha256:" + "e" * 64,
+        "fat_image_tag": offline_image_tag("python"),
+        "image_tar": image_tar,
+        "sha256": sha256,
+    }
+    (bundle / BUNDLE_MANIFEST_NAME).write_text(json.dumps({"entries": [entry]}))
+    return bundle
+
+
+def test_import_refuses_an_entry_without_a_checksum(tmp_path):
+    bundle = _bundle_with_entry(tmp_path, "python.tar", sha256="")
+    (bundle / BUNDLE_IMAGES_DIR / "python.tar").write_bytes(b"IMAGE")
+    docker = _FakeDocker()
+
+    with pytest.raises(RuntimeError, match="no sha256"):
+        import_bundle(bundle, process=docker)
+    assert docker.calls == []
+
+    import_bundle(bundle, process=docker, verify=False)
+    assert docker.loaded == str(bundle / BUNDLE_IMAGES_DIR / "python.tar")
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("how", ["dotdot", "absolute", "symlink", "symlinked images dir"])
+def test_import_refuses_a_tar_outside_the_images_directory(tmp_path, how, verify):
+    # The checksum is right, so only the location can be the reason to refuse.
+    evil = tmp_path / "evil.tar"
+    evil.write_bytes(b"EVIL")
+    image_tar = {"dotdot": "../../evil.tar", "absolute": str(evil)}.get(how, "evil.tar")
+    bundle = _bundle_with_entry(tmp_path, image_tar, hashlib.sha256(b"EVIL").hexdigest())
+    images = bundle / BUNDLE_IMAGES_DIR
+    if how == "symlink":
+        (images / "evil.tar").symlink_to(evil)
+    elif how == "symlinked images dir":
+        images.rmdir()
+        images.symlink_to(tmp_path, target_is_directory=True)
+    docker = _FakeDocker()
+
+    with pytest.raises(RuntimeError, match="outside the images directory"):
+        import_bundle(bundle, process=docker, verify=verify)
+    assert docker.calls == []
+
+
+def test_import_refuses_a_bundle_without_images(tmp_path):
+    # Importing it would replace the installed pins with an empty set.
+    (tmp_path / BUNDLE_MANIFEST_NAME).write_text(json.dumps({"entries": []}))
+    store = ImagePinStore(path=tmp_path / "pins.json")
+    store.save(_pinned_manifest(["python"]))
+
+    with pytest.raises(RuntimeError, match="lists no images"):
+        import_bundle(tmp_path, process=_FakeDocker(), pin_store=store)
+    assert "python" in store.load().pins
 
 
 def test_bundle_manifest_round_trip():
