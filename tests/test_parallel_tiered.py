@@ -183,6 +183,60 @@ class TestTierBudgetEnforcement:
         assert executor.spent_per_tier["C"] == 0.0
 
 
+# --- total_cost_limit <= 0 means "no limit" --------------------------------
+
+
+class TestTieredWithoutTotalLimit:
+    """ParallelScanConfig documents total_cost_limit=0 as "no limit"."""
+
+    def _run(self, total_cost_limit, *, runner_factory=None, **overrides):
+        settings = {
+            "items": [_item(f"{t}{i}.c", t) for t in "ABC" for i in range(3)],
+            "max_parallel": 1,
+            "runner_factory": runner_factory or (lambda i, c: _FixedCostRunner(i, c, cost=1.0)),
+            "tier_budget": TierBudget(),
+            "item_tier_fn": lambda f: f["tier"],
+            "item_key_fn": lambda f: f["path"],
+        }
+        settings.update(overrides)
+        if total_cost_limit is not None:
+            settings["total_cost_limit"] = total_cost_limit
+        executor = ParallelExecutor(ParallelScanConfig(**settings))
+        return executor, executor.run()
+
+    @pytest.mark.parametrize("limit", [None, 0.0, -1.0], ids=["default", "zero", "negative"])
+    def test_every_tier_runs(self, limit):
+        executor, results = self._run(limit)
+        assert [r.status for r in results] == ["completed"] * 9
+        assert executor.spent_per_tier == {"A": 3.0, "B": 3.0, "C": 3.0}
+
+    def test_same_items_run_as_in_flat_mode(self):
+        _, tiered = self._run(0.0)
+        _, flat = self._run(0.0, tier_budget=None)
+        assert {r.target for r in tiered} == {r.target for r in flat}
+
+    def test_tier_c_can_still_be_switched_off(self):
+        tb = TierBudget(tier_a_fraction=0.75, tier_b_fraction=0.25, tier_c_fraction=0.0)
+        executor, _ = self._run(0.0, tier_budget=tb)
+        assert executor.spent_per_tier == {"A": 3.0, "B": 3.0, "C": 0.0}
+
+    def test_one_failing_runner_does_not_stop_the_rest(self):
+        def factory(item, config):
+            if item["path"] == "A1.c":
+                raise RuntimeError("boom")
+            return _FixedCostRunner(item, config, cost=1.0)
+
+        executor, results = self._run(0.0, runner_factory=factory)
+        assert {r.target: r.status for r in results if r.status != "completed"} == {"A1.c": "error"}
+        assert executor.total_cost == pytest.approx(8.0)
+
+    def test_small_positive_limit_still_stops_mid_tier(self):
+        # Tier A gets 70% of $2 = $1.40, so its third $1 item must not start.
+        executor, results = self._run(2.0)
+        assert executor.spent_per_tier["A"] == pytest.approx(2.0)
+        assert "A2.c" not in {r.target for r in results}
+
+
 # --- Tier stamping on results ----------------------------------------------
 
 

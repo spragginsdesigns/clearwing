@@ -226,9 +226,14 @@ class ParallelExecutor:
 
         total_budget = self.config.total_cost_limit
         tb = self.config.tier_budget
-        budget_a = total_budget * tb.tier_a_fraction
-        budget_b = total_budget * tb.tier_b_fraction
-        budget_c = total_budget * tb.tier_c_fraction
+        if total_budget > 0:
+            budget_a = total_budget * tb.tier_a_fraction
+            budget_b = total_budget * tb.tier_b_fraction
+            budget_c = total_budget * tb.tier_c_fraction
+        else:
+            # 0 means "no limit" (see ParallelScanConfig). Splitting it would give
+            # every tier $0, which _run_tier_phase treats as "skip this tier".
+            budget_a = budget_b = budget_c = float("inf")
 
         spent_a = self._run_tier_phase(
             by_tier["A"],
