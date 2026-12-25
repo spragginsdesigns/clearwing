@@ -556,6 +556,7 @@ reach WebSocket clients:
 - `state_changed`
 - `user_input`
 - `user_command`
+- `route_changed` (see [Adaptive routing](model-roles.md#adaptive-routing))
 
 If you need them, subscribe directly in-process via
 `EventBus().subscribe(...)`.
