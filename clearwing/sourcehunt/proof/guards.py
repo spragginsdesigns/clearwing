@@ -8,7 +8,8 @@ from .models import Candidate, Fact, SourceLocation
 from .source_index import SourceIndex
 
 _IDENTIFIER = re.compile(r"[A-Za-z_]\w*")
-# Values that cannot carry a live identifier: numbers, reserved names, and casts.
+# Words in a stored value that are not live identifiers: numbers, reserved names,
+# and the type names of casts. A variable called `count_t` is mistaken for a type.
 _CONSTANT = re.compile(
     r"\b(?:\d\w*|U?INT\d+_MAX|(?:INVALID|SENTINEL|NONE|UNOWNED)[A-Z0-9_]*|"
     r"None|NULL|null|nullptr|undefined|int|unsigned|\w+_t)\b"
@@ -70,8 +71,9 @@ def stored_identifiers(write: Fact) -> set[str]:
 def reserved_values(facts: list[Fact]) -> set[int]:
     """Return the reserved values that sentinel facts spell out as unsigned numbers.
 
-    Without one, as in `memset(table, -1, size)`, assume the 16-bit all-ones value.
-    An empty set would let any comparison with a number count as a guard.
+    Without one, as in `memset(table, -1, size)`, assume the 16-bit all-ones value,
+    which is wrong for a table of another width. An empty set would be worse: any
+    comparison with a number would count as a guard.
     """
 
     spelled = {
@@ -99,7 +101,8 @@ def rejects_reserved(
         return False
     for left, operator, right in _COMPARISON.findall(text):
         if operator.startswith("<"):
-            # `limit <= value` is the same test as `value >= limit`.
+            # `limit <= value` is the same test as `value >= limit`. After the flip
+            # the value must be on the left, except for `==`, which has no direction.
             left, operator, right = right, operator.replace("<", ">"), left
         sides = [(left, right), (right, left)] if operator.startswith("=") else [(left, right)]
         for value, limit in sides:
@@ -172,6 +175,8 @@ def _covers(operator: str, limit: str, reserved: set[int], trust_names: bool) ->
         # value itself. `== MAX_SLICES` would still let the reserved value through.
         trusted = _RESERVED_NAME if operator.startswith("=") else _NAMED_CONSTANT
         return trust_names and trusted.fullmatch(limit) is not None
+    # A table can have several reserved values and one missed value is enough to alias.
+    # `> 0xFFFF` lets 0xFFFF through, so `>` needs a limit below the reserved value.
     if operator == ">=":
         return all(number <= value for value in reserved)
     if operator == ">":
