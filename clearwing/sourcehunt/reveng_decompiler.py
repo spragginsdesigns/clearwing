@@ -137,7 +137,7 @@ FROM debian:12-slim
 RUN apt-get update -qq && \\
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \\
     default-jdk-headless unzip wget curl \\
-    radare2 binwalk gdb qemu-user \\
+    binwalk gdb qemu-user \\
     file binutils python3 strace ltrace \\
     gcc libc6-dev \\
     && rm -rf /var/lib/apt/lists/*
@@ -185,7 +185,7 @@ def validate_binary(path: str) -> tuple[bool, str]:
 class RevengSandbox:
     """Container with reverse engineering tools for binary analysis.
 
-    Provides Ghidra headless, radare2, GDB, binwalk, and QEMU user-mode
+    Provides Ghidra headless, GDB, binwalk, and QEMU user-mode
     in a Debian container with the target binary mounted read-only.
     """
 

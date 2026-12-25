@@ -39,6 +39,7 @@ from clearwing.sandbox.backend import (
 )
 from clearwing.sandbox.builders import BuildSystemDetector
 from clearwing.sandbox.hunter_sandbox import HunterSandbox
+from clearwing.sourcehunt.reveng_decompiler import REVENG_DOCKERFILE
 
 
 def _docker_available() -> bool:
@@ -1019,3 +1020,19 @@ class TestDeepAgentMode:
             assert "AddressSanitizer" in combined, f"Expected ASan report, got:\n{combined}"
         finally:
             sb.cleanup(remove_image=True)
+
+
+class TestReverseEngineeringSandbox:
+    @pytest.mark.timeout(120)
+    def test_every_package_of_the_image_is_available(self):
+        """One package missing from the base release fails the whole build."""
+        base = REVENG_DOCKERFILE.split()[1]
+        packages = REVENG_DOCKERFILE.split("install -y -qq")[1].split("&&")[0].replace("\\", " ")
+        result = subprocess.run(
+            ["docker", "run", "--rm", base, "sh", "-c"]
+            + [f"apt-get update -qq && apt-get install --dry-run -qq {' '.join(packages.split())}"],
+            capture_output=True,
+            text=True,
+            timeout=110,
+        )
+        assert result.returncode == 0, result.stderr
