@@ -12,6 +12,7 @@ import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import aiohttp
 import pytest
@@ -598,6 +599,34 @@ class TestGraphEscalation:
         assert len(logged) == 1
         assert "frontier is the same model and effort" in logged[0]
 
+    async def test_frontier_turn_is_priced_and_audited_as_the_frontier_model(self, monkeypatch):
+        script = [_reply(call=_PING)] * 3 + [_reply(call=_PING), _reply("done")]
+        for reply in script:
+            reply.usage = SimpleNamespace(prompt_tokens=10, completion_tokens=1, total_tokens=11)
+        world = _World(_manager(), script, monkeypatch)
+        graph = world.graph(model_name=CLAUDE, enable_cost_tracker=True)
+        graph.audit_logger = MagicMock()
+        price = MagicMock(return_value=0.0)
+        monkeypatch.setattr(graph.cost_tracker, "record_llm_call", price)
+        await _run(graph)
+        expected = [CLAUDE, CLAUDE, CLAUDE, OPUS, CLAUDE]
+        assert world.served == expected
+        assert [call.args[2] for call in price.call_args_list] == expected
+        audited = graph.audit_logger.log_llm_call.call_args_list
+        assert [call.kwargs["model"] for call in audited] == expected
+
+    async def test_base_does_not_answer_after_the_frontier_showed_text(self, monkeypatch):
+        world = _World(_manager(), [_reply(call=_PING)] * 3 + [_reply("done")], monkeypatch)
+        world.down[OPUS] = _DOWN
+        world.stream_before_failing = True
+        graph = world.graph()
+        shown: list[str] = []
+        graph.on_text_delta = shown.append
+        with pytest.raises(RuntimeError, match="503"):
+            await _run(graph)
+        assert world.served == [CLAUDE, CLAUDE, CLAUDE, OPUS]
+        assert shown == ["partial"]
+
     async def test_frontier_failure_falls_back_to_the_base_role(self, monkeypatch):
         world = _World(_manager(), [_reply(call=_PING)] * 4 + [_reply("done")], monkeypatch)
         world.down[OPUS] = RuntimeError("Status: 401 Unauthorized")
@@ -838,7 +867,7 @@ class TestGraphFailover:
 
 
 # ---------------------------------------------------------------------------
-# create_agent with a real SpendLedger and real clients (their network call is faked)
+# create_agent with real clients and, where given, a real SpendLedger (their network call is faked)
 # ---------------------------------------------------------------------------
 
 
@@ -855,7 +884,7 @@ def _documented_manager() -> ProviderManager:
 
 
 @pytest.mark.asyncio
-class TestCreateAgentWithBudget:
+class TestCreateAgent:
     @pytest.fixture(autouse=True)
     def _isolated(self, monkeypatch, tmp_path):
         monkeypatch.setenv("CLEARWING_HOME", str(tmp_path / "home"))
@@ -890,3 +919,15 @@ class TestCreateAgentWithBudget:
         models = [model for model, _ in served]
         assert models == [models[0], models[0], "gpt-5.4"]
         assert all(used is ledger for _, used in served)
+
+    async def test_routing_is_on_only_with_an_adaptive_routing_block(self):
+        assert create_agent(provider_manager=_manager()).turn_router is not None
+        off = _manager(adaptive={"enabled": False})
+        assert create_agent(provider_manager=off).turn_router is None
+
+    async def test_ledger_caps_the_agent_and_its_summaries_without_routing(self, tmp_path):
+        ledger = _ledger(tmp_path)
+        off = _manager(adaptive={"enabled": False})
+        graph = create_agent(provider_manager=off, spend_ledger=ledger)
+        assert graph.llm.spend_ledger is ledger
+        assert graph.summary_llm.spend_ledger is ledger
