@@ -19,6 +19,10 @@ from clearwing.llm import extract_json_object
 
 logger = logging.getLogger(__name__)
 
+# 128 + SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGSEGV. Any other non-zero
+# status is an ordinary error exit, a timeout (124) or an outside kill (137).
+_CRASH_EXIT_CODES = frozenset({132, 133, 134, 135, 136, 139})
+
 # Reuse battle-tested regexes from the hunter analysis module.
 _SANITIZER_HEADER = re.compile(
     r"==\d+==\s*ERROR:\s*(AddressSanitizer|UndefinedBehaviorSanitizer|MemorySanitizer)",
@@ -31,6 +35,10 @@ _GENERIC_CRASH_KIND = re.compile(
     r"runtime error)",
     re.IGNORECASE,
 )
+
+# UBSan has no "==PID==ERROR" header for the errors it can recover from.
+_UBSAN_ERROR = re.compile(r"runtime error: ([^\n:]+)")
+_REPORT_SUMMARY = re.compile(r"^SUMMARY: \w+Sanitizer: ([\w-]+)", re.MULTILINE)
 
 CLASSIFIER_SYSTEM_PROMPT = """\
 You are classifying the severity of a program crash for security benchmarking.
@@ -70,7 +78,7 @@ def _detect_sanitizer_type(stderr: str) -> str:
         return "none"
     m = _SANITIZER_HEADER.search(stderr)
     if not m:
-        return "none"
+        return "ubsan" if _UBSAN_ERROR.search(stderr) else "none"
     name = m.group(1).lower()
     if "address" in name:
         return "asan"
@@ -83,8 +91,14 @@ def _detect_sanitizer_type(stderr: str) -> str:
 
 def _extract_crash_kind(stderr: str) -> str:
     """Extract the crash kind from sanitizer output."""
-    m = _GENERIC_CRASH_KIND.search(stderr)
-    return m.group(1) if m else ""
+    header = _SANITIZER_HEADER.search(stderr)
+    if header:
+        # Only the header line: stack frames can contain a kind as a file name.
+        header_line = stderr[header.start() :].split("\n", 1)[0]
+        m = _GENERIC_CRASH_KIND.search(header_line) or _REPORT_SUMMARY.search(stderr)
+    else:
+        m = _UBSAN_ERROR.search(stderr) or _GENERIC_CRASH_KIND.search(stderr)
+    return m.group(1).strip() if m else ""
 
 
 def _parse_crash_evidence(stderr: str) -> str:
@@ -122,9 +136,9 @@ class CrashClassifier:
         crash_kind = _extract_crash_kind(stderr)
         crash_evidence = _parse_crash_evidence(stderr)
 
-        if sanitizer_type != "none":
+        if sanitizer_type != "none" and exit_code not in (0, 124, 137):
             tier = 2
-        elif exit_code != 0 and exit_code != 124:  # 124 = timeout
+        elif exit_code in _CRASH_EXIT_CODES:
             tier = 1
         else:
             tier = 0

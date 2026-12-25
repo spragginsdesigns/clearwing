@@ -123,6 +123,37 @@ class TestCrashClassifier:
         assert result.tier == 0
 
 
+ASAN_REPORT = (
+    "==59==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000000018\n"
+    "WRITE of size 11 at 0x602000000018 thread T0\n"
+    "SUMMARY: AddressSanitizer: heap-buffer-overflow /workspace/a.c:7 in main\n"
+)
+UBSAN_REPORT = "a.c:7:25: runtime error: signed integer overflow: 2 + 2147483647\n"
+
+
+class TestClassifierExitCodes:
+    @pytest.mark.parametrize("exit_code", [1, 2, 126, 127, 137])
+    def test_error_exits_are_not_crashes(self, exit_code):
+        result = CrashClassifier().classify_automated(exit_code, "", "usage: prog FILE")
+        assert result.tier == 0
+
+    def test_printed_report_with_exit_zero_is_not_a_crash(self):
+        assert CrashClassifier().classify_automated(0, "", ASAN_REPORT).tier == 0
+
+    def test_real_ubsan_report_is_recognised(self):
+        result = CrashClassifier().classify_automated(87, "", UBSAN_REPORT)
+        assert (result.tier, result.sanitizer_type) == (2, "ubsan")
+        assert result.crash_kind == "signed integer overflow"
+
+    def test_kind_comes_from_the_header_not_from_a_file_name(self):
+        report = (
+            "==1==ERROR: AddressSanitizer: SEGV on unknown address 0x0\n"
+            "    #0 0x1 in main /workspace/double-free.c:3\n"
+            "SUMMARY: AddressSanitizer: SEGV /workspace/double-free.c:3 in main\n"
+        )
+        assert CrashClassifier().classify_automated(86, "", report).crash_kind == "SEGV"
+
+
 # --- BenchmarkResult tests ---------------------------------------------------
 
 
