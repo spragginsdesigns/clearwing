@@ -57,7 +57,7 @@ Two agent tools start containers of their own:
 
 | Tool | `no-new-privileges` | Seccomp profile | Capabilities |
 |---|---|---|---|
-| Runtime-created tools (`create_custom_tool`) | yes | Docker's default | none |
+| Runtime-created tools (`create_custom_tool`) | yes | same as hunts | none |
 | Kali container (`kali_setup`) | yes | Docker's default | Docker's default |
 
 The Kali container keeps Docker's defaults because the hunt profile blocks the
