@@ -324,8 +324,8 @@ routing could switch to must have a known price: the usual role, `frontier` and
 the fallbacks of both. Otherwise `create_agent` fails and names the model. No
 Clearwing command passes a ledger to the agent yet, so this is for library use.
 
-**Failover.** A 429, a 5xx, a timeout or a connection error counts as a
-failure. The client's own rate-limit retries come first. After
+**Failover.** A 429, a 5xx, a timeout, a connection error or a reply that
+breaks off counts as a failure. The client's own rate-limit retries come first. After
 `breaker_failures` of them the next usable `fallback:` entry takes over. Other
 errors, such as a 400 or 401, are raised at once, and so is any error after
 part of the reply was already shown. If every route fails, you get the first

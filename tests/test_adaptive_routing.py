@@ -226,6 +226,12 @@ class TestCircuitBreaker:
 
 _TIMEOUT_BUG = TypeError("achat_stream() got an unexpected keyword argument 'timeout'")
 
+# The native transport's text when a server closes the socket part way through.
+_DROPPED = RuntimeError(
+    "Web call failed for model 'm (adapter: OpenAI)'.\n"
+    "Cause: Reqwest error: error decoding response body"
+)
+
 
 def _in_stream(cause: Exception) -> Exception:
     """The error as the client raises it once a stream was accepted."""
@@ -257,6 +263,9 @@ def _in_stream(cause: Exception) -> Exception:
         (_in_stream(RuntimeError("Status: 503 Service Unavailable")), True),
         (aiohttp.ServerDisconnectedError(), True),
         (aiohttp.InvalidURL("http://timeout"), False),
+        (_DROPPED, True),
+        (_in_stream(_DROPPED), True),
+        (aiohttp.ClientPayloadError("Response payload is not completed"), True),
     ],
 )
 def test_is_provider_failure(exc, expected):
@@ -755,6 +764,21 @@ class TestGraphFailover:
         with pytest.raises(BudgetExceeded):
             await _run(world.graph())
         assert world.served == [CLAUDE, CLAUDE, DEEPSEEK]
+
+    @pytest.mark.parametrize("text_shown", [False, True])
+    async def test_dropped_response_fails_over_unless_text_was_shown(self, monkeypatch, text_shown):
+        world = _World(_manager(["deepseek"]), [_reply("done")], monkeypatch)
+        world.down[CLAUDE] = _in_stream(_DROPPED)
+        world.stream_before_failing = text_shown
+        graph = world.graph()
+        graph.on_text_delta = lambda text: None
+        if text_shown:
+            with pytest.raises(RuntimeError, match="decoding"):
+                await _run(graph)
+            assert world.served == [CLAUDE]
+        else:
+            await _run(graph)
+            assert world.served == [CLAUDE, CLAUDE, DEEPSEEK]
 
     async def test_a_bug_in_our_code_does_not_fail_over(self, monkeypatch):
         world = _World(_manager(["deepseek"]), [], monkeypatch)
