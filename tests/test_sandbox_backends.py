@@ -6,6 +6,7 @@ import base64
 import json
 import os
 import socket
+import subprocess
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -496,6 +497,46 @@ def test_build_watchdog_bounds_a_hanging_build():
     with pytest.raises(RuntimeError, match="timed out"):
         backend.ensure_environment(spec)
     assert process.killed
+
+
+def test_losing_a_concurrent_build_race_reuses_the_winners_image():
+    # Docker's containerd image store fails the slower of two builds of the same
+    # missing tag with "already exists", although the wanted image is there.
+    losing_build = MagicMock(returncode=1)
+    losing_build.stdout = iter(["ERROR: failed to solve: image: already exists\n"])
+    process = MagicMock(PIPE=-1, STDOUT=-2)
+    process.run.side_effect = [MagicMock(returncode=1), MagicMock(returncode=0)]
+    process.Popen.return_value = losing_build
+    spec = SandboxEnvironmentSpec(cache_key="c" * 64, profile="c-cpp")
+
+    environment = DockerSandboxBackend(process=process).ensure_environment(spec)
+
+    assert environment.reference.startswith("clearwing-sourcehunt:")
+
+
+def test_failed_build_without_an_image_still_raises():
+    failed_build = MagicMock(returncode=1, stdout=iter(["ERROR: no such package\n"]))
+    process = MagicMock(PIPE=-1, STDOUT=-2)
+    process.run.return_value = MagicMock(returncode=1)
+    process.Popen.return_value = failed_build
+    spec = SandboxEnvironmentSpec(cache_key="c" * 64, profile="c-cpp")
+
+    with pytest.raises(RuntimeError, match="no such package"):
+        DockerSandboxBackend(process=process).ensure_environment(spec)
+
+
+def test_slow_inspect_after_a_failed_build_does_not_hide_the_build_error():
+    failed_build = MagicMock(returncode=1, stdout=iter(["ERROR: no such package\n"]))
+    process = MagicMock(PIPE=-1, STDOUT=-2)
+    process.run.side_effect = [
+        MagicMock(returncode=1),
+        subprocess.TimeoutExpired("docker image inspect", 10),
+    ]
+    process.Popen.return_value = failed_build
+    spec = SandboxEnvironmentSpec(cache_key="c" * 64, profile="c-cpp")
+
+    with pytest.raises(RuntimeError, match="no such package"):
+        DockerSandboxBackend(process=process).ensure_environment(spec)
 
 
 def test_oversized_response_does_not_tear_down_connection():
