@@ -89,7 +89,12 @@ _FUNCTION_DEF_NODE_TYPES = {
     "c": {"function_definition"},
     "cpp": {"function_definition"},
     "python": {"function_definition", "async_function_definition"},
-    "javascript": {"function_declaration", "method_definition", "arrow_function"},
+    "javascript": {
+        "function_declaration",
+        "function_expression",
+        "method_definition",
+        "arrow_function",
+    },
     "go": {"function_declaration", "method_declaration"},
     "rust": {"function_item"},
 }
