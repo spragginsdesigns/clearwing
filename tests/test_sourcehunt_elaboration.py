@@ -19,10 +19,12 @@ import math
 import os
 import tempfile
 from dataclasses import asdict
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
+from clearwing.llm import ToolCall
 from clearwing.sourcehunt.elaboration import (
     ElaborationAgent,
     _build_elaboration_prompt,
@@ -506,3 +508,36 @@ class TestElaborateCommand:
 
         assert code == 0
         assert expected in output
+
+    @pytest.mark.parametrize(
+        ("tool_name", "arguments", "expected"),
+        [
+            ("execute", {"command": "id"}, "no sandbox available"),
+            ("execute", {}, "missing 1 required positional argument"),
+            ("no_such_tool", {}, "unknown tool: no_such_tool"),
+        ],
+    )
+    def test_every_tool_call_is_answered_before_the_next_turn(
+        self, tmp_path, monkeypatch, tool_name, arguments, expected
+    ):
+        calls = [ToolCall(f"call-{n}", tool_name, json.dumps(arguments)) for n in (1, 2)]
+        replies = iter([calls, []])
+        requests = []
+
+        class FakeLLM:
+            async def achat(self, *, messages, **_kwargs):
+                requests.append(list(messages))
+                return SimpleNamespace(first_text="ok", texts=["ok"], tool_calls=next(replies))
+
+        monkeypatch.setattr(
+            "clearwing.providers.ProviderManager.get_native_client", lambda *_args: FakeLLM()
+        )
+        typed = ["look around", "go on", "quit"]
+        self._run_cli(tmp_path, monkeypatch, typed, "--elaborate", "hunter-abc")
+
+        second = requests[1]
+        roles = [message.role for message in second]
+        assert roles == ["user", "user", "assistant", "tool", "tool", "user"]
+        assert [call.call_id for call in second[2].tool_calls] == ["call-1", "call-2"]
+        assert [result.tool_response_call_id for result in second[3:5]] == ["call-1", "call-2"]
+        assert all(expected in result.content for result in second[3:5])
