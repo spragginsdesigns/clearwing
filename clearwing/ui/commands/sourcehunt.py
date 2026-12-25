@@ -1759,6 +1759,7 @@ def _run_elaborate_interactive(cli, args, finding, session_id, provider_manager)
         _build_elaboration_prompt,
         build_elaboration_tools,
     )
+    from ...sourcehunt.hunter import _tool_output_text
 
     cli.console.print(f"\n[bold blue]Elaboration session for {finding.get('id', '?')}[/bold blue]")
     cli.console.print(f"  File: {finding.get('file', '?')}:{finding.get('line_number', '?')}")
@@ -1824,6 +1825,7 @@ def _run_elaborate_interactive(cli, args, finding, session_id, provider_manager)
 
         assistant_text = response_text(response)
         tool_calls = list(response.tool_calls)
+        tool_results: list[ChatMessage] = []
         for tool_call in tool_calls:
             tool_name = tool_call.fn_name
             tool_input = tool_call.fn_arguments
@@ -1832,14 +1834,25 @@ def _run_elaborate_interactive(cli, args, finding, session_id, provider_manager)
             handler = tool_handlers.get(tool_name)
             if handler:
                 try:
-                    tool_result = handler(**tool_input)
-                    cli.console.print(f"  [dim]Tool {tool_name}: {tool_result}[/dim]")
+                    tool_output = handler(**tool_input)
+                    cli.console.print(f"  [dim]Tool {tool_name}: {tool_output}[/dim]")
                 except Exception as e:
+                    tool_output = {"error": str(e)}
                     cli.console.print(f"  [red]Tool {tool_name} error: {e}[/red]")
+            else:
+                tool_output = {"error": f"unknown tool: {tool_name}"}
+            tool_results.append(
+                ChatMessage(
+                    "tool",
+                    _tool_output_text(tool_name, tool_input, tool_output),
+                    tool_response_call_id=tool_call.call_id,
+                )
+            )
 
-        # Round-trip the assistant turn (carrying its tool_calls) so the next
-        # turn's history is well-formed for strict providers.
+        # Strict providers reject a history in which a tool call has no result,
+        # so the assistant turn is followed by one result for each of its calls.
         messages.append(ChatMessage("assistant", assistant_text, tool_calls=tool_calls or None))
+        messages.extend(tool_results)
         usage = getattr(response, "usage", None)
         if usage is not None and getattr(usage, "cost_usd", None) is not None:
             total_cost += usage.cost_usd
