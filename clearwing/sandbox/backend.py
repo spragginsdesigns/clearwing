@@ -247,13 +247,7 @@ class DockerSandboxBackend:
 
             self._render_dockerfile(spec)  # validates profile + every feature
             fat = offline_image_tag(spec.profile)
-            check_fat = self._process.run(
-                ["docker", "image", "inspect", fat],
-                capture_output=True,
-                timeout=10,
-                env=docker_env,
-            )
-            if check_fat.returncode == 0:
+            if self._image_exists(fat, docker_env):
                 return SandboxEnvironment(fat, cached=True)
             # Fall through: no fat image loaded; the digest-pinned base build
             # below runs with --pull=false (works if the base was pre-staged).
@@ -262,13 +256,7 @@ class DockerSandboxBackend:
         # Resolve and validate every required capability even on a cache hit.
         # A stale or malicious cache key must not bypass the closed mapping.
         dockerfile = self._render_dockerfile(spec)
-        check = self._process.run(
-            ["docker", "image", "inspect", image],
-            capture_output=True,
-            timeout=10,
-            env=docker_env,
-        )
-        if check.returncode == 0:
+        if self._image_exists(image, docker_env):
             return SandboxEnvironment(image, cached=True)
 
         with self._temporary_directory(prefix="clearwing-sandbox-build-") as build_dir:
@@ -327,8 +315,28 @@ class DockerSandboxBackend:
                     f"Sandbox environment preparation timed out after {spec.timeout_seconds}s"
                 )
             if process.returncode != 0:
+                # Two processes that build the same missing tag race in Docker's
+                # containerd image store, and the loser fails with "already
+                # exists". The tag is a hash of the environment spec, not of the
+                # Dockerfile, so this trusts the tag exactly as far as the
+                # cache check above does.
+                try:
+                    built_elsewhere = self._image_exists(image, docker_env)
+                except subprocess.TimeoutExpired:
+                    built_elsewhere = False  # report the build error, not this one
+                if built_elsewhere:
+                    return SandboxEnvironment(image, cached=True)
                 raise RuntimeError("\n".join(output_lines[-40:]))
         return SandboxEnvironment(image, cached=False)
+
+    def _image_exists(self, image: str, docker_env: dict[str, str]) -> bool:
+        check = self._process.run(
+            ["docker", "image", "inspect", image],
+            capture_output=True,
+            timeout=10,
+            env=docker_env,
+        )
+        return bool(check.returncode == 0)
 
     def _environment_image(self, spec: SandboxEnvironmentSpec) -> str:
         if not spec.cache_key:

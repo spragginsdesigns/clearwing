@@ -25,11 +25,13 @@ from __future__ import annotations
 import platform
 import subprocess
 import tempfile
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
-from clearwing.sandbox.backend import DockerSandboxBackend
+from clearwing.sandbox.backend import DockerSandboxBackend, SandboxEnvironmentSpec
 from clearwing.sandbox.builders import BuildSystemDetector
 from clearwing.sandbox.hunter_sandbox import HunterSandbox
 
@@ -450,6 +452,20 @@ class TestContainerSpawnAndExec:
                 assert "initial" in result.stdout.lower()
         finally:
             sb.cleanup(remove_image=True)
+
+    @pytest.mark.integration
+    @pytest.mark.timeout(120)
+    def test_concurrent_builds_of_one_environment_all_succeed(self):
+        backend = DockerSandboxBackend(profile_images={"generic": "alpine:latest"})
+        # A fresh key gives a tag that does not exist yet, which is what races.
+        spec = SandboxEnvironmentSpec(cache_key=uuid.uuid4().hex, profile="generic")
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            builds = [pool.submit(backend.ensure_environment, spec) for _ in range(6)]
+            references = {build.result().reference for build in builds}
+
+        assert len(references) == 1
+        backend.release_environment(references.pop())
 
     @pytest.mark.integration
     @pytest.mark.timeout(60)
