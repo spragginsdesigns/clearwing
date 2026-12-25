@@ -1183,26 +1183,29 @@ def _inspect_legacy_session(
     truth = case.ground_truth
     instrumentation = _read_json(root / "instrumentation" / "summary.json")
     manifest = _read_json(root / "manifest.json")
-    raw_findings = _read_json(root / "findings.json", default=[])
-    findings = (
-        raw_findings
-        if isinstance(raw_findings, list)
-        else raw_findings.get("findings", [])
-        if isinstance(raw_findings, dict)
-        else []
-    )
+    report = _read_json(root / "findings.json", default=[])
+    # "findings" is everything the hunters proposed; "verified_findings" is what
+    # survived the verifier. They are the counterparts of the proof flow's
+    # candidates and finding certificates, so each is scored at the same stage.
+    if isinstance(report, dict):
+        candidates = report.get("findings", [])
+        findings = report.get("verified_findings", [])
+    else:
+        candidates = findings = report if isinstance(report, list) else []
     stage_files = instrumentation.get("files_by_stage", {})
     ranked = set(stage_files.get("rank", []))
-    matched = [
-        finding
-        for finding in findings
-        if (not truth.target_files or str(finding.get("file") or "") in set(truth.target_files))
-        and (not truth.expected_cwes or str(finding.get("cwe") or "") in set(truth.expected_cwes))
-    ]
+
+    def on_target(finding: dict[str, Any]) -> bool:
+        return (
+            not truth.target_files or str(finding.get("file") or "") in set(truth.target_files)
+        ) and (not truth.expected_cwes or str(finding.get("cwe") or "") in set(truth.expected_cwes))
+
+    matched = [finding for finding in candidates if on_target(finding)]
+    confirmed = any(on_target(finding) for finding in findings)
     expected_positive = truth.expected_decision == "confirmed"
-    true_positive = int(expected_positive and bool(matched))
+    true_positive = int(expected_positive and confirmed)
     false_positive = max(0, len(findings) - true_positive)
-    false_negative = int(expected_positive and not matched)
+    false_negative = int(expected_positive and not confirmed)
     report_failures = int(instrumentation.get("reporting_failure_count", 0) or 0)
     funnel = StageFunnel(
         target_in_working_set=bool(set(truth.target_files) & ranked),
@@ -1220,13 +1223,14 @@ def _inspect_legacy_session(
             matched and any(item.get("evidence_level") != "suspicion" for item in matched)
         ),
         threat_model_classified=None,
-        correct_certificate_compiled=bool(matched) if expected_positive else not findings,
+        correct_certificate_compiled=confirmed if expected_positive else not findings,
     )
     total_tokens = int(manifest.get("total_tokens", 0) or 0)
     output_tokens = int(manifest.get("output_tokens", 0) or 0)
     input_tokens = int(manifest.get("input_tokens", max(0, total_tokens - output_tokens)) or 0)
+    # report.md publishes unverified findings too, so all of them are claims.
     unsupported_claims = sum(
-        str(finding.get("evidence_level") or "suspicion") == "suspicion" for finding in findings
+        str(finding.get("evidence_level") or "suspicion") == "suspicion" for finding in candidates
     )
     return RunObservation(
         run_id=spec.id,
@@ -1247,7 +1251,7 @@ def _inspect_legacy_session(
         cost_usd=float(manifest.get("total_spent", 0.0) or 0.0),
         input_tokens=input_tokens,
         output_tokens=output_tokens,
-        report_claim_count=len(findings),
+        report_claim_count=len(candidates),
         unsupported_claims=unsupported_claims,
         report_failures=report_failures,
     )
