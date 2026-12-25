@@ -416,6 +416,29 @@ def test_store_keeps_distinct_history_for_one_finding(tmp_path: Path) -> None:
         store.close()
 
 
+@pytest.mark.parametrize(
+    ("require_verified", "status", "llm_calls"), [(True, "blocked", 0), (False, "proposed", 1)]
+)
+def test_workflow_honours_require_verified_for_unverified_findings(
+    tmp_path: Path, require_verified: bool, status: str, llm_calls: int
+) -> None:
+    client = _RemediatorClient()
+    store = RemediationStore(tmp_path / "workspace")
+    try:
+        workflow = RemediationWorkflow(
+            repo=_repo(tmp_path),
+            store=store,
+            remediator_llm=client,
+            validation_panel=_WorkflowPanel("validated"),
+            policy=RemediationPolicy(require_verified=require_verified),
+        )
+        result = asyncio.run(workflow.run([_finding(verified=False)]))[0]
+    finally:
+        store.close()
+
+    assert (result.status, client.calls) == (status, llm_calls)
+
+
 def test_report_only_workflow_is_resumable_and_does_not_edit(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     remediator = _RemediatorClient()
