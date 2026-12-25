@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from clearwing.sourcehunt.paths import resolve_repo_file
+from clearwing.sourcehunt.source_lines import lone_cr_to_lf
 
 logger = logging.getLogger(__name__)
 
@@ -530,7 +531,7 @@ class TaintAnalyzer:
     ) -> list[TaintPath]:
         try:
             with open(abs_path, "rb") as f:
-                source_bytes = f.read()
+                source_bytes = lone_cr_to_lf(f.read())
         except OSError:
             return []
 
