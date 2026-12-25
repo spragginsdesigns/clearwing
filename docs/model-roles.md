@@ -216,8 +216,8 @@ it doesn't actually know.
 only:** `tool_choice` and
 `parallel_tool_calls` — the native `genai_pyo3` transport doesn't expose
 these yet, so they're carried and validated but not sent; they light up
-once the transport gains support. **Further step:** runtime call-failure
-failover.
+once the transport gains support. Switching to a fallback when a
+*call* fails is part of [Adaptive routing](#adaptive-routing).
 
 Per-route agent limits are their own layer — see [Task routes](#task-routes).
 
@@ -274,9 +274,79 @@ available option but flags `independent_available: false`, and
 security-relevant distinction: a same-family model rubber-stamping its own
 family's finding is not an independent review.
 
-This is *availability* failover (resolved at load). Runtime failover —
-retrying a different binding when a call actually errors mid-scan — is a
-further step.
+This is *availability* failover (resolved at load). Trying a different
+binding when a call actually errors mid-run is opt-in: see
+[Adaptive routing](#adaptive-routing).
+
+### Adaptive routing
+
+By default the agent runs every turn on the same model. An
+`adaptive_routing:` block lets it leave that model for three reasons. It is
+off unless `enabled: true`:
+
+```yaml
+model_roles:
+  providers: [anthropic]
+  models:
+    backup: { provider: deepseek, model: deepseek-chat }
+  roles:
+    researcher:
+      fallback: [{ model: backup }]
+  adaptive_routing:
+    enabled: true
+    low_budget_usd: 1.00
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `repeated_call_limit` | `3` | Escalate after the same tool call, with the same arguments, this many times in a row. |
+| `tool_error_limit` | `3` | Escalate after this many tool errors in a row. A tool call the user declined counts as an error. |
+| `cooldown_turns` | `5` | Turns after an escalation before another one is allowed. |
+| `low_budget_usd` | unset | Lower the effort while the remaining budget is strictly below this. |
+| `low_budget_effort` | `low` | Highest reasoning effort while the budget is low. It never raises a role's effort. |
+| `breaker_failures` | `2` | Skip a model after this many failures inside the window. |
+| `breaker_window_seconds` | `600` | Length of the rolling window. |
+| `breaker_open_seconds` | `120` | How long to skip a failing model before one call tries it again. |
+
+**Escalation.** When the agent looks stuck, the `frontier` role takes exactly
+one turn and the usual role continues from there. A reply that hit the output
+limit without calling a tool also counts as stuck. If the frontier turn does
+not help, the cooldown stops the agent from escalating again straight away.
+Nothing happens, and the reason is logged, when `frontier` is the same model
+and effort as the usual role or when the budget is low. If the frontier call fails, the usual role takes the
+turn instead.
+
+**Low budget.** This needs a `SpendLedger` on the agent
+(`create_agent(..., spend_ledger=...)`). Without a ledger or without
+`low_budget_usd`, the effort never changes.
+
+**Failover.** A 429, a 5xx, a timeout or a connection error counts as a
+failure. The client's own rate-limit retries come first. After
+`breaker_failures` of them the next usable `fallback:` entry takes over. Other
+errors, such as a 400 or 401, are raised at once, and so is any error after
+part of the reply was already shown. If every route fails, you get the first
+error.
+
+Failover never weakens independent review. A producing role skips fallbacks
+in the family of the reviewer or of the reviewer's own fallbacks, and the
+reviewer skips fallbacks in a producing role's family. If no fallback is left,
+the original error is raised. Setting `independent_model_family: false` on the
+reviewer turns this rule off. It covers failover only: a `frontier` role that
+you configure in the reviewer's family is still used for escalation.
+
+Every change of route is logged at INFO level and published on the event bus
+as `route_changed`, with the role, provider, model, effort and reason. The
+system prompt, the tools and the `max_steps` / `max_tool_calls` counts are the
+same whichever model takes the turn. A provider's prompt cache is per model, so
+a turn on another model pays full price for its input.
+
+**Where it applies.** Adaptive routing works in the agent loop built by
+`create_agent(provider_manager=...)`. On the command line that is
+`clearwing operate --machine-fd`; the other commands do not pass a
+`model_roles` manager to the agent. The sourcehunt hunters have their own loop
+and do not use it. Cut-off replies are only detected on the OpenAI-compatible
+HTTP fallback transport, because the native transport does not report why a
+reply ended.
 
 ### Task routes
 
