@@ -531,6 +531,32 @@ _NO_ENCODING = "required_structural_encoding_is_absent"
             },
             _NO_GUARD,
         ),
+        # Both writers have a guard, but the second does not reject the sentinel.
+        (
+            {
+                "store.py": _TABLE
+                + _store("checked", _REJECT)
+                + _store("unchecked", _REJECT.replace(">= 0xFFFE", "< 0"))
+            },
+            _NO_GUARD,
+        ),
+        (
+            {
+                "store.py": _TABLE
+                + _store("checked", _REJECT.replace("0xFFFE", "0xFFFF"))
+                + _store("unchecked", _REJECT.replace(">= 0xFFFE", "< 0"))
+            },
+            _NO_GUARD,
+        ),
+        # The table holds -1, so the facts do not spell out the reserved value.
+        (
+            {
+                "store.py": _TABLE.replace("0xFFFF", "-1")
+                + _store("checked", _REJECT)
+                + _store("unchecked", _REJECT.replace(">= 0xFFFE", "== 0"))
+            },
+            _NO_GUARD,
+        ),
         (
             {
                 "store.py": _TABLE
@@ -564,6 +590,9 @@ _NO_ENCODING = "required_structural_encoding_is_absent"
         "one_of_two_writers_mechanical",
         "writer_of_another_identifier",
         "writer_of_another_identifier_mechanical",
+        "second_guard_is_irrelevant",
+        "second_guard_is_irrelevant_mechanical",
+        "second_guard_is_irrelevant_unspelled_sentinel",
         "same_method_name",
         "module_level_after_function",
         "merged_candidates",
@@ -618,6 +647,36 @@ async def test_a_guard_beside_every_operation_still_refutes(tmp_path) -> None:
     )
 
     assert [item.kind for item in result.certificates] == [CertificateKind.REJECTION]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("falsify", [False, True], ids=["resolver", "falsifier"])
+@pytest.mark.parametrize("cite_all", [False, True], ids=["one_guard", "both_guards"])
+async def test_a_refutation_must_cite_a_guard_for_every_store(tmp_path, falsify, cite_all) -> None:
+    refute = _refute_with_every_guard(_NO_GUARD)
+
+    def answer(route, packet):
+        if route == "proof_falsifier":
+            guards = [item["id"] for item in packet["facts"] if item["kind"] == "guard"]
+            target = next(item for item in packet["obligations"] if item["predicate"] == _NO_GUARD)
+            return {
+                "status": "counterexample_found",
+                "conclusion": "A guard rejects the value.",
+                "contradicted_obligation_id": target["id"],
+                "cited_fact_ids": guards if cite_all else guards[:1],
+            }
+        if falsify:
+            return {"status": "unknown", "conclusion": "Unclear."}
+        judgment = refute(route, packet)
+        if judgment["status"] == "disproven" and not cite_all:
+            judgment["cited_fact_ids"] = judgment["cited_fact_ids"][:1]
+        return judgment
+
+    files = {"store.py": _TABLE + _store("first", _REJECT) + _store("second", _REJECT)}
+    result, _store_, _calls = await _investigate(tmp_path, files, answer, falsify=falsify)
+
+    kinds = [item.kind for item in result.certificates]
+    assert kinds == [CertificateKind.REJECTION if cite_all else CertificateKind.INCOMPLETE]
 
 
 @pytest.mark.asyncio

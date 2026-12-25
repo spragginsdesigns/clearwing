@@ -7,7 +7,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Protocol, cast
 
-from .guards import GuardScopes, stored_identifiers
+from .guards import GuardScopes, guards_by_store, reserved_values
 from .models import Assumption, Candidate, Fact, ObligationStatus, ThreatModel
 
 
@@ -78,15 +78,11 @@ class ReservedSentinelGenerator:
                     or (fact.kind == "counter_update" and source in _expression(fact))
                 )
             ]
-            stores = [fact for fact in writes if stored_identifiers(fact)]
             store_guards = [
-                [
-                    guard
-                    for guard in guards
-                    if stored_identifiers(store) <= set(_identifiers(_expression(guard)))
-                    and scopes.same_function(guard, store)
-                ]
-                for store in stores
+                found
+                for _store, found in guards_by_store(
+                    writes, guards, reserved_values(sentinel_facts), scopes
+                )
             ]
             # One unguarded store is enough to reach the reserved value.
             relevant_guards = (

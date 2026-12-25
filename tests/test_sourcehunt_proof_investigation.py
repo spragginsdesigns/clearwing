@@ -257,6 +257,36 @@ def test_mechanical_guard_counterexample_emits_rejection_certificate(tmp_path) -
     ) == [certificate.logical_id]
 
 
+def test_a_conditional_guard_neither_refutes_nor_proves_its_absence(tmp_path) -> None:
+    _store, graph, candidate, _threat, facts = _build_graph(tmp_path, fixed=False)
+    guard = _fact("guard", 35, expression="if (strict && sl->slice_num >= 0xFFFF) return -1;")
+    payload = candidate.model_dump(mode="python")
+    payload.update({"id": "", "fact_ids": [*candidate.fact_ids, guard.id]})
+    completeness = CompletenessManifest(
+        snapshot_id="snapshot-1",
+        items={
+            "control_dominators": CompletenessItem(
+                status=CompletenessStatus.COMPLETE,
+                basis="fixture",
+            ),
+        },
+    )
+
+    resolution = MechanicalResolver().resolve(
+        Candidate.model_validate(payload),
+        next(
+            item
+            for item in graph.candidate_obligations(candidate.logical_id)
+            if item.predicate == "no_effective_upper_bound_guard"
+        ),
+        [*facts, guard],
+        completeness,
+    )
+
+    assert resolution is not None
+    assert resolution.status == ObligationStatus.BLOCKED
+
+
 def test_taint_fact_mechanically_resolves_injection_reachability(
     tmp_path,
 ) -> None:
@@ -901,9 +931,7 @@ def test_apply_resolution_tolerates_duplicate_evidence(tmp_path) -> None:
     obligation = _sentinel_obligation(candidate)
     graph.add_obligation(obligation)
 
-    resolution = MechanicalResolver().resolve(
-        candidate, obligation, [sentinel], _completeness()
-    )
+    resolution = MechanicalResolver().resolve(candidate, obligation, [sentinel], _completeness())
     assert resolution is not None
 
     apply_resolution(graph, store, obligation, resolution)

@@ -11,6 +11,7 @@ from pydantic import Field
 
 from clearwing.llm.native import response_text
 
+from .guards import stores_left_open
 from .models import (
     Action,
     ActionStatus,
@@ -27,7 +28,7 @@ from .models import (
     StrictModel,
     ThreatModel,
 )
-from .resolvers import Resolution
+from .resolvers import Resolution, fact_place
 from .store import ProofStore
 
 
@@ -409,6 +410,16 @@ is absent."""
                 evidence=[],
                 error=(
                     "counterexample must name an included obligation and cite at least one fact"
+                ),
+            )
+        open_stores = stores_left_open(candidate, facts, set(judgment.cited_fact_ids))
+        if open_stores:
+            return FalsificationExecution(
+                completed=False,
+                evidence=[],
+                error=(
+                    "counterexample cites no effective guard for the store at "
+                    f"{fact_place(open_stores[0])}"
                 ),
             )
         claim = Claim(
