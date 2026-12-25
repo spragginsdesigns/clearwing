@@ -44,6 +44,11 @@ from clearwing.providers.roles import (
     recommend_roles,
     role_for_task,
 )
+from clearwing.providers.router import (
+    AdaptiveRoutingConfig,
+    AdaptiveRoutingPolicy,
+    CircuitBreaker,
+)
 from clearwing.providers.runtime import (
     install_runtime_routing,
     runtime_routing,
@@ -83,6 +88,10 @@ __all__ = [
     "capabilities_for",
     "model_family",
     "validate_inference",
+    # Adaptive per-turn routing
+    "AdaptiveRoutingConfig",
+    "AdaptiveRoutingPolicy",
+    "CircuitBreaker",
     # One-run process provider routing
     "install_runtime_routing",
     "runtime_routing",

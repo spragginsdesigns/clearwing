@@ -14,6 +14,7 @@ from .binding import (
     InferenceProfile,
     ModelCapabilities,
     capabilities_for,
+    lower_reasoning,
     model_family,
     validate_agent_limits,
     validate_inference,
@@ -21,6 +22,7 @@ from .binding import (
 from .catalog import preset_by_key
 from .env import EndpointPricing, LLMEndpoint, resolve_llm_endpoint
 from .roles import ROLES, TASK_ROLES, RoleAssignment, Tier, recommend_roles, role_for_task
+from .router import AdaptiveRoutingConfig
 from .runtime import runtime_routing
 
 logger = logging.getLogger(__name__)
@@ -61,12 +63,22 @@ class ModelRoute:
     # Full inference profile from the role binding (output/temperature/etc.).
     # None for legacy routes. When set, its reasoning wins over `reasoning`.
     inference: InferenceProfile | None = None
+    # The role this route came from. Empty for routes not built from roles.
+    role: str = ""
+    # Other usable bindings of the same role, in preference order. Only read by
+    # adaptive routing (see turn_routes); a plain call never leaves its route.
+    fallbacks: tuple[ModelRoute, ...] = ()
 
     @property
     def effective_reasoning(self) -> str | None:
         if self.inference is not None and self.inference.reasoning is not None:
             return self.inference.reasoning
         return self.reasoning
+
+    @property
+    def label(self) -> str:
+        """``provider/model``: how logs, events and the circuit breaker name it."""
+        return f"{self.provider}/{self.model}"
 
 
 PROVIDER_PRESETS = {
@@ -239,6 +251,10 @@ class ProviderManager:
         # specific model overrides still produce separate cache entries.
         self._global_endpoint: LLMEndpoint | None = endpoint
         self._task_model_overrides: dict[str, str] = dict(task_model_overrides or {})
+        # Set from `model_roles.adaptive_routing`. None keeps every turn on its
+        # own route, which is the behavior without that block.
+        self.adaptive_routing: AdaptiveRoutingConfig | None = None
+        self._independent_review = True
 
         if configs:
             for c in configs:
@@ -448,6 +464,7 @@ class ProviderManager:
                   inference: {reasoning: xhigh}
                   constraints: {independent_model_family: true}
               overrides: {frontier: {reasoning: max}}   # legacy flat overrides
+              adaptive_routing: {enabled: true}  # per-turn escalation + failover
 
         Bindings are validated against model capabilities at load time — an
         unsupported inference setting raises
@@ -461,6 +478,10 @@ class ProviderManager:
             )
         mgr = cls.from_roles(assignments, presets_by_key)
         mgr._attach_routes(roles_cfg.get("routes") or {}, assignments)
+        mgr.adaptive_routing = AdaptiveRoutingConfig.from_dict(roles_cfg.get("adaptive_routing"))
+        mgr._independent_review = bool(
+            assignments["reviewer"].constraints.get("independent_model_family")
+        )
         return mgr
 
     @classmethod
@@ -523,17 +544,42 @@ class ProviderManager:
                 caps = capabilities_for(a.model, caps_by_model.get(a.model))
                 problems.extend(validate_inference(route_name, a.model, inf, caps))
 
+        problems.extend(cls._adaptive_routing_problems(roles_cfg, assignments, caps_by_model))
+
         problems = list(dict.fromkeys(problems))  # dedupe (a selected fallback is validated twice)
 
         presets_by_key = {p.key: p for p in presets}
         # An override / named model may point a role at a provider not in the
         # primary list; pull its preset in so from_roles can build that endpoint.
-        for a in assignments.values():
+        for a in _with_fallbacks(assignments):
             if a.provider and a.provider not in presets_by_key:
                 extra = preset_by_key(a.provider)
                 if extra is not None:
                     presets_by_key[a.provider] = extra
         return assignments, presets_by_key, problems
+
+    @staticmethod
+    def _adaptive_routing_problems(
+        roles_cfg: dict[str, Any],
+        assignments: dict[str, RoleAssignment],
+        caps_by_model: dict[str, ModelCapabilities],
+    ) -> list[str]:
+        """Check the ``adaptive_routing:`` block, including that the agent's role
+        can run at the low-budget effort. Better here than when money runs out."""
+        try:
+            adaptive = AdaptiveRoutingConfig.from_dict(roles_cfg.get("adaptive_routing"))
+        except ValueError as exc:
+            return [str(exc)]
+        if adaptive is None or adaptive.low_budget_usd is None:
+            return []
+        problems: list[str] = []
+        agent_role = assignments[role_for_task("default").name]
+        for a in (agent_role, *agent_role.fallbacks):
+            effort = lower_reasoning(a.reasoning, adaptive.low_budget_effort)
+            inference = replace(a.inference, reasoning=effort)
+            caps = capabilities_for(a.model, caps_by_model.get(a.model))
+            problems.extend(validate_inference(a.role, a.model, inference, caps))
+        return problems
 
     @staticmethod
     def _role_overrides(
@@ -630,6 +676,18 @@ class ProviderManager:
             if chosen["model"] != base.model:
                 constraints["fallback_used"] = chosen["model"]
                 reason = f"failover → {chosen['model']} (primary unavailable)"
+            fallbacks = tuple(
+                replace(
+                    base,
+                    provider=c["provider"],
+                    model=c["model"],
+                    inference=c["inference"],
+                    reason=f"runtime fallback for {role_name}",
+                )
+                for c in candidates
+                if (c["provider"], c["model"]) != (chosen["provider"], chosen["model"])
+                and _provider_available(c["provider"])
+            )
             assignments[role_name] = replace(
                 base,
                 provider=chosen["provider"],
@@ -637,6 +695,7 @@ class ProviderManager:
                 inference=chosen["inference"],
                 constraints=constraints,
                 reason=reason,
+                fallbacks=fallbacks,
             )
         return problems
 
@@ -665,14 +724,9 @@ class ProviderManager:
             # Only mint/replace a route when the route customizes the model
             # call (an inference override) or names a route not already routed.
             if rc.get("inference") or route_name not in self._routes:
-                inf = a.inference.merged(InferenceProfile.from_dict(rc.get("inference")))
-                self._routes[route_name] = ModelRoute(
-                    task=route_name,
-                    provider=a.provider,
-                    model=a.model,
-                    reason=f"route {route_name} → {role_name}",
-                    reasoning=a.reasoning,
-                    inference=inf,
+                override = InferenceProfile.from_dict(rc.get("inference"))
+                self._routes[route_name] = _route_from_assignment(
+                    route_name, a, f"route {route_name} → {role_name}", override
                 )
 
     def get_agent_limits(self, task: str) -> AgentLimits | None:
@@ -730,7 +784,7 @@ class ProviderManager:
         and the ``${ENV}`` API key each preset declares).
         """
         configs: dict[str, ProviderConfig] = {}
-        for a in assignments.values():
+        for a in _with_fallbacks(assignments):
             if a.provider in configs:
                 continue
             preset = presets.get(a.provider)
@@ -747,30 +801,12 @@ class ProviderManager:
 
         routes: list[ModelRoute] = []
         for role_name, a in assignments.items():
-            routes.append(
-                ModelRoute(
-                    task=role_name,
-                    provider=a.provider,
-                    model=a.model,
-                    reason=a.reason,
-                    reasoning=a.reasoning,
-                    inference=a.inference,
-                )
-            )
+            routes.append(_route_from_assignment(role_name, a, a.reason))
         for task, role_name in TASK_ROLES.items():
             a = assignments.get(role_name)
             if a is None:
                 continue
-            routes.append(
-                ModelRoute(
-                    task=task,
-                    provider=a.provider,
-                    model=a.model,
-                    reason=f"{task} → {role_name}",
-                    reasoning=a.reasoning,
-                    inference=a.inference,
-                )
-            )
+            routes.append(_route_from_assignment(task, a, f"{task} → {role_name}"))
         return cls(configs=list(configs.values()), routes=routes)
 
     @classmethod
@@ -805,13 +841,16 @@ class ProviderManager:
         route = self._route_for_task(task)
         if not route:
             raise ValueError(f"No route configured for task: {task}")
+        return self.client_for_route(route, task)
 
+    def client_for_route(self, route: ModelRoute, task: str | None = None) -> AsyncLLMClient:
+        """The cached client for one specific route."""
         cache_key = self._route_cache_key(route)
         if cache_key not in self._native_cache:
             self._native_cache[cache_key] = self._create_native(
                 route.provider,
                 route.model,
-                task,
+                task or route.task,
                 reasoning=route.effective_reasoning,
                 inference=route.inference,
             )
@@ -831,6 +870,46 @@ class ProviderManager:
                 "native",
             ]
         )
+
+    def turn_routes(self, task: str, *, max_effort: str | None = None) -> list[ModelRoute]:
+        """The routes that may serve one turn of *task*, in preference order.
+
+        The task's own route comes first, then the fallbacks that keep the
+        reviewer independent. Empty in single-endpoint mode, where there is
+        nothing to choose between.
+        """
+        if self._global_endpoint is not None:
+            return []
+        primary = self._route_for_task(task)
+        if primary is None:
+            return []
+        routes = [
+            primary,
+            *(r for r in primary.fallbacks if self._keeps_review_independent(primary, r)),
+        ]
+        if max_effort is None:
+            return routes
+        return [_limit_effort(route, max_effort) for route in routes]
+
+    def _keeps_review_independent(self, primary: ModelRoute, fallback: ModelRoute) -> bool:
+        """Whether moving *primary*'s role to *fallback* leaves reviews independent.
+
+        A producing role never moves into a family the reviewer uses or could
+        fall back to, and the reviewer never moves into a producing role's
+        family. Because both sides are checked, they cannot meet in the same
+        family even when both fail over at once.
+        """
+        family = model_family(fallback.model)
+        if not self._independent_review or family == model_family(primary.model):
+            return True  # no such rule, or no change of family
+        role = ROLES.get(primary.role)
+        if role is not None and role.independent:
+            producers = [self._routes.get(name) for name in ("researcher", "builder", "frontier")]
+            return all(r is None or model_family(r.model) != family for r in producers)
+        reviewer = self._routes.get("reviewer")
+        if reviewer is None:
+            return True
+        return all(model_family(r.model) != family for r in (reviewer, *reviewer.fallbacks))
 
     def _route_for_task(self, task: str) -> ModelRoute | None:
         """Resolve a task to a route: exact match, then its role, then default.
@@ -1028,6 +1107,37 @@ class ProviderManager:
         for task, route in sorted(self._routes.items()):
             lines.append(f"  {task}: {route.provider}/{route.model} ({route.reason})")
         return "\n".join(lines)
+
+
+def _with_fallbacks(assignments: dict[str, RoleAssignment]) -> list[RoleAssignment]:
+    """Every binding in use, followed by every fallback binding."""
+    bound = list(assignments.values())
+    return bound + [fallback for a in bound for fallback in a.fallbacks]
+
+
+def _route_from_assignment(
+    task: str, a: RoleAssignment, reason: str, override: InferenceProfile | None = None
+) -> ModelRoute:
+    """Turn a role binding, and its fallbacks, into a route for *task*."""
+    return ModelRoute(
+        task=task,
+        provider=a.provider,
+        model=a.model,
+        reason=reason,
+        reasoning=a.reasoning,
+        inference=a.inference.merged(override),
+        role=a.role,
+        fallbacks=tuple(_route_from_assignment(task, f, f.reason, override) for f in a.fallbacks),
+    )
+
+
+def _limit_effort(route: ModelRoute, max_effort: str) -> ModelRoute:
+    """A copy of *route* whose reasoning effort is at most *max_effort*."""
+    effort = lower_reasoning(route.effective_reasoning, max_effort)
+    if effort == route.effective_reasoning:
+        return route
+    inference = replace(route.inference or InferenceProfile(), reasoning=effort)
+    return replace(route, reasoning=effort, inference=inference)
 
 
 def _provider_available(provider_key: str) -> bool:

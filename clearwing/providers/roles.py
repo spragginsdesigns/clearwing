@@ -212,6 +212,8 @@ class RoleAssignment:
     is a short human string for ``clearwing models`` and debug output.
     ``constraints`` carries policy flags such as ``independent_model_family``
     and, for the reviewer, whether that independence was actually satisfied.
+    ``fallbacks`` are the other usable bindings from the role's ``fallback:``
+    list, in order; adaptive routing may switch to one when a call fails.
     """
 
     role: str
@@ -220,6 +222,7 @@ class RoleAssignment:
     inference: InferenceProfile = field(default_factory=InferenceProfile)
     constraints: dict = field(default_factory=dict)
     reason: str = ""
+    fallbacks: tuple[RoleAssignment, ...] = ()
 
     @property
     def reasoning(self) -> str | None:
