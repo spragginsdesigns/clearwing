@@ -499,6 +499,17 @@ def test_build_watchdog_bounds_a_hanging_build():
     assert process.killed
 
 
+def test_enhanced_isolation_fails_when_the_runtime_is_missing(monkeypatch):
+    client = MagicMock()
+    client.containers.run.side_effect = Exception("unknown or invalid runtime name: runsc")
+    monkeypatch.setattr("docker.from_env", lambda *args, **kwargs: client)
+    sandbox = DockerSandboxBackend().create("image:test", SandboxRunConfig(isolation="enhanced"))
+
+    with pytest.raises(RuntimeError, match="runtime 'runsc'"):
+        sandbox.start()
+    client.containers.run.assert_called_once()
+
+
 @pytest.mark.parametrize(
     "sanitizer",
     ["asan\nRUN id", "asan ", "ASAN", "", "asan;id", "$(id)", "asan\r", "bogus"],

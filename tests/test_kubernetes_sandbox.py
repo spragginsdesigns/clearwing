@@ -26,6 +26,31 @@ def test_kubernetes_backend_implements_contract():
     assert sandbox.namespace == "jobs"
 
 
+@pytest.mark.parametrize(
+    ("isolation", "env_class", "expected"),
+    [
+        ("default", None, None),
+        ("enhanced", None, "gvisor"),
+        ("enhanced", "kata", "kata"),
+    ],
+)
+def test_pod_isolation_settings(monkeypatch, isolation, env_class, expected):
+    pytest.importorskip("kubernetes.client")
+    monkeypatch.delenv("CLEARWING_SANDBOX_RUNTIME_CLASS", raising=False)
+    if env_class:
+        monkeypatch.setenv("CLEARWING_SANDBOX_RUNTIME_CLASS", env_class)
+    api = MagicMock()
+    api.read_namespaced_pod_status.return_value = SimpleNamespace(
+        status=SimpleNamespace(phase="Running")
+    )
+    backend = KubernetesSandboxBackend(image="sandbox:1", namespace="jobs", api_factory=lambda: api)
+    backend.create("sandbox:1", SandboxRunConfig(isolation=isolation)).start()
+
+    spec = api.create_namespaced_pod.call_args.args[1].spec
+    assert spec.runtime_class_name == expected
+    assert spec.containers[0].security_context.seccomp_profile.type == "RuntimeDefault"
+
+
 def test_backend_selection(monkeypatch):
     from clearwing.sandbox.backend import sandbox_backend_from_env
 

@@ -59,6 +59,21 @@ class TestSandboxContainerLifecycle:
         assert kwargs["mem_limit"] == "2048m"
         assert kwargs["working_dir"] == "/workspace"
 
+    def test_missing_runtime_raises_instead_of_using_a_weaker_one(self, mock_docker):
+        client, _ = mock_docker
+        client.containers.run.side_effect = Exception("unknown or invalid runtime name: runsc")
+        sb = SandboxContainer(SandboxConfig(image="alpine", runtime="runsc"))
+
+        with pytest.raises(RuntimeError, match="runtime 'runsc'"):
+            sb.start()
+        client.containers.run.assert_called_once()
+        assert not sb.is_running
+
+    def test_available_runtime_is_used(self, mock_docker):
+        client, _ = mock_docker
+        SandboxContainer(SandboxConfig(image="alpine", runtime="runsc")).start()
+        assert client.containers.run.call_args.kwargs["runtime"] == "runsc"
+
     def test_mounts_translated_to_volumes(self, mock_docker):
         client, _ = mock_docker
         cfg = SandboxConfig(
