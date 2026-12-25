@@ -695,3 +695,66 @@ async def test_unusable_compile_database_stops_the_run(
 
     with pytest.raises(ValueError, match=message):
         await _run_c_case(manifest, checkout, database, tmp_path, monkeypatch)
+
+
+def _legacy_session(manifest: GroundTruthManifest, tmp_path, *, raw: list, verified: list):
+    """Score a session in the shape write_sourcehunt_report() publishes."""
+
+    case = manifest.cases[0]
+    spec = build_ablation_plan(
+        GroundTruthManifest(cases=[case]),
+        _arms(flow="legacy"),
+        levels=[AblationLevel.REPOSITORY],
+    ).runs[0]
+    session = tmp_path / spec.id
+    (session / "instrumentation").mkdir(parents=True)
+    (session / "instrumentation" / "summary.json").write_text(
+        json.dumps({"files_by_stage": {"rank": case.ground_truth.target_files}}),
+        encoding="utf-8",
+    )
+    (session / "findings.json").write_text(
+        json.dumps({"findings": raw, "verified_findings": verified}), encoding="utf-8"
+    )
+    return inspect_ablation_session(spec, case, session)
+
+
+def _target_finding(manifest: GroundTruthManifest) -> dict:
+    truth = manifest.cases[0].ground_truth
+    return {
+        "file": truth.target_files[0],
+        "cwe": truth.expected_cwes[0],
+        "evidence_level": "root_cause_explained",
+        "vulnerability_trace": {"steps": [{"file": "target.c"}]},
+        "poc": "trigger",
+    }
+
+
+def test_legacy_findings_the_verifier_rejected_are_not_false_positives(
+    manifest: GroundTruthManifest,
+    tmp_path,
+) -> None:
+    target = _target_finding(manifest)
+    noise = [{"file": f"noise{index}.c", "cwe": "CWE-1"} for index in range(4)]
+
+    observation = _legacy_session(manifest, tmp_path, raw=[target, *noise], verified=[target])
+
+    assert observation.true_positives == 1
+    assert observation.false_positives == 0
+    assert observation.finding_count == 1
+    assert observation.first_failure is None
+    # report.md publishes every raw finding, so all five remain report claims.
+    assert observation.report_claim_count == 5
+    assert observation.unsupported_claims == 4
+
+
+def test_legacy_target_rejected_by_the_verifier_is_a_miss_at_the_last_stage(
+    manifest: GroundTruthManifest,
+    tmp_path,
+) -> None:
+    observation = _legacy_session(manifest, tmp_path, raw=[_target_finding(manifest)], verified=[])
+
+    assert observation.true_positives == 0
+    assert observation.false_negatives == 1
+    # The hunter did find the bug; only the verdict was wrong.
+    assert observation.funnel.true_candidate_generated is True
+    assert observation.first_failure == "correct_certificate_compiled"
