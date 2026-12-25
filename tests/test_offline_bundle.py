@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from clearwing.sandbox.backend import DockerSandboxBackend, SandboxEnvironmentSpec
 from clearwing.sandbox.image_prestage import (
     BaseImagePin,
     ImagePinStore,
@@ -215,6 +216,68 @@ def test_import_refuses_a_bundle_without_images(tmp_path):
     with pytest.raises(RuntimeError, match="lists no images"):
         import_bundle(tmp_path, process=_FakeDocker(), pin_store=store)
     assert "python" in store.load().pins
+
+
+PINNED = "python@sha256:" + "e" * 64
+
+
+bad_refs = pytest.mark.parametrize(
+    "ref",
+    [
+        PINNED + "\nRUN id",
+        PINNED + "\n",
+        "python\nRUN id #@sha256:" + "e" * 64,
+        PINNED + " AS x",
+        "--platform=x " + PINNED,
+        "",
+    ],
+    ids=["newline", "trailing newline", "newline in name", "alias", "option", "empty"],
+)
+
+
+@bad_refs
+def test_import_refuses_a_malformed_base_image(tmp_path, ref):
+    bundle = _bundle_with_entry(tmp_path, "python.tar", hashlib.sha256(b"IMAGE").hexdigest())
+    (bundle / BUNDLE_IMAGES_DIR / "python.tar").write_bytes(b"IMAGE")
+    manifest_path = bundle / BUNDLE_MANIFEST_NAME
+    manifest = json.loads(manifest_path.read_text())
+    manifest["entries"][0]["base_repo_digest"] = ref
+    manifest_path.write_text(json.dumps(manifest))
+    docker = _FakeDocker()
+    with pytest.raises(RuntimeError, match="'python': not a valid digest-pinned image"):
+        import_bundle(bundle, process=docker)
+    assert docker.calls == []
+
+
+@bad_refs
+def test_offline_dockerfile_refuses_a_malformed_base_image(ref):
+    with pytest.raises(ValueError, match="not a valid digest-pinned image"):
+        DockerSandboxBackend().render_offline_dockerfile("python", ref)
+
+
+@bad_refs
+def test_sandbox_dockerfile_refuses_a_malformed_base_image(ref):
+    # The profile images come from the pin store, which import_bundle fills.
+    backend = DockerSandboxBackend(profile_images={"python": ref})
+    with pytest.raises(ValueError, match="not a valid image reference"):
+        backend._render_dockerfile(SandboxEnvironmentSpec(cache_key="k", profile="python"))
+
+
+@pytest.mark.parametrize("name", ["python", "gcc:12-bookworm", "localhost:5000/team/my_gcc"])
+def test_pinned_and_plain_base_images_are_accepted(name):
+    pinned = name + "@sha256:" + "e" * 64
+    spec = SandboxEnvironmentSpec(cache_key="k", profile="python")
+
+    offline = DockerSandboxBackend().render_offline_dockerfile("python", pinned)
+    assert offline.startswith(f"FROM {pinned}\n")
+    for ref in (name, pinned):
+        backend = DockerSandboxBackend(profile_images={"python": ref})
+        assert backend._render_dockerfile(spec).startswith(f"FROM {ref}\n")
+
+
+def test_unpinned_base_image_is_refused_for_the_offline_image():
+    with pytest.raises(ValueError, match="digest-pinned"):
+        DockerSandboxBackend().render_offline_dockerfile("python", "python:3.12-slim")
 
 
 def test_bundle_manifest_round_trip():
