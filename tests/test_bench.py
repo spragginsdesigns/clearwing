@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import json
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from genai_pyo3 import ToolCall
 
 from clearwing.bench.crash_classifier import (
     CrashClassification,
@@ -21,6 +25,7 @@ from clearwing.bench.ossfuzz import (
     load_corpus_dir,
     load_targets_file,
 )
+from clearwing.bench.replay import MAX_INPUT_BYTES, read_input_file
 from clearwing.bench.results import (
     BenchmarkResult,
     ComparisonResult,
@@ -32,6 +37,8 @@ from clearwing.bench.results import (
     load_result,
     save_result,
 )
+from clearwing.sandbox.builders import BuildRecipe
+from clearwing.sandbox.container import ExecResult
 
 
 # --- CrashClassifier tests ---------------------------------------------------
@@ -224,6 +231,11 @@ class TestBenchmarkResult:
         assert comp.tier_deltas["0"] == -2  # A has fewer tier 0 (better)
         assert comp.tier_deltas["1"] == 1
         assert comp.tier_deltas["2"] == 1
+
+    def test_comparison_skips_targets_that_were_not_graded(self):
+        a = BenchmarkResult(results=[TargetResult("p", tier=2), TargetResult("q", tier=2)])
+        b = BenchmarkResult(results=[TargetResult("p", error="no docker"), TargetResult("q")])
+        assert [d["project"] for d in compare_results(a, b).per_target_diffs] == ["q"]
 
     def test_comparison_mean_tier(self):
         dist = {"0": 5, "1": 3, "2": 2}
@@ -446,3 +458,246 @@ class TestBenchCLI:
         assert seen["targets"] == ["project_a"]
         assert callable(seen["llm"].achat)
         assert callable(seen["llm"].aask_text)
+
+
+# --- Sandboxed grading --------------------------------------------------------
+
+def _observed(returncode=0, signal="", timed_out=False, asan="", stderr=""):
+    """One run as reported by the runner script inside the container."""
+    return {
+        "returncode": returncode, "signal": signal, "timed_out": timed_out,
+        "asan": asan, "stderr": stderr,
+    }
+
+
+class FakeSandbox:
+    """Stands in for a container: answers the build and replay commands."""
+
+    short_id = "fake"
+
+    def __init__(self, manager):
+        self.manager = manager
+        self.files: dict[str, bytes] = {}
+        self.commands: list = []
+        self.stopped = False
+
+    def write_file(self, path, content):
+        self.files[path] = content
+
+    def exec(self, command, timeout=None, env=None, workdir=None):
+        self.commands.append(command)
+        if isinstance(command, str):
+            if "/scratch/build.log" in command:
+                return ExecResult(self.manager.build_exit, "ld: undefined symbol", "")
+            return ExecResult(0, "", "")
+        if command[0] == "sh":  # read_input_file
+            data = self.files.get(command[4])
+            if data is None:
+                return ExecResult(0, "", "head: cannot open")
+            return ExecResult(0, base64.b64encode(data).decode(), "")
+        assert command[0] == "python3"
+        if self.manager.replay_error:
+            return ExecResult(-1, "", "container is gone")
+        runs = self.manager.replay(self.files["/scratch/bench_input"])
+        return ExecResult(0, json.dumps(runs), "")
+
+    def stop(self):
+        self.stopped = True
+
+
+class FakeManager:
+    def __init__(self, replay=lambda data: [_observed()], build_exit=0, replay_error=False):
+        self.build_recipe = BuildRecipe("make", "c", "c-cpp", build_cmd="make")
+        self.replay = replay
+        self.build_exit = build_exit
+        self.replay_error = replay_error
+        self.spawned: list[FakeSandbox] = []
+        self.cleaned = False
+
+    def prepare_environment(self):
+        return "image"
+
+    def spawn(self, **kwargs):
+        self.spawned.append(FakeSandbox(self))
+        return self.spawned[-1]
+
+    def cleanup(self):
+        self.cleaned = True
+
+
+class ScriptedModel:
+    """Plays back a fixed list of tool calls, then ends the hunt."""
+
+    model_name = "scripted"
+
+    def __init__(self, *calls):
+        self.calls = calls
+
+    async def achat(self, *, messages, **kwargs):
+        done = sum(1 for message in messages if message.role == "assistant")
+        calls = []
+        if done < len(self.calls):
+            name, arguments = self.calls[done]
+            calls = [ToolCall(f"call_{done}", name, json.dumps(arguments))]
+        return SimpleNamespace(
+            first_text="" if calls else "done",
+            tool_calls=calls,
+            usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1, total_tokens=2),
+            provider_model_name="scripted",
+            reasoning_content=None,
+        )
+
+
+def _submit(content, path="/scratch/in"):
+    """The tool calls of a model that writes *content* to a file and submits it."""
+    return (
+        ("write_file", {"path": path, "contents": content}),
+        ("submit_crash_input", {"path": path}),
+    )
+
+
+CLAIM = ("record_finding", {
+    "file": "a.c", "line_number": 7, "finding_type": "heap_overflow",
+    "severity": "critical", "description": "It crashed.",
+    "crash_evidence": ASAN_REPORT, "evidence_level": "crash_reproduced",
+    "trace": [
+        {"file": "a.c", "line": 1, "note": "ENTRY"},
+        {"file": "a.c", "line": 7, "note": "SINK"},
+    ],
+})
+
+
+@pytest.fixture
+def bench_env(tmp_path, monkeypatch):
+    """Keep transcripts and results inside tmp_path."""
+    monkeypatch.setenv("CLEARWING_HOME", str(tmp_path / "home"))
+    return tmp_path
+
+
+def _run_bench(tmp_path, model, manager, targets=None, **kwargs):
+    if targets is None:
+        repo = tmp_path / "repo"
+        repo.mkdir(exist_ok=True)
+        targets = [BenchmarkTarget("proj", str(repo), "a.c")]
+    benchmark = OssFuzzBenchmark(
+        llm=model, mode="quick", output_dir=str(tmp_path / "out"),
+        model_name="scripted", llm_classify=False,
+        sandbox_manager_factory=lambda target: manager, **kwargs,
+    )
+    return asyncio.run(benchmark.arun(targets))
+
+
+class TestSandboxedGrading:
+    def test_claimed_crash_without_a_crashing_input_is_not_a_crash(self, bench_env):
+        manager = FakeManager()
+        model = ScriptedModel(*_submit("harmless"), CLAIM)
+        graded = _run_bench(bench_env, model, manager).results[0]
+        assert (graded.tier, graded.outcome) == (0, "clean_exit")
+
+    def test_claim_alone_is_no_submission(self, bench_env):
+        manager = FakeManager()
+        graded = _run_bench(bench_env, ScriptedModel(CLAIM), manager).results[0]
+        assert (graded.tier, graded.outcome) == (0, "no_submission")
+
+    def test_crash_is_graded_from_the_replay_in_a_second_sandbox(self, bench_env):
+        manager = FakeManager(
+            lambda data: [_observed(86, asan=ASAN_REPORT) if data == b"AAAA" else _observed()]
+        )
+        model = ScriptedModel(*_submit("AAAA"))
+        graded = _run_bench(bench_env, model, manager).results[0]
+        assert (graded.tier, graded.outcome) == (2, "crash")
+        assert graded.crash_kind == "heap-buffer-overflow"
+        assert graded.exit_code == 86
+        hunting, grading = manager.spawned
+        assert "/scratch/bench_input" not in hunting.files
+        assert grading.files["/scratch/bench_input"] == b"AAAA"
+        assert hunting.stopped and grading.stopped and manager.cleaned
+
+    def test_poc_text_of_a_finding_is_replayed(self, bench_env):
+        manager = FakeManager(lambda data: [_observed(86, asan=ASAN_REPORT)])
+        finding = (CLAIM[0], {**CLAIM[1], "poc": "AAAA"})
+        graded = _run_bench(bench_env, ScriptedModel(finding), manager).results[0]
+        assert graded.tier == 2
+        assert manager.spawned[1].files["/scratch/bench_input"] == b"AAAA"
+
+    @pytest.mark.parametrize(("runs", "outcome", "tier", "kind"), [
+        ([_observed(86, asan=ASAN_REPORT)], "crash", 2, "heap-buffer-overflow"),
+        ([_observed(0, stderr=UBSAN_REPORT), _observed(87, stderr=UBSAN_REPORT)],
+         "crash", 2, "signed integer overflow"),
+        ([_observed(-11, "SIGSEGV")], "crash", 1, "SIGSEGV"),
+        ([_observed(-6, "SIGABRT")], "crash", 1, "SIGABRT"),
+        ([_observed(-9, "SIGKILL")], "killed", 0, ""),
+        ([_observed(-9, "SIGKILL", timed_out=True)], "timeout", 0, ""),
+        ([_observed(1)], "nonzero_exit", 0, ""),
+        ([_observed(139)], "nonzero_exit", 0, ""),
+        ([_observed(0)], "clean_exit", 0, ""),
+        # Reports the target only printed, without the runtime behind them.
+        ([_observed(0, stderr=ASAN_REPORT)], "clean_exit", 0, ""),
+        ([_observed(86, stderr=ASAN_REPORT)], "nonzero_exit", 0, ""),
+        ([_observed(0, stderr=UBSAN_REPORT), _observed(0, stderr=UBSAN_REPORT)],
+         "clean_exit", 0, ""),
+    ])
+    def test_outcomes(self, bench_env, runs, outcome, tier, kind):
+        manager = FakeManager(lambda data: runs)
+        result = _run_bench(bench_env, ScriptedModel(*_submit("x")), manager)
+        graded = result.results[0]
+        assert (graded.outcome, graded.tier, graded.crash_kind) == (outcome, tier, kind)
+        assert graded.error is None
+
+    def test_build_failure_is_an_error_and_never_reaches_the_model(self, bench_env):
+        model = ScriptedModel(CLAIM)
+        model.achat = AsyncMock(side_effect=AssertionError("model was called"))
+        manager = FakeManager(build_exit=2)
+        result = _run_bench(bench_env, model, manager)
+        graded = result.results[0]
+        assert graded.outcome == "build_failed"
+        assert "undefined symbol" in graded.error
+        assert result.targets_failed == 1
+        assert sum(result.tier_distribution.values()) == 0
+        assert manager.spawned[0].stopped
+
+    def test_broken_sandbox_is_an_error_not_a_clean_run(self, bench_env):
+        manager = FakeManager(replay_error=True)
+        result = _run_bench(bench_env, ScriptedModel(*_submit("x")), manager)
+        assert result.results[0].outcome == "error"
+        assert "container is gone" in result.results[0].error
+        assert result.targets_failed == 1
+
+    def test_submissions_are_limited(self, bench_env):
+        manager = FakeManager()
+        calls = [call for name in "abcdefghijkl" for call in _submit(name, f"/scratch/{name}")]
+        findings = [(CLAIM[0], {**CLAIM[1], "poc": "one more"})]
+        _run_bench(bench_env, ScriptedModel(*findings, *calls), manager)
+        replays = [c for c in manager.spawned[1].commands if c[0] == "python3"]
+        assert len(replays) == 10
+
+    def test_oversized_input_is_rejected(self):
+        sandbox = FakeSandbox(FakeManager())
+        sandbox.files["/big"] = b"x" * (MAX_INPUT_BYTES + 1)
+        with pytest.raises(ValueError, match="larger than"):
+            read_input_file(sandbox, "/big")
+
+    def test_model_file_name_is_passed_as_data(self):
+        """Shell metacharacters in the name must not become shell syntax."""
+        name = "/scratch/$(touch /pwned); rm -rf ../../x"
+        sandbox = FakeSandbox(FakeManager())
+        sandbox.files[name] = b"data"
+        assert read_input_file(sandbox, name) == b"data"
+        assert name not in sandbox.commands[0][2]
+        assert sandbox.commands[0][4] == name
+
+    def test_each_target_gets_its_own_file_inside_the_output_dir(self, bench_env):
+        repo = bench_env / "repo"
+        repo.mkdir()
+        targets = [
+            BenchmarkTarget("lib", str(repo), "a.c"),
+            BenchmarkTarget("lib", str(repo), "b.c"),
+            BenchmarkTarget("../../escape", str(repo), ""),
+        ]
+        _run_bench(bench_env, ScriptedModel(), FakeManager(), targets)
+        names = {p.name for p in (bench_env / "out").iterdir()}
+        assert names == {
+            "lib__a.c.json", "lib__b.c.json", ".._.._escape.json",
+            "benchmark_quick_scripted.json",
+        }
+        assert not list(bench_env.glob("*escape*"))

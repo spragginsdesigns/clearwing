@@ -159,7 +159,8 @@ clearwing disclose status
 ```bash
 # Create a minimal corpus directory with 2-3 small projects:
 mkdir -p /tmp/bench-corpus/test_project
-# (copy a small C project with a known crash into test_project/)
+# (copy a small C project with a known crash into test_project/, with a Makefile
+# that honours CFLAGS and builds one executable)
 
 clearwing bench ossfuzz \
     --corpus-dir /tmp/bench-corpus \
@@ -172,6 +173,7 @@ ls ./results/bench/*.json
 # - Tier distribution computed (tiers 0-5)
 # - Total cost tracked
 # - benchmark_quick_*.json has targets_attempted, targets_succeeded
+# - outcome says how the graded run ended (see docs/cli.md)
 
 # Compare two models:
 clearwing bench compare ./results/bench/benchmark_quick_model_a.json \
