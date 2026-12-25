@@ -338,7 +338,8 @@ breaks off counts as a failure. The client's own rate-limit retries come first. 
 `breaker_failures` of them the next usable `fallback:` entry takes over. Other
 errors, such as a 400 or 401, are raised at once, and so is any error after
 part of the reply was already shown. If every route fails, you get the first
-error. A budget error is always raised as itself.
+error. A budget error is never replaced by it: on the usual role it is raised as
+itself, and on a `frontier` turn the usual role takes over.
 
 Failover never weakens independent review. A producing role skips fallbacks
 in the family of the reviewer or of the reviewer's own fallbacks, and the
