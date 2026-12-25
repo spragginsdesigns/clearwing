@@ -661,6 +661,22 @@ async def test_a_guard_beside_every_operation_still_refutes(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_guard_in_a_function_expression_still_refutes(tmp_path) -> None:
+    text = (
+        "function other() { return 1; }\n"
+        "exports.run = function (user_input) {\n"
+        "  if (!allowed.has(user_input)) { return; }\n"
+        "  return eval(user_input);\n"
+        "};\n"
+    )
+    result, _store_, _calls = await _investigate(
+        tmp_path, {"run.js": text}, _refute_with_every_guard(_NO_ENCODING)
+    )
+
+    assert [item.kind for item in result.certificates] == [CertificateKind.REJECTION]
+
+
+@pytest.mark.asyncio
 async def test_merging_two_calls_in_one_function_keeps_their_guard(tmp_path) -> None:
     evaluate = _EVALUATE.format(name="evaluate", guard=_DIGITS_ONLY + "    eval(user_input)\n")
     result, _store_, _calls = await _investigate(
