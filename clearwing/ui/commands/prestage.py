@@ -203,7 +203,7 @@ def _handle_import(console, store, args) -> None:
     console.print(f"[bold]Verifying + loading bundle from[/] {args.import_dir}")
     try:
         manifest = import_bundle(args.import_dir, pin_store=store)
-    except (RuntimeError, FileNotFoundError) as e:
+    except (RuntimeError, OSError) as e:
         console.print(f"[red]Import failed:[/] {e}")
         raise SystemExit(1) from e
     if args.json:

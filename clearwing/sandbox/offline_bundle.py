@@ -30,11 +30,13 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
+from typing import BinaryIO
 
 from .image_prestage import PinManifest, check_image_ref
 
@@ -107,6 +109,17 @@ def _sha256_file(path: Path) -> str:
     with open(path, "rb") as fh:
         for chunk in iter(lambda: fh.read(1024 * 1024), b""):
             h.update(chunk)
+    return h.hexdigest()
+
+
+def _copy_and_hash(source: BinaryIO, copy: BinaryIO) -> str:
+    """Copy ``source`` into ``copy``, rewind it, and return the SHA-256."""
+    h = hashlib.sha256()
+    for chunk in iter(lambda: source.read(1024 * 1024), b""):
+        h.update(chunk)
+        copy.write(chunk)
+    copy.flush()  # docker reads the file descriptor, not Python's buffer
+    copy.seek(0)
     return h.hexdigest()
 
 
@@ -196,6 +209,11 @@ def import_bundle(
     refused, as is a tar outside the bundle's images directory. On success the
     pin manifest is written so the backend's offline map resolves, and every fat
     image is loaded for direct use.
+
+    Each tar is checked and loaded from a private temporary copy, so changing the
+    bundle during the import cannot swap in an unchecked image. The temporary
+    directory (``TMPDIR``) needs room for the largest tar. The manifest itself is
+    not signed: whoever can replace the whole bundle can also replace its hashes.
     """
     d = Path(bundle_dir)
     # Resolve only the bundle itself: if "images" is a symlink that leaves the
@@ -219,25 +237,28 @@ def import_bundle(
                 f"bundle entry {entry.profile!r} points outside the images directory: "
                 f"{entry.image_tar!r}"
             )
-        if verify:
-            if not entry.sha256:
-                raise RuntimeError(
-                    f"bundle integrity check failed for {entry.image_tar}: "
-                    "the manifest has no sha256 for it"
-                )
-            actual = _sha256_file(tar_path)
-            if actual != entry.sha256:
-                raise RuntimeError(
-                    f"bundle integrity check failed for {entry.image_tar}: "
-                    f"sha256 {actual} != manifest {entry.sha256}"
-                )
-        r = process.run(
-            ["docker", "load", "-i", str(tar_path)],
-            capture_output=True,
-            text=True,
-            timeout=7200,
-            env=env,
-        )
+        if verify and not entry.sha256:
+            raise RuntimeError(
+                f"bundle integrity check failed for {entry.image_tar}: "
+                "the manifest has no sha256 for it"
+            )
+        # The copy has no name on disk (POSIX), so nothing can reopen it by path.
+        with open(tar_path, "rb") as tar, tempfile.TemporaryFile() as copy:
+            if verify:
+                actual = _copy_and_hash(tar, copy)
+                if actual != entry.sha256:
+                    raise RuntimeError(
+                        f"bundle integrity check failed for {entry.image_tar}: "
+                        f"sha256 {actual} != manifest {entry.sha256}"
+                    )
+            r = process.run(
+                ["docker", "load"],
+                stdin=copy if verify else tar,
+                capture_output=True,
+                text=True,
+                timeout=7200,
+                env=env,
+            )
         if r.returncode != 0:
             raise RuntimeError(
                 (r.stderr or r.stdout or f"docker load {entry.image_tar} failed").strip()
