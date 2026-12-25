@@ -39,6 +39,7 @@ from clearwing.providers import (
 )
 from clearwing.reporting.safety import redact_tree
 
+from ..sandbox.dind import get_docker_client
 from ..sandbox.hunter_sandbox import HunterSandbox
 from .checkpoints import (
     ExploitationCheckpoint,
@@ -797,7 +798,11 @@ class SourceHuntRunner:
         self._enable_artifact_store = enable_artifact_store
         self._sandbox_cpus = None if sandbox_cpus is None else float(sandbox_cpus)
         self._sandbox_memory_mb = sandbox_memory_mb
-        self._gvisor_runtime = self._check_runtime_available(gvisor_runtime)
+        # Quick depth is static analysis only, except that the proof flow starts
+        # its analysis sandbox at every depth.
+        if depth != "quick" or flow == "proof":
+            self._check_runtime_available(gvisor_runtime)
+        self._gvisor_runtime = gvisor_runtime
         self._preprocessing = preprocessing
         self._enable_semgrep = enable_semgrep
         self._seed_harness_crashes = seed_harness_crashes
@@ -1032,25 +1037,32 @@ class SourceHuntRunner:
         self._checkpoint.dump(self._checkpoint_path)
 
     @staticmethod
-    def _check_runtime_available(runtime: str | None) -> str | None:
-        if not runtime:
-            return None
-        try:
-            import docker
+    def _check_runtime_available(runtime: str | None) -> None:
+        """Raise if ``runtime`` is requested and Docker is known not to have it.
 
-            info = docker.from_env().info()
-            runtimes = info.get("Runtimes") or {}
-            if runtime in runtimes:
-                return runtime
-            logger.warning(
-                "Docker runtime %r not installed (available: %s) — "
-                "sandboxes will use the default runtime instead",
-                runtime,
-                ", ".join(runtimes) or "runc",
-            )
+        Failing here stops the run before any work. Later, some stages treat a
+        sandbox that will not start as "no sandbox" and carry on.
+        """
+        if not runtime:
+            return
+        if (
+            os.environ.get("CLEARWING_SANDBOX_ENDPOINT", "").strip()
+            or os.environ.get("CLEARWING_SANDBOX_BACKEND", "docker").strip().lower() != "docker"
+        ):
+            return  # the local Docker does not run these sandboxes
+        try:
+            # The daemon that will run the sandboxes, which docker.from_env()
+            # is not when CLEARWING_DOCKER_HOST or a rootless socket is in use.
+            runtimes = get_docker_client(timeout=5).info().get("Runtimes") or {}
         except Exception:
             logger.debug("Could not query Docker runtimes", exc_info=True)
-        return None
+            return  # unknown; starting a sandbox will fail if it is missing
+        if runtime not in runtimes:
+            raise RuntimeError(
+                f"Docker runtime {runtime!r} is not installed "
+                f"(available: {', '.join(runtimes) or 'none'}). "
+                "Install it, or drop --gvisor to accept the default isolation."
+            )
 
     def _inject_campaign_pool(
         self,
