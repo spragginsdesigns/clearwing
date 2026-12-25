@@ -17,6 +17,8 @@ _COMPARISON = re.compile(r"([\w.]+)\s*(<=|>=|={2,3}|<|>)\s*([\w.]+)")
 _REJECTION = re.compile(r"\b(?:return|raise|throw|goto|break|abort|continue)\b")
 # With one of these, the comparison being true does not mean the branch is taken.
 _CONDITIONAL = re.compile(r"\b(?:and|not|elif|else|unless)\b|&&|!\s*\(")
+_NAMED_CONSTANT = re.compile(r"(?!NULL$)[A-Z][A-Z0-9_]*")
+_RESERVED_NAME = re.compile(r"(?:INVALID|SENTINEL|NONE|UNOWNED)[A-Z0-9_]*")
 _RESERVED_VALUE = re.compile(r"\b(?:0x[fF]{2,16}[uUlL]*|UINT\d+_MAX)\b")
 
 
@@ -102,7 +104,7 @@ def rejects_reserved(
         sides = [(left, right), (right, left)] if operator.startswith("=") else [(left, right)]
         for value, limit in sides:
             if identifiers <= set(_IDENTIFIER.findall(value)) and _covers(
-                operator, _number(limit), reserved, trust_names
+                operator, limit, reserved, trust_names
             ):
                 return True
     return False
@@ -161,16 +163,20 @@ def sentinel_stores(candidate: Candidate, facts: list[Fact]) -> list[Fact]:
     ]
 
 
-def _covers(operator: str, limit: int | None, reserved: set[int], trust_names: bool) -> bool:
+def _covers(operator: str, limit: str, reserved: set[int], trust_names: bool) -> bool:
     """Return whether rejecting `value <operator> limit` rejects every reserved value."""
 
-    if limit is None:
-        return trust_names
+    number = _number(limit)
+    if number is None:
+        # `== NAME` turns away one value, so it helps only when NAME is the reserved
+        # value itself. `== MAX_SLICES` would still let the reserved value through.
+        trusted = _RESERVED_NAME if operator.startswith("=") else _NAMED_CONSTANT
+        return trust_names and trusted.fullmatch(limit) is not None
     if operator == ">=":
-        return all(limit <= value for value in reserved)
+        return all(number <= value for value in reserved)
     if operator == ">":
-        return all(limit < value for value in reserved)
-    return all(limit == value for value in reserved)
+        return all(number < value for value in reserved)
+    return all(number == value for value in reserved)
 
 
 def _number(text: str) -> int | None:
