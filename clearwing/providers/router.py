@@ -137,12 +137,17 @@ class AdaptiveRoutingPolicy:
     def __init__(self, config: AdaptiveRoutingConfig) -> None:
         self.config = config
         self._cooldown = 0
+        self._frontier_had_last_turn = False
         self.observe_new_run()
 
     # --- What happened ----------------------------------------------------
 
     def observe_new_run(self) -> None:
         """New user input: old stall signals no longer apply. The cooldown stays."""
+        self._truncation_retried = False
+        self._clear_stall_signals()
+
+    def _clear_stall_signals(self) -> None:
         self._last_call: tuple[str, str] | None = None
         self._same_calls = 0
         self._tool_errors = 0
@@ -186,7 +191,17 @@ class AdaptiveRoutingPolicy:
     def escalation_blocker(
         self, *, remaining_usd: float | None, frontier_blocker: str | None
     ) -> str | None:
-        """Why a stall must not escalate right now, or None when it may."""
+        """Why a stall must not escalate right now, or None when it may.
+
+        A cut-off reply would have ended the run, so retrying it is the one case
+        where escalation adds a call that would not happen otherwise. It is
+        therefore bounded without looking at any setting: at most one retry per
+        run (until new user input), and never for the frontier's own reply.
+        """
+        if self._truncated and self._frontier_had_last_turn:
+            return "the cut-off reply came from the frontier turn"
+        if self._truncated and self._truncation_retried:
+            return "a cut-off reply was already retried in this run"
         if self.budget_is_low(remaining_usd):
             return "budget is low"
         if self._cooldown > 0:
@@ -208,11 +223,13 @@ class AdaptiveRoutingPolicy:
             remaining_usd=remaining_usd, frontier_blocker=frontier_blocker
         )
         self._cooldown = max(0, self._cooldown - 1)
+        self._frontier_had_last_turn = stall is not None and blocker is None
 
         if stall and blocker is None:
+            self._truncation_retried = self._truncation_retried or self._truncated
             # Start counting afresh, so the turns that led here cannot trigger
             # a second escalation once the cooldown ends.
-            self.observe_new_run()
+            self._clear_stall_signals()
             self._cooldown = self.config.cooldown_turns
             return TurnDecision(FRONTIER_ROLE, reason=f"escalating one turn: {stall}")
 
