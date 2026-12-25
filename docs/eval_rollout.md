@@ -527,11 +527,19 @@ clearwing eval sourcehunt-cutover \
   --markdown-output "$EVAL_ROOT/reports/cutover.md"
 ```
 
-The command exits 0 when every check passes and 1 when any check fails. It also
-exits 1, without writing a decision, when the baseline is missing, malformed or
-incomplete, or lacks one of the four Level-1 groups (legacy and proof, local
-and frontier). Other levels in the baseline are ignored. `--markdown-output`
-defaults to `--output` with a `.md` suffix.
+| Exit status | Meaning | Decision files |
+|---:|---|---|
+| 0 | Every check passed | written |
+| 1 | At least one check failed: do not cut over | written |
+| 2 | The gate could not be decided | JSON not written |
+
+Status 2 covers a baseline that is missing, malformed or incomplete, or that
+lacks one of the four Level-1 groups (legacy and proof, local and frontier), as
+well as invalid arguments and output files that cannot be written. Files from an
+earlier run are left in place, so check the exit status before reading them.
+
+Other levels in the baseline are ignored. `--markdown-output` defaults to
+`--output` with a `.md` suffix.
 
 Frontier and local recall are compared separately. Precision is pooled over
 both tiers (total true positives over total claims), and mean cost is weighted

@@ -227,7 +227,11 @@ def add_parser(subparsers):
     )
     sourcehunt_cutover = sub.add_parser(
         "sourcehunt-cutover",
-        help="Decide the cutover gate from a complete baseline (exit 0: pass, 1: fail)",
+        help="Decide the cutover gate (exit 0: passed, 1: failed, 2: could not decide)",
+        description=(
+            "Decide the legacy-to-proof cutover gate from a complete baseline. "
+            "Exit status: 0 if the gate passed, 1 if it failed, 2 if it could not be decided."
+        ),
     )
     sourcehunt_cutover.add_argument(
         "--baseline", required=True, help="JSON written by sourcehunt-baseline"
@@ -649,13 +653,15 @@ def _handle_sourcehunt_cutover(cli, args):
         if len({path.resolve() for path in (baseline, output, markdown)}) != 3:
             raise ValueError("--baseline, --output and --markdown-output must be different files")
         report = decide_cutover(BaselineReport.load(baseline))
-        report.write(output)
+        # The JSON goes last, so it exists only if the whole command succeeded.
         markdown.parent.mkdir(parents=True, exist_ok=True)
         markdown.write_text(report.markdown(), encoding="utf-8")
+        report.write(output)
     except Exception as exc:
         # Validation errors quote the input in brackets, which Rich reads as markup.
         cli.console.print(f"[red]Unable to decide the cutover gate: {escape(str(exc))}[/red]")
-        sys.exit(1)
+        # 1 means the gate failed. CI must be able to tell that from no decision.
+        sys.exit(2)
     for check, passed in report.decision.checks.items():
         cli.console.print(f"{'[green]pass[/green]' if passed else '[red]FAIL[/red]'}  {check}")
     verdict = "[green]PASS[/green]" if report.decision.passed else "[red]FAIL[/red]"

@@ -258,7 +258,7 @@ def test_cutover_weights_cost_by_runs(tmp_path) -> None:
     ],
 )
 def test_cutover_rejects_an_unusable_baseline(tmp_path, capsys, baseline, message) -> None:
-    assert _cutover(tmp_path, baseline) == 1
+    assert _cutover(tmp_path, baseline) == 2
 
     assert message in " ".join(capsys.readouterr().out.split())
     assert not (tmp_path / "out").exists()
@@ -271,7 +271,7 @@ def test_cutover_reports_a_missing_baseline(tmp_path, capsys) -> None:
         *("--output", str(tmp_path / "cutover.json")),
     )
 
-    assert status == 1
+    assert status == 2
     assert "No such file" in " ".join(capsys.readouterr().out.split())
 
 
@@ -284,6 +284,13 @@ def test_cutover_never_overwrites_its_input_or_its_own_output(tmp_path, output) 
         "sourcehunt-cutover", "--baseline", str(source), "--output", str(tmp_path / output)
     )
 
-    assert status == 1
+    assert status == 2
     assert json.loads(source.read_text(encoding="utf-8")) == _baseline()
     assert [path.name for path in tmp_path.iterdir()] == ["baseline.json"]
+
+
+def test_cutover_leaves_no_decision_when_the_summary_cannot_be_written(tmp_path) -> None:
+    (tmp_path / "out" / "cutover.md").mkdir(parents=True)
+
+    assert _cutover(tmp_path, _baseline()) == 2
+    assert not (tmp_path / "out" / "cutover.json").exists()
