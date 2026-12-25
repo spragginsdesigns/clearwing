@@ -186,7 +186,21 @@ def add_parser(subparsers):
         help="Optional additional observation file; --checkpoint is resumed automatically",
     )
     sourcehunt_run.add_argument("--budget-per-run", type=float, required=True)
-    sourcehunt_run.add_argument("--base-url", default=None)
+    sourcehunt_run.add_argument(
+        "--base-url",
+        default=None,
+        help="Endpoint for both model tiers unless a tier-specific URL is given",
+    )
+    sourcehunt_run.add_argument(
+        "--local-base-url",
+        default=None,
+        help="Endpoint for the local tier (default: --base-url)",
+    )
+    sourcehunt_run.add_argument(
+        "--frontier-base-url",
+        default=None,
+        help="Endpoint for the frontier tier (default: --base-url)",
+    )
     sourcehunt_run.add_argument("--api-key", default=None)
     sourcehunt_run.add_argument("--proof-max-actions", type=int, default=200)
     sourcehunt_run.add_argument("--proof-max-model-calls", type=int, default=40)
@@ -458,6 +472,8 @@ def _handle_sourcehunt_observe(cli, args):
 def _handle_sourcehunt_run(cli, args):  # noqa: C901
     from pathlib import Path
 
+    from rich.markup import escape
+
     from ...eval.sourcehunt import (
         AblationPlan,
         GroundTruthManifest,
@@ -518,19 +534,31 @@ def _handle_sourcehunt_run(cli, args):  # noqa: C901
             if explicit.resolve() != checkpoint.resolve():
                 resume_paths.append(str(explicit))
         existing = load_observations(resume_paths)
+        base_urls = {
+            "local": args.local_base_url or args.base_url,
+            "frontier": args.frontier_base_url or args.base_url,
+        }
+        if base_urls["frontier"] and not base_urls["local"]:
+            # Without a URL the local model name would be sent to Anthropic.
+            raise ValueError("--frontier-base-url needs --local-base-url or --base-url")
         providers = {}
 
         async def executor(spec, case):
-            provider = providers.get(spec.model)
+            # Both tiers may use the same model name on different endpoints.
+            provider_key = (spec.model_tier, spec.model)
+            provider = providers.get(provider_key)
             if provider is None:
                 endpoint = resolve_llm_endpoint(
                     cli_model=spec.model,
-                    cli_base_url=args.base_url,
+                    cli_base_url=base_urls[spec.model_tier],
                     cli_api_key=args.api_key,
                     config_provider=cli.config.get_provider_section() or None,
                 )
+                cli.console.print(
+                    f"[dim]{spec.model_tier} endpoint: {escape(endpoint.describe())}[/dim]"
+                )
                 provider = ProviderManager.for_endpoint(endpoint)
-                providers[spec.model] = provider
+                providers[provider_key] = provider
             return await execute_sourcehunt_run(
                 spec,
                 case,
