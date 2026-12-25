@@ -1,10 +1,16 @@
 import json
+import re
+from argparse import Namespace
+from html.parser import HTMLParser
+from unittest.mock import MagicMock
 
 import pytest
 
 from clearwing.core.engine import ScanResult, ScanState
+from clearwing.data.knowledge.graph import KnowledgeGraph
 from clearwing.reporting import ReportGenerator
 from clearwing.reporting.report_generator import _format_service_label
+from clearwing.ui.commands import graph as graph_command
 
 
 class TestReportGenerator:
@@ -135,3 +141,66 @@ class TestFormatServiceLabel:
         should keep the `v` prefix even though they contain non-version
         characters after the numeric portion."""
         assert _format_service_label("HTTP", "2.4.41 (Ubuntu)") == "HTTP v2.4.41 (Ubuntu)"
+
+
+class _ElementCollector(HTMLParser):
+    """Collects every element the page's markup creates."""
+
+    def __init__(self):
+        super().__init__()
+        self.elements = []
+
+    def handle_starttag(self, tag, attrs):
+        self.elements.append((tag, dict(attrs)))
+
+
+class TestAttackGraphInjection:
+    """Banners and names from a scanned host must stay data in the HTML report."""
+
+    @staticmethod
+    def _render(tmp_path, banner: str) -> str:
+        """Save a graph with ``banner`` in it and render it with ``clearwing graph``."""
+        graph_path = tmp_path / "graph.json"
+        graph = KnowledgeGraph(persist_path=str(graph_path))
+        graph.add_target("10.0.0.5", hostname=banner)
+        port = graph.add_port("10.0.0.5", 80, banner=banner)
+        graph.add_service(port.id, banner, version=banner)
+        graph.save()
+
+        output = tmp_path / "graph.html"
+        args = Namespace(path=str(graph_path), output=str(output), no_open=True)
+        graph_command.handle(MagicMock(), args)
+        return output.read_text(encoding="utf-8")
+
+    @staticmethod
+    def _elements(html: str) -> list:
+        collector = _ElementCollector()
+        collector.feed(html)
+        return collector.elements
+
+    @pytest.mark.parametrize(
+        "banner",
+        [
+            "<script>alert(1)</script>",
+            "</script><img src=x onerror=alert(1)>",
+            "</SCRIPT ><svg onload=alert(1)>",
+            '"><svg onload=alert(1)>',
+            "<!--<script>",
+            "javascript:alert(1)",
+            "'};alert(1);//\u2028\u2029",
+        ],
+    )
+    def test_hostile_banner_adds_no_markup_and_survives_as_data(self, tmp_path, banner):
+        html = self._render(tmp_path, banner)
+
+        assert self._elements(html) == self._elements(self._render(tmp_path, "nginx"))
+        assert "<!--" not in html
+        embedded = re.search(r"const graphData = (.*);\n", html).group(1)
+        nodes = {node["id"]: node for node in json.loads(embedded)["nodes"]}
+        assert nodes["10.0.0.5"]["properties"]["hostname"] == banner
+
+    def test_page_script_never_turns_graph_values_into_html(self, tmp_path):
+        script = self._render(tmp_path, "nginx").rsplit("<script>", 1)[1]
+
+        for sink in (".html(", "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"):
+            assert sink not in script

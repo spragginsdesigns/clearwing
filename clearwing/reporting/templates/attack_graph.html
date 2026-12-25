@@ -117,8 +117,9 @@
     <div id="graph-container"></div>
 
     <script>
-        // Data injected here by Python
-        const graphData = {{ graph_data | safe }};
+        // Data injected here by Python. `tojson` escapes <, > and &, so no value
+        // from a scanned host can end this script element.
+        const graphData = {{ graph_data | tojson }};
 
         const width = window.innerWidth;
         const height = window.innerHeight;
@@ -214,21 +215,28 @@
             const tooltip = d3.select("#tooltip");
             tooltip.transition().duration(200).style("opacity", 0.9);
             
-            let propertiesHtml = "";
-            if (d.properties) {
-                for (const [key, value] of Object.entries(d.properties)) {
-                    propertiesHtml += `<strong>${key}:</strong> ${value}<br/>`;
-                }
+            // Graph values come from scanned hosts: set them as text, never as HTML.
+            tooltip.text("");
+            tooltip.append("h3").text(d.entity_type.toUpperCase());
+            addField(tooltip.append("p"), "ID", d.id);
+            const properties = tooltip.append("p");
+            for (const [key, value] of Object.entries(d.properties || {})) {
+                addField(properties, key, value);
+                properties.append("br");
             }
+            tooltip.append("p")
+                .style("font-size", "10px")
+                .style("margin-top", "5px")
+                .style("color", "#666")
+                .text(`Created: ${d.created_at || 'N/A'}`);
 
-            tooltip.html(`
-                <h3>${d.entity_type.toUpperCase()}</h3>
-                <p><strong>ID:</strong> ${d.id}</p>
-                <p>${propertiesHtml}</p>
-                <p style="font-size: 10px; margin-top: 5px; color: #666;">Created: ${d.created_at || 'N/A'}</p>
-            `)
-            .style("left", (event.pageX + 10) + "px")
+            tooltip.style("left", (event.pageX + 10) + "px")
             .style("top", (event.pageY - 28) + "px");
+        }
+
+        function addField(parent, name, value) {
+            parent.append("strong").text(`${name}:`);
+            parent.append("span").text(` ${value}`);
         }
 
         function hideTooltip() {
