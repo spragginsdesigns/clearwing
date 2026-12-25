@@ -148,18 +148,14 @@ class SandboxContainer:
         try:
             self._container = client.containers.run(**kwargs)
         except Exception as exc:
-            if self.config.runtime and "runtime" in str(exc).lower():
-                rt = self.config.runtime
-                logger.warning(
-                    "Docker runtime %r unavailable — falling back to default runtime. "
-                    "Drop --gvisor or install %s to silence this.",
-                    rt, rt,
-                )
-                kwargs.pop("runtime", None)
-                self.config.runtime = None
-                self._container = client.containers.run(**kwargs)
-            else:
+            if not self.config.runtime:
                 raise
+            # The caller asked for this runtime to contain untrusted code, so
+            # never retry on the default one.
+            raise RuntimeError(
+                f"could not start a sandbox with Docker runtime {self.config.runtime!r}: {exc}. "
+                "Install that runtime, or drop --gvisor to accept the default isolation."
+            ) from exc
         logger.debug("Sandbox container started: %s", self._container.short_id)
 
         from .registry import ContainerRegistry

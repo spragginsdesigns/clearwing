@@ -25,6 +25,7 @@ from .backend import (
 )
 from .container import ExecResult
 
+_DEFAULT_RUNTIME_CLASS = "gvisor"
 _STARTUP_TIMEOUT_SECONDS = 120
 _DEADLINE_FLOOR_SECONDS = 900
 
@@ -60,6 +61,10 @@ class KubernetesSandboxBackend:
     ``CLEARWING_SANDBOX_IMAGE`` is intentionally provider configuration, not
     part of the provider-neutral environment request. Deployments should
     publish an image containing every logical feature they grant.
+
+    "Enhanced" isolation runs the pod under a RuntimeClass, named by
+    ``CLEARWING_SANDBOX_RUNTIME_CLASS`` (default ``gvisor``). The API server
+    rejects a pod whose RuntimeClass does not exist.
     """
 
     name = "kubernetes"
@@ -69,12 +74,18 @@ class KubernetesSandboxBackend:
         *,
         image: str | None = None,
         namespace: str | None = None,
+        runtime_class: str | None = None,
         api_factory: Callable[[], Any] = _core_v1_api,
     ) -> None:
         self.image = image or os.environ.get("CLEARWING_SANDBOX_IMAGE", "").strip()
         if not self.image:
             raise ValueError("Kubernetes sandbox requires CLEARWING_SANDBOX_IMAGE or image=")
         self.namespace = namespace or kubernetes_namespace()
+        self.runtime_class = (
+            runtime_class
+            or os.environ.get("CLEARWING_SANDBOX_RUNTIME_CLASS", "").strip()
+            or _DEFAULT_RUNTIME_CLASS
+        )
         self._api_factory = api_factory
 
     def available_cpus(self) -> tuple[float | None, str]:
@@ -108,6 +119,7 @@ class KubernetesSandboxBackend:
             environment_ref,
             config,
             namespace=self.namespace,
+            runtime_class=self.runtime_class,
             api_factory=self._api_factory,
         )
 
@@ -129,11 +141,13 @@ class KubernetesSandbox:
         config: SandboxRunConfig,
         *,
         namespace: str,
+        runtime_class: str = _DEFAULT_RUNTIME_CLASS,
         api_factory: Callable[[], Any] = _core_v1_api,
     ) -> None:
         self.image = image
         self._config = config
         self.namespace = namespace
+        self._runtime_class = runtime_class
         self._api_factory = api_factory
         self._pod_name: str | None = None
 
@@ -172,6 +186,8 @@ class KubernetesSandbox:
             requests["cpu"] = str(min(self._config.cpus, 0.5))
         security_context = client.V1SecurityContext(
             allow_privilege_escalation=False,
+            # Without this, most clusters run the pod with no seccomp filter.
+            seccomp_profile=client.V1SeccompProfile(type="RuntimeDefault"),
             capabilities=client.V1Capabilities(drop=["ALL"], add=["SYS_PTRACE"]),
         )
         pod = client.V1Pod(
@@ -181,6 +197,9 @@ class KubernetesSandbox:
                 labels={"app.kubernetes.io/managed-by": "clearwing", "purpose": "sandbox"},
             ),
             spec=client.V1PodSpec(
+                runtime_class_name=(
+                    self._runtime_class if self._config.isolation == "enhanced" else None
+                ),
                 automount_service_account_token=False,
                 enable_service_links=False,
                 host_network=False,
