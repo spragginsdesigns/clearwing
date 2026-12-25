@@ -12,6 +12,13 @@ from pydantic import Field
 from clearwing.llm.native import response_text
 
 from .graph import ProofGraph
+from .guards import (
+    GuardScopes,
+    guards_by_store,
+    reserved_values,
+    sentinel_stores,
+    stores_left_open,
+)
 from .models import (
     Candidate,
     Claim,
@@ -74,7 +81,6 @@ class MechanicalResolver:
             "reserved_sentinel_established": self._reserved_sentinel,
             "live_identifier_domain_established": self._live_domain,
             "live_domain_overlaps_reserved_value": self._domain_overlap,
-            "no_effective_upper_bound_guard": self._guard,
             "attacker_reaches_memory_operation": self._reachability,
             "incorrect_state_reaches_memory_access": self._memory_access,
             "object_bounds_established": self._object_bounds,
@@ -99,6 +105,8 @@ class MechanicalResolver:
             "attacker_observes_or_controls_relevant_values": self._taint_path,
             "attacker_influences_schedule_or_resource_consumption": self._taint_path,
         }
+        if obligation.predicate == "no_effective_upper_bound_guard":
+            return self._guard(candidate, obligation, relevant, completeness, GuardScopes(facts))
         handler = handlers.get(obligation.predicate)
         if handler is None:
             return None
@@ -199,32 +207,24 @@ class MechanicalResolver:
         obligation: Obligation,
         facts: list[Fact],
         completeness: CompletenessManifest,
+        scopes: GuardScopes,
     ) -> Resolution | None:
-        assignments = [
+        assignments = sentinel_stores(candidate, facts)
+        guards = [
             fact
             for fact in facts
-            if fact.kind == "assignment"
-            and any(sink in str(fact.properties.get("lhs", "")) for sink in candidate.state_sinks)
+            if fact.kind == "guard"
+            and re.search(r"(?:0x[fF]{4}|65535|UINT16_MAX)", _fact_text(fact))
         ]
-        effective: list[Fact] = []
-        for guard in (fact for fact in facts if fact.kind == "guard"):
-            expression = _fact_text(guard)
-            if not any(source in expression for source in candidate.source_symbols):
-                continue
-            if not re.search(r"(?:0x[fF]{4}|65535|UINT16_MAX)", expression):
-                continue
-            if not re.search(r"(?:>=|==|>)", expression):
-                continue
-            control_effect = str(guard.properties.get("control_effect", ""))
-            if not (
-                control_effect or re.search(r"\b(?:return|raise|throw|goto|break)\b", expression)
-            ):
-                continue
-            for assignment in assignments:
-                if _same_function(guard, assignment) and _line(guard) < _line(assignment):
-                    effective.append(guard)
-                    break
-        if effective:
+        pairs = guards_by_store(
+            assignments, guards, reserved_values(facts), scopes, trust_names=False
+        )
+        earlier = [
+            [guard for guard in found if _line(guard) < _line(store)] for store, found in pairs
+        ]
+        # Every store needs its own guard: one open store reaches the sentinel.
+        if earlier and all(earlier):
+            effective = list({guard.id: guard for found in earlier for guard in found}.values())
             return self._contradicted(
                 candidate,
                 obligation,
@@ -234,6 +234,14 @@ class MechanicalResolver:
                     "reserved value before the state-table assignment."
                 ),
                 evidence_kind="dominating_rejecting_guard",
+            )
+        if guards:
+            return Resolution(
+                status=ObligationStatus.BLOCKED,
+                blocked_reason=(
+                    "A guard names the reserved value, but not every store has an "
+                    "effective guard before it in its own function."
+                ),
             )
         dominators = completeness.items.get("control_dominators")
         if dominators is None or dominators.status != "complete":
@@ -1170,6 +1178,15 @@ context is required, and §conflicting_evidence§ when supplied facts conflict."
                         f"({named}); expanded context can support a proof but cannot refute."
                     ),
                 )
+            open_stores = stores_left_open(candidate, facts or [], cited)
+            if open_stores:
+                return Resolution(
+                    status=ObligationStatus.BLOCKED,
+                    blocked_reason=(
+                        "Refutation cites no effective guard for the store at "
+                        f"{fact_place(open_stores[0])}."
+                    ),
+                )
         supports = status == ObligationStatus.PROVEN
         claim = Claim(
             snapshot_id=candidate.snapshot_id,
@@ -1329,6 +1346,10 @@ def _same_function(left: Fact, right: Fact) -> bool:
         and bool(left.location.function)
         and left.location.function == right.location.function
     )
+
+
+def fact_place(fact: Fact) -> str:
+    return f"{fact.location.file}:{fact.location.line}" if fact.location else fact.id
 
 
 def _line(fact: Fact) -> int:

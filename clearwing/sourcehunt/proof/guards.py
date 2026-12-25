@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from .models import Fact, SourceLocation
+from .models import Candidate, Fact, SourceLocation
 from .source_index import SourceIndex
 
 _IDENTIFIER = re.compile(r"[A-Za-z_]\w*")
@@ -13,6 +13,11 @@ _CONSTANT = re.compile(
     r"\b(?:\d\w*|U?INT\d+_MAX|(?:INVALID|SENTINEL|NONE|UNOWNED)[A-Z0-9_]*|"
     r"None|NULL|null|nullptr|undefined|int|unsigned|\w+_t)\b"
 )
+_COMPARISON = re.compile(r"([\w.]+)\s*(<=|>=|={2,3}|<|>)\s*([\w.]+)")
+_REJECTION = re.compile(r"\b(?:return|raise|throw|goto|break|abort|continue)\b")
+# With one of these, the comparison being true does not mean the branch is taken.
+_CONDITIONAL = re.compile(r"\b(?:and|not|elif|else|unless)\b|&&|!\s*\(")
+_RESERVED_VALUE = re.compile(r"\b(?:0x[fF]{2,16}[uUlL]*|UINT\d+_MAX)\b")
 
 
 class GuardScopes:
@@ -58,3 +63,125 @@ def stored_identifiers(write: Fact) -> set[str]:
 
     value = _CONSTANT.sub(" ", str(write.properties.get("rhs", "")))
     return set(_IDENTIFIER.findall(value))
+
+
+def reserved_values(facts: list[Fact]) -> set[int]:
+    """Return the reserved values that sentinel facts spell out as unsigned numbers.
+
+    Without one, as in `memset(table, -1, size)`, assume the 16-bit all-ones value.
+    An empty set would let any comparison with a number count as a guard.
+    """
+
+    spelled = {
+        number
+        for fact in facts
+        if fact.kind == "sentinel_use"
+        for name in _RESERVED_VALUE.findall(_text(fact))
+        if (number := _number(name)) is not None
+    }
+    return spelled or {0xFFFF}
+
+
+def rejects_reserved(
+    guard: Fact, identifiers: set[str], reserved: set[int], *, trust_names: bool
+) -> bool:
+    """Return whether a guard turns away every reserved value of what a store writes.
+
+    `trust_names` accepts a named limit, such as `MAX_SLICES`, whose value the
+    facts do not give. A model may judge one; a mechanical rule may not.
+    """
+
+    text = _text(guard).replace("->", ".")
+    leaves = guard.properties.get("control_effect") or _REJECTION.search(text)
+    if not leaves or not re.search(r"\bif\b", text) or _CONDITIONAL.search(text):
+        return False
+    for left, operator, right in _COMPARISON.findall(text):
+        if operator.startswith("<"):
+            # `limit <= value` is the same test as `value >= limit`.
+            left, operator, right = right, operator.replace("<", ">"), left
+        sides = [(left, right), (right, left)] if operator.startswith("=") else [(left, right)]
+        for value, limit in sides:
+            if identifiers <= set(_IDENTIFIER.findall(value)) and _covers(
+                operator, _number(limit), reserved, trust_names
+            ):
+                return True
+    return False
+
+
+def guards_by_store(
+    stores: list[Fact],
+    guards: list[Fact],
+    reserved: set[int],
+    scopes: GuardScopes,
+    *,
+    trust_names: bool = True,
+) -> list[tuple[Fact, list[Fact]]]:
+    """Pair each store of a live value with the effective guards in its function."""
+
+    return [
+        (
+            store,
+            [
+                guard
+                for guard in guards
+                if scopes.same_function(guard, store)
+                and rejects_reserved(guard, identifiers, reserved, trust_names=trust_names)
+            ],
+        )
+        for store in stores
+        if (identifiers := stored_identifiers(store))
+    ]
+
+
+def stores_left_open(candidate: Candidate, facts: list[Fact], cited: set[str]) -> list[Fact]:
+    """Return the stores that a refutation resting on cited guards does not cover.
+
+    Only a sentinel candidate covers stores in several functions. A refutation
+    that cites no guard is not checked here.
+    """
+
+    own = [fact for fact in facts if fact.id in set(candidate.fact_ids)]
+    guards = [fact for fact in own if fact.kind == "guard" and fact.id in cited]
+    if candidate.suspected_mechanism != "live_identifier_aliases_reserved_sentinel" or not guards:
+        return []
+    pairs = guards_by_store(
+        sentinel_stores(candidate, own), guards, reserved_values(own), GuardScopes(facts)
+    )
+    return [store for store, found in pairs if not found]
+
+
+def sentinel_stores(candidate: Candidate, facts: list[Fact]) -> list[Fact]:
+    """Return the assignments that write to the candidate's table."""
+
+    return [
+        fact
+        for fact in facts
+        if fact.kind == "assignment"
+        and any(sink in str(fact.properties.get("lhs", "")) for sink in candidate.state_sinks)
+    ]
+
+
+def _covers(operator: str, limit: int | None, reserved: set[int], trust_names: bool) -> bool:
+    """Return whether rejecting `value <operator> limit` rejects every reserved value."""
+
+    if limit is None:
+        return trust_names
+    if operator == ">=":
+        return all(limit <= value for value in reserved)
+    if operator == ">":
+        return all(limit < value for value in reserved)
+    return all(limit == value for value in reserved)
+
+
+def _number(text: str) -> int | None:
+    named = re.fullmatch(r"UINT(\d+)_MAX", text)
+    if named:
+        return 2 ** int(named.group(1)) - 1
+    try:
+        return int(text.rstrip("uUlL"), 0)
+    except ValueError:
+        return None
+
+
+def _text(fact: Fact) -> str:
+    return str(fact.properties.get("expression") or fact.properties.get("excerpt") or "")
