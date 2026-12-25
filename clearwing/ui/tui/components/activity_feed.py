@@ -6,7 +6,7 @@ from rich.panel import Panel
 from rich.text import Text
 from textual.widgets import RichLog
 
-from .tool_renderers import render_tool_result
+from .tool_renderers import plain_text, render_tool_result
 
 
 class ActivityFeed(RichLog):
@@ -25,7 +25,7 @@ class ActivityFeed(RichLog):
             "flag": "magenta",
         }
         color = color_map.get(msg_type, "white")
-        self.write(Text(content, style=color))
+        self.write(Text(plain_text(content), style=color))
 
     def add_tool_start(self, tool_name: str, data: dict) -> None:
         """Add a tool-start indicator to the feed."""
@@ -36,7 +36,7 @@ class ActivityFeed(RichLog):
             range_str = f":{start}-{end}" if end != -1 else f":{start}"
             hunter = data.get("hunter_target", "")
             prefix = f"[{hunter}] " if hunter else ""
-            self.write(Text(f"  {prefix}reading {file}{range_str}", style="dim cyan"))
+            self.write(Text(plain_text(f"  {prefix}reading {file}{range_str}"), style="dim cyan"))
         else:
             self.write(Text(f">>> Running: {tool_name}", style="dim cyan"))
 
@@ -54,13 +54,13 @@ class ActivityFeed(RichLog):
         outcome = "advanced" if payload.get("advance") else "rejected"
         sev = payload.get("severity") or "n/a"
         self.write(Text(
-            f"[VALIDATOR] {fid}: {axes_str} \u2192 {outcome} (severity={sev})",
+            plain_text(f"[VALIDATOR] {fid}: {axes_str} \u2192 {outcome} (severity={sev})"),
             style="bold cyan" if payload.get("advance") else "dim yellow",
         ))
 
     def add_finding(self, finding: dict) -> None:
         """Add a finding banner to the feed."""
-        severity = finding.get("severity", "info")
+        severity = plain_text(finding.get("severity", "info"))
         sev_style = {
             "critical": "bold red",
             "high": "red",
@@ -72,18 +72,18 @@ class ActivityFeed(RichLog):
         line = finding.get("line_number", "?")
         desc = (finding.get("description") or "")[:120]
         panel = Panel(
-            Text(f"{file}:{line}\n{desc}", style=sev_style),
-            title=f"FINDING [{severity.upper()}]",
+            Text(plain_text(f"{file}:{line}\n{desc}"), style=sev_style),
+            title=Text(f"FINDING [{severity.upper()}]"),
             border_style=sev_style,
         )
         self.write(panel)
 
-    def add_flag(self, flag: str, context: str) -> None:
+    def add_flag(self, flag: object, context: object) -> None:
         """Add a prominent flag-found banner to the feed."""
         panel = Panel(
-            Text(f"{flag}", style="bold magenta"),
+            Text(plain_text(flag), style="bold magenta"),
             title="FLAG FOUND",
             border_style="magenta",
-            subtitle=context[:50] if context else None,
+            subtitle=Text(plain_text(context)[:50]) if context else None,
         )
         self.write(panel)
