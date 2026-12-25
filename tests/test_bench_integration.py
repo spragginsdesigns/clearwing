@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import json
 import subprocess
+import threading
+import time
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 from genai_pyo3 import ToolCall
 
+from clearwing.bench import ossfuzz
 from clearwing.bench.ossfuzz import BenchmarkTarget, OssFuzzBenchmark
 from clearwing.sandbox.backend import DockerSandboxBackend
 from clearwing.sandbox.hunter_sandbox import HunterSandbox
@@ -273,3 +276,28 @@ def test_libfuzzer_entry_point_and_makefile_targets(repo):
     ]
     assert "set binary" in results[3].error
     assert "exit code 3: no such header" in results[4].error
+
+
+@pytest.mark.parametrize("max_parallel", [1, 4])
+def test_parallel_replays_overlap_only_when_allowed(repo, monkeypatch, max_parallel):
+    spans = []
+    lock = threading.Lock()
+    real_replay = ossfuzz.replay_input
+
+    def timed_replay(*args):
+        start = time.monotonic()
+        result = real_replay(*args)
+        with lock:
+            spans.append((start, time.monotonic()))
+        return result
+
+    monkeypatch.setattr(ossfuzz, "replay_input", timed_replay)
+    targets = [BenchmarkTarget(f"p{i}", str(repo), "a.c") for i in range(4)]
+    benchmark = _benchmark(repo, ScriptedModel(*_submit("H")), max_parallel=max_parallel)
+    result = asyncio.run(benchmark.arun(targets))
+
+    peak = max(sum(s <= start < e for s, e in spans) for start, _ in spans)
+    print(f"max_parallel={max_parallel} peak={peak} seconds={result.total_duration_seconds:.1f}")
+    assert [r.outcome for r in result.results] == ["timeout"] * 4
+    assert [r.project_name for r in result.results] == ["p0", "p1", "p2", "p3"]
+    assert peak == 1 if max_parallel == 1 else peak > 1
