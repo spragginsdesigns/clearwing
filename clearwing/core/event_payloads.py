@@ -94,3 +94,15 @@ class EvalProgressPayload:
     configs_total: int
     status: str
     cost_usd: float
+
+
+@dataclass(slots=True, frozen=True)
+class RouteChangedPayload:
+    """Adaptive routing moved a conversation to another role, model or effort."""
+
+    thread_id: str
+    role: str
+    provider: str
+    model: str
+    reasoning_effort: str | None
+    reason: str

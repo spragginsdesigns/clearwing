@@ -7,8 +7,10 @@ from clearwing.agent.runtime import NativeAgentGraph, populate_knowledge_graph
 from clearwing.agent.state import AgentState
 from clearwing.agent.tooling import ensure_agent_tool
 from clearwing.capabilities import capabilities
+from clearwing.llm.budget import SpendLedger
 from clearwing.llm.native import AsyncLLMClient
 from clearwing.providers import ProviderManager, resolve_llm_endpoint
+from clearwing.providers.router import AdaptiveRoutingConfig
 
 from .prompts import build_dynamic_context, build_system_prompt
 from .tools import get_all_tools, get_custom_tools
@@ -115,6 +117,8 @@ def build_react_graph(
     agent_limits=None,
     dynamic_context_fn=None,
     summary_llm=None,
+    provider_manager: ProviderManager | None = None,
+    adaptive_routing: AdaptiveRoutingConfig | None = None,
 ):
     del state_schema
     if state_updater_fn is None:
@@ -154,6 +158,8 @@ def build_react_graph(
         agent_limits=agent_limits,
         dynamic_context_fn=dynamic_context_fn,
         summary_llm=summary_llm,
+        provider_manager=provider_manager,
+        adaptive_routing=adaptive_routing,
     )
 
 
@@ -181,6 +187,7 @@ def create_agent(
     base_url: str = None,
     api_key: str = None,
     provider_manager: ProviderManager | None = None,
+    spend_ledger: SpendLedger | None = None,
 ):
     all_tools = get_all_tools()
     if custom_tools:
@@ -209,6 +216,19 @@ def create_agent(
         # the context_summary task (the utility role), not the agent's own model.
         summary_llm = provider_manager.get_native_client("context_summary")
 
+    if spend_ledger is not None:
+        # Cap every call this agent makes. Clients that adaptive routing brings
+        # in later are bound to the same ledger by the runtime.
+        llm = llm.with_spend_ledger(spend_ledger, stage="agent")
+        if summary_llm is not None:
+            summary_llm = summary_llm.with_spend_ledger(spend_ledger, stage="agent")
+
+    # Only a manager built from `model_roles` with an `adaptive_routing` block
+    # carries a config. Without one the agent keeps a single client throughout.
+    adaptive_routing = getattr(provider_manager, "adaptive_routing", None)
+    if not isinstance(adaptive_routing, AdaptiveRoutingConfig):
+        adaptive_routing = None
+
     return build_react_graph(
         llm_with_tools=llm,
         tools=all_tools,
@@ -219,4 +239,6 @@ def create_agent(
         agent_limits=agent_limits,
         dynamic_context_fn=build_dynamic_context,
         summary_llm=summary_llm,
+        provider_manager=provider_manager,
+        adaptive_routing=adaptive_routing,
     )
