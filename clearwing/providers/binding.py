@@ -54,6 +54,19 @@ def normalize_reasoning(value: str | None) -> str | None:
     return v
 
 
+def lower_reasoning(current: str | None, limit: str) -> str:
+    """The lower of two reasoning levels, so a limit never raises the effort.
+
+    An unset or non-standard *current* ("auto", "budget:4096") has no place in
+    the order; the limit replaces it.
+    """
+    if current in REASONING_ORDER and REASONING_ORDER.index(current) <= REASONING_ORDER.index(
+        limit
+    ):
+        return current
+    return limit
+
+
 # ---------------------------------------------------------------------------
 # InferenceProfile — the policy knobs on a role binding.
 # ---------------------------------------------------------------------------
@@ -326,6 +339,7 @@ def validate_inference(
 __all__ = [
     "REASONING_ORDER",
     "normalize_reasoning",
+    "lower_reasoning",
     "InferenceProfile",
     "AgentLimits",
     "validate_agent_limits",
