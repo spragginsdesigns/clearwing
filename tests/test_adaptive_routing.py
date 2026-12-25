@@ -510,6 +510,36 @@ class TestGraphEscalation:
         await _run(world.graph())
         assert world.served == [CLAUDE, OPUS]
 
+    async def test_every_reply_cut_off_with_no_cooldown_still_ends(self, monkeypatch):
+        world = _World(
+            _manager(adaptive={"cooldown_turns": 0}),
+            [_reply("x", finish="length")] * 50,
+            monkeypatch,
+        )
+        graph = world.graph()
+        await _run(graph)
+        assert world.served == [CLAUDE, OPUS]
+        await _run(graph)  # new user input allows one retry again
+        assert world.served == [CLAUDE, OPUS] * 2
+
+    async def test_cut_off_replies_are_retried_once_per_run(self, monkeypatch):
+        # The second cut-off comes from the base role, after a useful turn.
+        script = [
+            _reply("x", finish="length"),
+            _reply(call=_PING),
+            _reply("y", finish="length"),
+            _reply("not reached"),
+        ]
+        world = _World(_manager(adaptive={"cooldown_turns": 0}), script, monkeypatch)
+        await _run(world.graph())
+        assert world.served == [CLAUDE, OPUS, CLAUDE]
+
+    async def test_frontier_reply_cut_off_after_another_stall_is_not_retried(self, monkeypatch):
+        script = [_reply(call=_PING)] * 3 + [_reply("x", finish="length")] * 10
+        world = _World(_manager(adaptive={"cooldown_turns": 0}), script, monkeypatch)
+        await _run(world.graph())
+        assert world.served == [CLAUDE, CLAUDE, CLAUDE, OPUS]
+
     async def test_off_by_default(self, monkeypatch, route_events):
         world = _World(_manager(), [_reply(call=_PING)] * 5 + [_reply("done")], monkeypatch)
         await _run(world.graph(provider_manager=None, adaptive_routing=None))

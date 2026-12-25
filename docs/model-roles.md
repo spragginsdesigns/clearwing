@@ -310,11 +310,12 @@ model_roles:
 
 **Escalation.** When the agent looks stuck, the `frontier` role takes exactly
 one turn and the usual role continues from there. A reply that hit the output
-limit without calling a tool also counts as stuck. If the frontier turn does
+limit without calling a tool also counts as stuck. It is retried at most once
+per user request, and never when the frontier wrote it. If the frontier turn does
 not help, the cooldown stops the agent from escalating again straight away.
 Nothing happens, and the reason is logged, when `frontier` is the same model
-and effort as the usual role or when the budget is low. If the frontier call fails, the usual role takes the
-turn instead.
+and effort as the usual role or when the budget is low. If the frontier call
+fails, the usual role takes the turn instead.
 
 **Low budget.** This needs a `SpendLedger` on the agent
 (`create_agent(..., spend_ledger=...)`). Without a ledger or without
