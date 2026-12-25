@@ -346,6 +346,7 @@ _OUTAGE_PHRASES = (
     "cannot connect",
     "dns error",
     "error sending request",
+    "error decoding response body",  # the connection closed part way through a reply
     "timed out",
     "timeout",
 )
@@ -365,14 +366,20 @@ def is_provider_failure(exc: BaseException) -> bool:
       is only in the text, so this is the one type matched by text.
     * ``_AcceptedStreamError`` around any error inside a started stream, which
       can include our own bugs. The original error decides.
-    * ``aiohttp.ClientConnectionError`` from the aiohttp fallback.
+    * ``aiohttp.ClientConnectionError`` and, for a reply that breaks off,
+      ``aiohttp.ClientPayloadError`` from the aiohttp fallback.
     * ``asyncio.TimeoutError`` from the per-attempt time limit.
     """
     if isinstance(exc, _AcceptedStreamError) and exc.__cause__ is not None:
         exc = exc.__cause__
-    if isinstance(
-        exc, (ConnectionError, TimeoutError, asyncio.TimeoutError, aiohttp.ClientConnectionError)
-    ):
+    outage_types = (
+        ConnectionError,
+        TimeoutError,
+        asyncio.TimeoutError,
+        aiohttp.ClientConnectionError,
+        aiohttp.ClientPayloadError,
+    )
+    if isinstance(exc, outage_types):
         return True
     if type(exc) is not RuntimeError:
         return False
