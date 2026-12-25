@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import struct
 import tempfile
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from clearwing.sandbox.backend import DockerSandboxBackend
 from clearwing.sourcehunt.reveng import RevengPipeline, RevengResult
 from clearwing.sourcehunt.reveng_decompiler import (
     DecompilationResult,
@@ -150,6 +152,43 @@ class TestRevengSandbox:
         sandbox.spawn("/tmp/test.bin")
         sandbox.cleanup()
         mock_sandbox.stop.assert_called_once()
+
+    def test_spawn_gets_the_hunter_isolation(self, monkeypatch):
+        docker = MagicMock()
+        docker.containers.run.return_value.exec_run.return_value = MagicMock(
+            exit_code=0, output=(b"", b"")
+        )
+        monkeypatch.setattr("docker.from_env", lambda *args, **kwargs: docker)
+        monkeypatch.setattr(DockerSandboxBackend, "_host_user", lambda self: "1000:1001")
+        monkeypatch.setattr("os.getgroups", lambda: [1001, 27], raising=False)
+        sandbox = RevengSandbox()
+        sandbox._image_tag = "reveng:test"
+
+        assert sandbox.spawn("/home/me/target") is not None
+        sandbox.cleanup()
+
+        started = docker.containers.run.call_args.kwargs
+        seccomp, no_new_privileges = started["security_opt"]
+        assert json.loads(seccomp.removeprefix("seccomp="))["defaultAction"] == "SCMP_ACT_ERRNO"
+        assert no_new_privileges == "no-new-privileges:true"
+        assert (started["user"], started["group_add"]) == ("1000:1001", [1001, 27])
+        # Not /home/me: the caller's uid could read everything else in it.
+        assert started["volumes"] == {
+            "/home/me/target": {"bind": "/workspace/binary/target", "mode": "ro"}
+        }
+        assert started["network_mode"] == "none"
+        assert (started["cap_drop"], started["cap_add"]) == (["ALL"], ["SYS_PTRACE"])
+        assert (started["mem_limit"], started["pids_limit"]) == ("4096m", 512)
+
+    def test_spawn_returns_none_when_docker_refuses(self, monkeypatch):
+        docker = MagicMock()
+        docker.containers.run.side_effect = RuntimeError("no such image")
+        monkeypatch.setattr("docker.from_env", lambda *args, **kwargs: docker)
+        monkeypatch.setattr(DockerSandboxBackend, "_host_user", lambda self: None)
+        sandbox = RevengSandbox()
+        sandbox._image_tag = "reveng:test"
+
+        assert sandbox.spawn("/home/me/target") is None
 
     def test_ghidra_gets_an_existing_project_directory(self):
         # analyzeHeadless aborts with "Directory not found" instead of creating it.
