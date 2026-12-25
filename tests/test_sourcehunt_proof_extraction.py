@@ -11,6 +11,7 @@ import pytest
 from clearwing.sourcehunt.proof import (
     CompletenessStatus,
     ExtractionConfig,
+    Fact,
     FactExtractor,
     ProofPreflightError,
     ProofStore,
@@ -18,13 +19,20 @@ from clearwing.sourcehunt.proof import (
 )
 from clearwing.sourcehunt.proof.extractors import CommandResult
 
+# main.ast.json is the output of Debian clang 14.0.6 for main.c, produced by
+#   clang -std=c11 /workspace/main.c -fsyntax-only -Xclang -ast-dump=json
+# with most of the top-level <stdint.h> typedefs removed. The remaining nodes are
+# unedited, so "file" and "line" are missing wherever Clang left them out.
+CLANG_AST_FIXTURES = Path(__file__).parent / "fixtures" / "clang_ast"
+
 
 class _FakeClangRunner:
     sandboxed = True
     identity = "fake-isolated-runner"
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, ast_json: str | None = None):
         self.root = root
+        self.ast_json = ast_json
         self.commands: list[list[str]] = []
 
     def map_path(self, path: Path) -> str:
@@ -42,6 +50,8 @@ class _FakeClangRunner:
         self.commands.append(command)
         if "--version" in command:
             return CommandResult(0, "clang version 22.1.0\n", "")
+        if self.ast_json is not None:
+            return CommandResult(0, self.ast_json, "")
         ast = {
             "kind": "TranslationUnitDecl",
             "inner": [
@@ -154,6 +164,98 @@ def test_clang_facts_and_coverage_are_persisted(tmp_path) -> None:
     assert ast_command[0] == "clang"
     assert "-ast-dump=json" in ast_command
     assert "-o" not in ast_command
+
+
+def _extract_clang_fixture(root: Path, ast_json: str, *, directory: str = "."):
+    """Run extraction over main.c and hdr.h with a recorded Clang AST."""
+
+    for name in ("main.c", "hdr.h"):
+        (root / name).write_text((CLANG_AST_FIXTURES / name).read_text())
+    (root / directory).mkdir(exist_ok=True)
+    (root / "compile_commands.json").write_text(
+        json.dumps(
+            [
+                {
+                    "directory": str(root / directory),
+                    "file": str(root / "main.c"),
+                    "arguments": ["cc", "-c", str(root / "main.c")],
+                }
+            ]
+        )
+    )
+    store = ProofStore(root / "proof-session")
+    result = FactExtractor(
+        root,
+        "snapshot-1",
+        store=store,
+        command_runner=_FakeClangRunner(root, ast_json),
+    ).extract()
+    clang_facts = [fact for fact in store.read_all(Fact) if fact.provenance.producer == "clang-ast"]
+    return result, clang_facts
+
+
+@pytest.mark.parametrize(
+    ("path_prefix", "directory"),
+    [("/workspace/", "."), ("../", "build")],
+    ids=["container-absolute", "relative-to-build-directory"],
+)
+def test_clang_facts_keep_their_real_file_line_and_function(
+    tmp_path,
+    path_prefix: str,
+    directory: str,
+) -> None:
+    ast_json = (CLANG_AST_FIXTURES / "main.ast.json").read_text()
+    result, facts = _extract_clang_fixture(
+        tmp_path,
+        ast_json.replace("/workspace/", path_prefix),
+        directory=directory,
+    )
+
+    places = {
+        (
+            fact.predicate,
+            fact.subject,
+            fact.location.file,
+            fact.location.line,
+            fact.location.function,
+        )
+        for fact in facts
+    }
+    # Header declarations stay in the header.
+    assert ("FieldDecl", "slice_num", "hdr.h", 9, "") in places
+    assert ("FunctionDecl", "decode", "hdr.h", 12, "decode") in places
+    # Clang lists the children of a partly filled array under "array_filler".
+    assert ("VarDecl", "slice_table", "main.c", 4, "") in places
+    assert ("IntegerLiteral", "main.c:5", "main.c", 5, "") in places
+    # Body nodes carry the enclosing function, and it does not leak past the end.
+    assert ("ParmVarDecl", "index", "main.c", 9, "decode") in places
+    assert ("ArraySubscriptExpr", "main.c:11", "main.c", 11, "decode") in places
+    assert ("VarDecl", "after_decode", "main.c", 15, "") in places
+    # SLOT() is defined in hdr.h, but its operation happens where it is expanded.
+    assert ("BinaryOperator", "main.c:11", "main.c", 11, "decode") in places
+    # __val is a field of __fsid_t in /usr/include/x86_64-linux-gnu/bits/types.h.
+    assert "__val" not in {fact.subject for fact in facts}
+    assert {fact.location.file for fact in facts} == {"main.c", "hdr.h"}
+    assert result.completeness.items["types"].status == CompletenessStatus.COMPLETE
+
+
+def test_unmapped_translation_unit_is_not_reported_complete(tmp_path) -> None:
+    ast_json = (CLANG_AST_FIXTURES / "main.ast.json").read_text()
+    result, facts = _extract_clang_fixture(
+        tmp_path,
+        ast_json.replace("/workspace/", "/elsewhere/"),
+    )
+
+    assert facts == []
+    assert result.errors == [
+        {
+            "file": "main.c",
+            "stage": "clang_ast",
+            "reason": "source_outside_repository",
+        }
+    ]
+    assert result.completeness.items["types"].status == CompletenessStatus.PARTIAL
+    assert result.completeness.items["compilation_database"].unresolved == ["main.c"]
 
 
 def test_tree_sitter_callgraph_and_taint_are_normalized_as_facts(

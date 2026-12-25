@@ -10,7 +10,7 @@ import shlex
 import subprocess
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 
 from .models import (
@@ -583,6 +583,7 @@ class FactExtractor:
         ]
         facts: list[Fact] = []
         analyzed: set[Path] = set()
+        ast_parsed = False
         for command in commands:
             try:
                 arguments = self._clang_ast_arguments(command)
@@ -621,16 +622,25 @@ class FactExtractor:
                     }
                 )
                 continue
-            analyzed.add(command.file)
-            facts.extend(
-                self._facts_from_clang_ast(
-                    ast,
-                    command.file,
-                    clang_version,
-                    arguments,
-                )
+            ast_parsed = True
+            unit_facts, source_mapped = self._facts_from_clang_ast(
+                ast,
+                command.directory,
+                clang_version,
+                arguments,
             )
-        if commands and not analyzed:
+            facts.extend(unit_facts)
+            if source_mapped:
+                analyzed.add(command.file)
+            else:
+                errors.append(
+                    {
+                        "file": self._relative(command.file),
+                        "stage": "clang_ast",
+                        "reason": "source_outside_repository",
+                    }
+                )
+        if commands and not ast_parsed:
             raise ProofPreflightError(
                 "Clang could not analyze any C/C++ translation unit; inspect "
                 "facts/extraction-coverage.json for command failures",
@@ -715,11 +725,12 @@ class FactExtractor:
     def _facts_from_clang_ast(
         self,
         ast: dict[str, Any],
-        translation_unit: Path,
+        directory: Path,
         clang_version: str,
         command: list[str],
-    ) -> list[Fact]:
-        relative_tu = self._relative(translation_unit)
+    ) -> tuple[list[Fact], bool]:
+        """Return the facts, and whether the unit's own source mapped to the repository."""
+
         provenance = Provenance(
             producer="clang-ast",
             producer_version=clang_version,
@@ -727,6 +738,8 @@ class FactExtractor:
             environment_digest=getattr(self.command_runner, "identity", ""),
         )
         facts: list[Fact] = []
+        source_mapped = True
+        repo_files: dict[str, str | None] = {}
         interesting = {
             "VarDecl": "variable",
             "FieldDecl": "field",
@@ -741,14 +754,29 @@ class FactExtractor:
             "CStyleCastExpr": "cast",
             "ImplicitCastExpr": "cast",
         }
-        for node in _walk_ast(ast):
+        for node, position, function in _walk_clang_ast(ast):
             kind = str(node.get("kind") or "")
             fact_kind = interesting.get(kind)
             if fact_kind is None:
                 continue
-            location = _clang_location(node, relative_tu, self.root)
-            if location is None:
+            # Compiler-generated nodes have no position, or one in "<built-in>".
+            if position is None or position.file.startswith("<"):
                 continue
+            if position.file not in repo_files:
+                repo_files[position.file] = self._clang_repo_file(position.file, directory)
+            repo_file = repo_files[position.file]
+            if repo_file is None:
+                # System headers are expected here. A node that was not included from
+                # anywhere belongs to the unit itself, so losing it is a coverage gap.
+                if not position.included:
+                    source_mapped = False
+                continue
+            location = SourceLocation(
+                file=repo_file,
+                line=position.line,
+                column=position.column,
+                function=function,
+            )
             raw_type_info = node.get("type")
             type_info: dict[str, Any] = raw_type_info if isinstance(raw_type_info, dict) else {}
             qual_type = str(type_info.get("qualType") or "")
@@ -767,14 +795,32 @@ class FactExtractor:
                 Fact(
                     snapshot_id=self.snapshot_id,
                     kind=fact_kind,
-                    subject=str(node.get("name") or f"{relative_tu}:{location.line}"),
+                    subject=str(node.get("name") or f"{location.file}:{location.line}"),
                     predicate=kind,
                     properties=properties,
                     location=location,
                     provenance=provenance,
                 )
             )
-        return facts
+        return facts, source_mapped
+
+    def _clang_repo_file(self, file_name: str, directory: Path) -> str | None:
+        """Map a path printed by Clang to a repository path, or None if it is outside."""
+
+        runner = self.command_runner
+        assert runner is not None
+        path = PurePosixPath(file_name)
+        runner_root = runner.map_path(self.root)
+        if path.is_relative_to(runner_root):
+            host_path = self.root / path.relative_to(runner_root)
+        else:
+            # Clang ran in the compilation directory, so relative paths start there.
+            # Joining an absolute path, such as a system header, leaves it unchanged.
+            host_path = directory / file_name
+        try:
+            return host_path.resolve().relative_to(self.root).as_posix()
+        except ValueError:
+            return None
 
     def _lexical_facts(  # noqa: C901
         self,
@@ -1330,43 +1376,82 @@ def _same_source_argument(argument: str, mapped_file: str) -> bool:
     return argument == mapped_file or Path(argument).name == Path(mapped_file).name
 
 
-def _walk_ast(root: dict[str, Any]) -> Iterator[dict[str, Any]]:
-    stack = [root]
-    while stack:
-        node = stack.pop()
-        yield node
-        children = node.get("inner")
-        if isinstance(children, list):
-            stack.extend(child for child in reversed(children) if isinstance(child, dict))
+_CLANG_FUNCTION_KINDS = {
+    "FunctionDecl",
+    "CXXMethodDecl",
+    "CXXConstructorDecl",
+    "CXXDestructorDecl",
+    "CXXConversionDecl",
+}
 
 
-def _clang_location(
-    node: dict[str, Any],
-    fallback_file: str,
-    repo_root: Path,
-) -> SourceLocation | None:
-    raw_location = node.get("loc")
-    location: dict[str, Any] = raw_location if isinstance(raw_location, dict) else {}
-    raw_range = node.get("range")
-    range_info: dict[str, Any] = raw_range if isinstance(raw_range, dict) else {}
-    raw_begin = range_info.get("begin")
-    begin: dict[str, Any] = raw_begin if isinstance(raw_begin, dict) else {}
-    file_name = str(location.get("file") or begin.get("file") or fallback_file)
-    if file_name.startswith("<"):
-        return None
-    path = Path(file_name)
-    if path.is_absolute():
-        try:
-            file_name = path.resolve().relative_to(repo_root).as_posix()
-        except ValueError:
+@dataclass(frozen=True)
+class _ClangPosition:
+    file: str
+    line: int
+    column: int
+    included: bool
+
+
+class _ClangPositionReader:
+    """Restore the "file" and "line" values that Clang leaves out of its JSON AST.
+
+    Clang prints each of them only when it differs from the location printed just
+    before. Every location therefore has to be read, in the order it was printed,
+    even when the node it belongs to is of no interest.
+    """
+
+    def __init__(self) -> None:
+        self._file = ""
+        self._line = 1
+
+    def read_node(self, node: dict[str, Any]) -> _ClangPosition | None:
+        location = self._read(node.get("loc"))
+        raw_range = node.get("range")
+        range_info: dict[str, Any] = raw_range if isinstance(raw_range, dict) else {}
+        begin = self._read(range_info.get("begin"))
+        self._read(range_info.get("end"))
+        return location or begin
+
+    def _read(self, raw: Any) -> _ClangPosition | None:
+        if not isinstance(raw, dict):
             return None
-    line = location.get("line") or begin.get("line") or 1
-    column = location.get("col") or begin.get("col")
-    return SourceLocation(
-        file=file_name,
-        line=max(1, int(line)),
-        column=max(1, int(column)) if column else None,
-    )
+        if "expansionLoc" in raw:
+            # Code from a macro belongs to the line that uses the macro, but the
+            # spelling location is printed first and still moves the file and line.
+            self._read(raw.get("spellingLoc"))
+            return self._read(raw["expansionLoc"])
+        if "col" not in raw:
+            return None
+        self._file = str(raw.get("file", self._file))
+        self._line = int(raw.get("line", self._line))
+        return _ClangPosition(
+            file=self._file,
+            line=self._line,
+            column=int(raw["col"]),
+            included="includedFrom" in raw,
+        )
+
+
+def _walk_clang_ast(
+    root: dict[str, Any],
+) -> Iterator[tuple[dict[str, Any], _ClangPosition | None, str]]:
+    """Yield each node in printed order with its position and enclosing function."""
+
+    reader = _ClangPositionReader()
+    stack = [(root, "")]
+    while stack:
+        node, function = stack.pop()
+        # The outermost function wins, so a lambda body belongs to the function around it.
+        if not function and node.get("kind") in _CLANG_FUNCTION_KINDS:
+            function = str(node.get("name") or "")
+        yield node, reader.read_node(node), function
+        # A partly initialized array lists its children under "array_filler" instead.
+        children = node.get("inner") or node.get("array_filler")
+        if isinstance(children, list):
+            stack.extend(
+                (child, function) for child in reversed(children) if isinstance(child, dict)
+            )
 
 
 def _deduplicate_facts(facts: list[Fact]) -> list[Fact]:
