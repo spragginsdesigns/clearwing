@@ -790,7 +790,7 @@ class SourceHuntRunner:
         self._subsystem_max_parallel = subsystem_max_parallel
         # None = library default (DEFAULT_MAX_FILES_PER_SUBSYSTEM for auto
         # detection; uncapped for an explicit --subsystem PATH). An operator
-        # override raises/removes the per-subsystem file cap for both paths.
+        # override raises the per-subsystem file cap for both paths; 0 removes it.
         self._subsystem_max_files = subsystem_max_files
         self._injected_findings_pool = None
         self._injected_historical_db = None
@@ -3893,6 +3893,8 @@ class SourceHuntRunner:
             subsystem_from_path,
         )
 
+        # An operator's 0 means "no cap", which the subsystem helpers spell None.
+        max_files = self._subsystem_max_files or None
         subsystem_targets: list = []
         if self._subsystem_paths:
             for path in self._subsystem_paths:
@@ -3903,7 +3905,7 @@ class SourceHuntRunner:
                             files,
                             callgraph=callgraph,
                             entry_points_by_file=entry_points_by_file,
-                            max_files=self._subsystem_max_files,
+                            max_files=max_files,
                         )
                     )
                 except ValueError:
@@ -3911,7 +3913,7 @@ class SourceHuntRunner:
         else:
             auto_kwargs: dict = {}
             if self._subsystem_max_files is not None:
-                auto_kwargs["max_files_per_subsystem"] = self._subsystem_max_files
+                auto_kwargs["max_files_per_subsystem"] = max_files
             subsystem_targets = identify_subsystems_auto(
                 files,
                 callgraph=callgraph,
@@ -3965,7 +3967,7 @@ class SourceHuntRunner:
                 sandbox_manager=self._sandbox_manager,
                 campaign_hint=self._campaign_hint,
                 callgraph=callgraph,
-                max_files_in_prompt=self._subsystem_max_files,
+                max_files_in_prompt=max_files,
                 max_steps_without_progress=self._max_steps_without_progress,
                 trajectory_root=Path(self.output_dir) / self._session_id / "trajectories",
                 instrumentation=self._instrumentation,

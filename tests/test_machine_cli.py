@@ -210,6 +210,7 @@ def test_sourcehunt_machine_handler_propagates_semgrep(monkeypatch):
                     "repo_url": "https://example.test/repo",
                     "semgrep": True,
                     "campaign_hint": "Audit the parser's length arithmetic.",
+                    "subsystem_max_files": 0,
                 },
                 {"provider": {"model": "test-model"}},
             )
@@ -245,6 +246,8 @@ def test_sourcehunt_machine_handler_propagates_semgrep(monkeypatch):
     assert sourcehunt._handle_machine(7) == 0
     assert captured["runner"]["enable_semgrep"] is True
     assert captured["runner"]["campaign_hint"] == "Audit the parser's length arithmetic."
+    # 0 means "no cap"; None would bring the default cap of 50 back.
+    assert captured["runner"]["subsystem_max_files"] == 0
 
 
 def test_sourcehunt_machine_request_bounds_campaign_hint():

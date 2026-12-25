@@ -1341,7 +1341,7 @@ def handle(cli, args):
             enable_subsystem_hunt=args.subsystem_hunt or bool(args.subsystem_paths),
             subsystem_paths=args.subsystem_paths or None,
             # 0 disables the cap (uncapped); None falls back to the library default.
-            subsystem_max_files=args.subsystem_max_files or None,
+            subsystem_max_files=args.subsystem_max_files,
             no_per_file_hunt=args.no_per_file_hunt,
             no_rank=args.no_rank,
             enable_behavior_monitor=not getattr(args, "no_behavior_monitor", False),
@@ -1460,7 +1460,7 @@ def _handle_machine(descriptor: int, *, enable_semgrep: bool = False) -> int:
                 subsystem_paths=parsed.get("subsystem_paths"),
                 subsystem_budget_usd=parsed.get("subsystem_budget_usd", 0.0),
                 subsystem_max_parallel=parsed.get("subsystem_max_parallel", 4),
-                subsystem_max_files=parsed.get("subsystem_max_files") or None,
+                subsystem_max_files=parsed.get("subsystem_max_files"),
                 output_formats=parsed.get("format"),
                 checkpoint=parsed.get("checkpoint"),
                 stop_after=parsed.get("stop_after"),

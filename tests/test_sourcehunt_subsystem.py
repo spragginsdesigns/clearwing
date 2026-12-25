@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -908,6 +909,75 @@ def test_identify_subsystems_auto_custom_cap_is_honored():
     files = [_ft(f"net/ipv4/f{i}.c", priority=3.5) for i in range(60)]
     subs = identify_subsystems_auto(files, max_files_per_subsystem=10)
     assert len(subs[0].files) == 10
+
+
+@pytest.mark.parametrize(
+    ("cap_options", "auto_count", "explicit_count"),
+    [
+        ([], 50, 60),
+        (["--subsystem-max-files", "0"], 60, 60),
+        (["--subsystem-max-files", "10"], 10, 10),
+        (["--subsystem-max-files", "1"], 1, 1),
+    ],
+)
+@pytest.mark.parametrize("explicit", [False, True])
+@pytest.mark.asyncio
+async def test_subsystem_max_files_flag_sets_the_hunted_scope(
+    monkeypatch, tmp_path, cap_options, auto_count, explicit_count, explicit
+):
+    """The flag's documented meaning, from the command line to the subsystem hunt."""
+    from clearwing.ui.commands import sourcehunt
+
+    captured = {}
+
+    def capture_runner(**kwargs):
+        captured["runner"] = SourceHuntRunner(**kwargs)
+        raise ValueError("stop before the hunt")
+
+    class CapturingSubsystemRunner:
+        def __init__(self, config):
+            captured["config"] = config
+            self.all_potentials = []
+            self.total_spent = 0.0
+            self.budget_exhausted = False
+
+        async def arun(self):
+            return []
+
+    monkeypatch.setattr("clearwing.sourcehunt.runner.SourceHuntRunner", capture_runner)
+    monkeypatch.setattr(
+        "clearwing.sourcehunt.subsystem.SubsystemHuntRunner", CapturingSubsystemRunner
+    )
+    parser = argparse.ArgumentParser()
+    sourcehunt.add_parser(parser.add_subparsers())
+    scope = ["--subsystem", "net/ipv4"] if explicit else ["--subsystem-hunt"]
+    args = parser.parse_args(
+        ["sourcehunt", str(tmp_path), "--output-dir", str(tmp_path / "out")]
+        + ["--base-url", "http://localhost:1", "--api-key", "unused", *scope, *cap_options]
+    )
+    cli = MagicMock()
+    cli.config.get_providers_config.return_value = {}
+    cli.config.get_provider_section.return_value = {}
+    with pytest.raises(SystemExit):
+        sourcehunt.handle(cli, args)
+
+    runner = captured["runner"]
+    monkeypatch.setattr(runner, "_get_native_client", lambda *args, **kwargs: MagicMock())
+    await runner._hunt_subsystems(
+        HuntResult(findings=[], spent_per_tier={}),
+        files=[_ft(f"net/ipv4/f{i}.c", priority=3.5) for i in range(60)],
+        repo_path=str(tmp_path),
+        callgraph=None,
+        entry_points_by_file={},
+        findings_pool=None,
+        pipeline_status=PipelineStatus(),
+    )
+
+    config = captured["config"]
+    count = explicit_count if explicit else auto_count
+    assert len(config.subsystems[0].files) == count
+    # The prompt has a cap of its own; it must not hide files that are in scope.
+    assert config.max_files_in_prompt is None or config.max_files_in_prompt >= count
 
 
 # ---------------------------------------------------------------------------
