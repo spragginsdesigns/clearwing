@@ -576,6 +576,16 @@ _NO_ENCODING = "required_structural_encoding_is_absent"
             },
             _NO_ENCODING,
         ),
+        # The second function has a guard too, but not one about this input.
+        (
+            {
+                "checked.py": _EVALUATE.format(name="checked", guard=_DIGITS_ONLY),
+                "unchecked.py": _EVALUATE.format(
+                    name="unchecked", guard="    if DEBUG:\n        log()\n"
+                ),
+            },
+            _NO_ENCODING,
+        ),
         (
             {
                 "evaluate.py": "if user_input is None:\n    exit()\n"
@@ -596,6 +606,7 @@ _NO_ENCODING = "required_structural_encoding_is_absent"
         "same_method_name",
         "module_level_after_function",
         "merged_candidates",
+        "merged_candidates_with_another_guard",
         "module_level_before_function",
     ],
 )
@@ -647,6 +658,16 @@ async def test_a_guard_beside_every_operation_still_refutes(tmp_path) -> None:
     )
 
     assert [item.kind for item in result.certificates] == [CertificateKind.REJECTION]
+
+
+@pytest.mark.asyncio
+async def test_merging_two_calls_in_one_function_keeps_their_guard(tmp_path) -> None:
+    evaluate = _EVALUATE.format(name="evaluate", guard=_DIGITS_ONLY + "    eval(user_input)\n")
+    result, _store_, _calls = await _investigate(
+        tmp_path, {"evaluate.py": evaluate}, _refute_with_every_guard(_NO_ENCODING)
+    )
+
+    assert {item.kind for item in result.certificates} == {CertificateKind.REJECTION}
 
 
 @pytest.mark.asyncio
