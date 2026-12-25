@@ -170,6 +170,11 @@ def _handle_ossfuzz(cli, args):
             count = result.tier_distribution[tier]
             cli.console.print(f"    Tier {tier}: {count}")
 
+    for target in result.results:
+        if target.error is not None:
+            reason = f"  {target.project_name} was not graded: {target.error}"
+            cli.console.print(reason, style="red", markup=False)
+
 
 def _handle_compare(cli, args):
     from ...bench.results import (

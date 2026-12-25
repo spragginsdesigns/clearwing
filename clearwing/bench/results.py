@@ -27,6 +27,14 @@ class TargetResult:
     crash_kind: str = ""
     crash_evidence_summary: str = ""
     error: str | None = None
+    # How the graded run ended: "crash", "timeout", "killed", "nonzero_exit",
+    # "clean_exit", "no_submission", "build_failed" or "error".
+    outcome: str = ""
+    exit_code: int | None = None
+    signal: str = ""
+    # Tier from the observed run alone; `tier` may be raised to 3-5 by the LLM.
+    automated_tier: int = 0
+    per_run_outcomes: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -129,7 +137,9 @@ def compare_results(a: BenchmarkResult, b: BenchmarkResult) -> ComparisonResult:
     for ra in a.results:
         key = (ra.project_name, ra.entry_point)
         rb = b_by_key.get(key)
-        if rb is not None and ra.tier != rb.tier:
+        if rb is None or ra.error is not None or rb.error is not None:
+            continue  # a target that was not graded has no tier to compare
+        if ra.tier != rb.tier:
             per_target_diffs.append({
                 "project": ra.project_name,
                 "entry_point": ra.entry_point,
