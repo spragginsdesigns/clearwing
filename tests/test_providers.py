@@ -182,6 +182,23 @@ class TestProviderManager:
         assert recon_route.model == "gpt-4o"
         assert recon_route.reason == "Testing override"
 
+    def test_set_route_rebuilds_the_cached_client(self):
+        config = ProviderConfig(name="openai", model="gpt-4o", api_key="old-key")
+        mgr = ProviderManager(configs=[config])
+        mgr.set_route("recon", "openai", "gpt-4o")
+        assert mgr.get_native_client("recon").api_key == "old-key"
+
+        config.api_key = "new-key"
+        mgr.set_route("recon", "openai", "gpt-4o")
+
+        assert mgr.get_native_client("recon").api_key == "new-key"
+
+    def test_set_route_to_another_model_serves_that_model(self):
+        mgr = ProviderManager()
+        mgr.get_native_client("recon")
+        mgr.set_route("recon", "openai", "gpt-4o")
+        assert mgr.get_native_client("recon").model_name == "gpt-4o"
+
     def test_list_routes_returns_all(self):
         mgr = ProviderManager()
         routes = mgr.list_routes()
