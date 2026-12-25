@@ -1031,6 +1031,7 @@ class ProofFlowRunner:
                 languages=languages,
                 extra_features=["toolchain.clang"],
                 default_cpus=self.config.sandbox_cpus,
+                gvisor_runtime=self.config.gvisor_runtime,
             )
             self._sandbox.prepare_environment()
             spawn_kwargs = {
