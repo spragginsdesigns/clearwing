@@ -524,10 +524,10 @@ class ParserBoundaryGenerator:
             ]
             if not extents:
                 continue
-            local_guards = [
+            nearby_guards = [
                 guard
                 for guard in guards
-                if scopes.same_function(guard, fact)
+                if _same_scope(fact, guard)
                 and any(extent in _expression(guard) for extent in extents)
             ]
             local_boundaries = [
@@ -535,8 +535,11 @@ class ParserBoundaryGenerator:
                 for item in facts
                 if item.kind in {"parser_boundary", "range_violation"} and _same_scope(fact, item)
             ]
-            if not local_guards and len(set(extents)) < 2:
+            # A nearby guard makes the access worth a proof even when its function
+            # is unknown. Only one in the same function may answer for the access.
+            if not nearby_guards and len(set(extents)) < 2:
                 continue
+            local_guards = [guard for guard in nearby_guards if scopes.same_function(guard, fact)]
             candidates.append(
                 Candidate(
                     snapshot_id=snapshot_id,
