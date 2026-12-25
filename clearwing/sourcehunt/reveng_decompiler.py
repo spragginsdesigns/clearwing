@@ -380,8 +380,9 @@ def run_ghidra_decompilation(
         GHIDRA_DECOMPILE_SCRIPT.encode("utf-8"),
     )
 
-    # Run Ghidra headless
+    # Run Ghidra headless. It does not create the project's parent directory.
     ghidra_cmd = (
+        "mkdir -p /tmp/ghidra_project && "
         "analyzeHeadless /tmp/ghidra_project proj "
         f"-import {binary_path} "
         "-postScript /workspace/analysis/DecompileAll.java "
