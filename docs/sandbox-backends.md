@@ -51,7 +51,8 @@ sockets at all, not even local ones.
 
 When enhanced isolation (`--gvisor`) is requested, a sandbox either runs under
 that runtime or does not start; Clearwing never falls back to the default
-runtime. On Kubernetes the pod uses the RuntimeClass named by
+runtime. `sourcehunt --reveng`, `--watch` and `--webhook` cannot use it yet and
+refuse the flag. On Kubernetes the pod uses the RuntimeClass named by
 `CLEARWING_SANDBOX_RUNTIME_CLASS` (default `gvisor`), and every sandbox pod uses
 the `RuntimeDefault` seccomp profile.
 
