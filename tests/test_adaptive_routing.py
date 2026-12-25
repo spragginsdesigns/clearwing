@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+import aiohttp
 import pytest
 import yaml
 from genai_pyo3 import ToolCall
@@ -23,7 +24,7 @@ from clearwing.agent.tooling import interrupt, tool
 from clearwing.core.events import EventBus, EventType
 from clearwing.llm import native
 from clearwing.llm.budget import BudgetConfigurationError, BudgetExceeded, SpendLedger
-from clearwing.llm.native import AsyncLLMClient
+from clearwing.llm.native import AsyncLLMClient, _AcceptedStreamError
 from clearwing.providers import ProviderManager
 from clearwing.providers.binding import AgentLimits, BindingValidationError, lower_reasoning
 from clearwing.providers.router import (
@@ -223,6 +224,16 @@ class TestCircuitBreaker:
         assert not breaker.allow("a")
 
 
+_TIMEOUT_BUG = TypeError("achat_stream() got an unexpected keyword argument 'timeout'")
+
+
+def _in_stream(cause: Exception) -> Exception:
+    """The error as the client raises it once a stream was accepted."""
+    error = _AcceptedStreamError(str(cause))
+    error.__cause__ = cause
+    return error
+
+
 @pytest.mark.parametrize(
     ("exc", "expected"),
     [
@@ -235,6 +246,17 @@ class TestCircuitBreaker:
         (RuntimeError("Request failed with status code '400 Bad Request': timeout too big"), False),
         (RuntimeError("Status: 401 Unauthorized"), False),
         (ValueError("max_tokens 500 is too small"), False),
+        (_TIMEOUT_BUG, False),
+        (KeyError("timeout_seconds"), False),
+        (ValueError("invalid timeout_seconds"), False),
+        (AttributeError("no attribute 'timeout'"), False),
+        (AssertionError("connection error"), False),
+        (NotImplementedError("timeout"), False),
+        (BudgetExceeded("rate limit of the budget"), False),
+        (_in_stream(_TIMEOUT_BUG), False),
+        (_in_stream(RuntimeError("Status: 503 Service Unavailable")), True),
+        (aiohttp.ServerDisconnectedError(), True),
+        (aiohttp.InvalidURL("http://timeout"), False),
     ],
 )
 def test_is_provider_failure(exc, expected):
@@ -733,6 +755,14 @@ class TestGraphFailover:
         with pytest.raises(BudgetExceeded):
             await _run(world.graph())
         assert world.served == [CLAUDE, CLAUDE, DEEPSEEK]
+
+    async def test_a_bug_in_our_code_does_not_fail_over(self, monkeypatch):
+        world = _World(_manager(["deepseek"]), [], monkeypatch)
+        world.down[CLAUDE] = _TIMEOUT_BUG
+        with pytest.raises(TypeError) as caught:
+            await _run(world.graph())
+        assert caught.value is _TIMEOUT_BUG
+        assert world.served == [CLAUDE]
 
     async def test_rejected_request_does_not_fail_over(self, monkeypatch):
         world = _World(_manager(["deepseek"]), [], monkeypatch)

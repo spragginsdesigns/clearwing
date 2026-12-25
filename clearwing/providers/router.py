@@ -27,6 +27,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING, Any
 
+import aiohttp
+
+from clearwing.llm.native import _AcceptedStreamError
 from clearwing.providers.binding import REASONING_ORDER, normalize_reasoning
 
 if TYPE_CHECKING:
@@ -352,11 +355,27 @@ def is_provider_failure(exc: BaseException) -> bool:
     """True for 429, 5xx, timeout and connection failures.
 
     A rejected request (400, 401, 403 ...) is our fault or the configuration's,
-    so it is not a sign that the provider is down. The transport raises plain
-    ``RuntimeError`` with the status in the message, hence the text matching.
+    so it is not a sign that the provider is down. Neither is a bug in our own
+    code, whatever its message says.
+
+    What clearwing/llm/native.py raises when a call fails:
+
+    * ``RuntimeError`` itself, never a subclass, from the native genai transport
+      and for an HTTP error status in the aiohttp fallback. The status or cause
+      is only in the text, so this is the one type matched by text.
+    * ``_AcceptedStreamError`` around any error inside a started stream, which
+      can include our own bugs. The original error decides.
+    * ``aiohttp.ClientConnectionError`` from the aiohttp fallback.
+    * ``asyncio.TimeoutError`` from the per-attempt time limit.
     """
-    if isinstance(exc, (ConnectionError, TimeoutError, asyncio.TimeoutError)):
+    if isinstance(exc, _AcceptedStreamError) and exc.__cause__ is not None:
+        exc = exc.__cause__
+    if isinstance(
+        exc, (ConnectionError, TimeoutError, asyncio.TimeoutError, aiohttp.ClientConnectionError)
+    ):
         return True
+    if type(exc) is not RuntimeError:
+        return False
     text = str(exc)
     status = _HTTP_STATUS.search(text)
     if status:
