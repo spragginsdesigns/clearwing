@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from genai_pyo3 import ChatResponse
 
 from clearwing.sourcehunt.patcher import (
@@ -69,6 +71,43 @@ class TestEligibility:
     def test_exploit_demonstrated_eligible(self):
         patcher = AutoPatcher(MagicMock())
         assert patcher.is_eligible(_make_finding(evidence_level="exploit_demonstrated"))
+
+
+# --- Source context shown to the model --------------------------------------
+
+
+class TestSourceContext:
+    SOURCE = "".join(f"int filler_{n} = {n};\n" for n in range(1, 3001))
+
+    def _prompt(self, line_number, source: str = SOURCE) -> str:
+        finding = _make_finding(line_number=line_number, code_snippet="")
+        return AutoPatcher(MagicMock())._build_user_message(finding, source)
+
+    @pytest.mark.parametrize("line", [1, 2, 1500, 2999, 3000])
+    def test_vulnerable_line_is_in_the_excerpt(self, line):
+        prompt = self._prompt(line)
+        assert f"int filler_{line} = {line};\n" in prompt
+        assert len(prompt) < 9000
+
+    def test_excerpt_reports_the_line_it_starts_on(self):
+        match = re.search(r"from line (\d+).*:\nint filler_(\d+) =", self._prompt(1500))
+        assert match and match.group(1) == match.group(2)
+        assert 1200 < int(match.group(1)) < 1500
+
+    def test_redacted_private_key_does_not_shift_the_excerpt(self):
+        dashes = "-" * 5
+        key = f"{dashes}BEGIN PRIVATE KEY{dashes}\n" + "QUJD\n" * 1000
+        key += f"{dashes}END PRIVATE KEY{dashes}\n"
+        prompt = self._prompt(1002 + 1500, key + self.SOURCE)
+        assert "int filler_1500 = 1500;\n" in prompt
+        assert "QUJD" not in prompt
+
+    @pytest.mark.parametrize("line", [None, 0, -5, 999_999, "1500"])
+    def test_unusable_line_number_falls_back_to_the_file_head(self, line):
+        assert "int filler_1 = 1;\n" in self._prompt(line)
+
+    def test_small_file_is_shown_whole(self):
+        assert self._prompt(2, "a\nb\nc\n").endswith("\na\nb\nc\n")
 
 
 # --- LLM path --------------------------------------------------------------
