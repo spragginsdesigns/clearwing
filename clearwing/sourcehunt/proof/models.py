@@ -340,6 +340,10 @@ class Obligation(VersionedRecord):
         }
 
 
+# Gathers source for a blocked judgment. It never resolves an obligation.
+EXPAND_CONTEXT = "expand_context_packet"
+
+
 class Action(VersionedRecord):
     id_prefix: ClassVar[str] = "action"
 
@@ -359,6 +363,7 @@ class Action(VersionedRecord):
     expected_information_gain: float = Field(default=0.0, ge=0.0, le=1.0)
     output_evidence_ids: list[str] = Field(default_factory=list)
     output_claim_ids: list[str] = Field(default_factory=list)
+    missing_context: list[str] = Field(default_factory=list)
     error: str | None = None
     attempt_id: str = Field(default_factory=lambda: event_id("attempt"))
 
@@ -432,6 +437,7 @@ class ContextPacket(VersionedRecord):
     evaluation_hints: dict[str, Any] = Field(default_factory=dict)
     threat_model: dict[str, Any] | None = None
     excerpts: list[dict[str, Any]] = Field(default_factory=list)
+    source_slices: list[dict[str, Any]] = Field(default_factory=list)
     permitted_outputs: list[str] = Field(default_factory=list)
     token_count: int = Field(default=0, ge=0)
     completeness: CompletenessManifest
@@ -447,6 +453,7 @@ class ContextPacket(VersionedRecord):
             "assumptions": sorted(self.assumption_ids),
             "evaluation_hints": self.evaluation_hints,
             "threat_model": self.threat_model,
+            "source_slices": self.source_slices,
             "completeness": self.completeness.model_dump(mode="json"),
         }
 

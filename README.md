@@ -232,7 +232,9 @@ repository snapshot
 The proof engine uses models for bounded judgments rather than asking one
 agent to remember the whole investigation. Its default `local-first` policy
 tries the configured `proof_local` route first and escalates an unresolved
-atomic question to `proof_frontier`. Exploratory work receives a separate,
+atomic question to `proof_frontier`. When the local model is blocked on
+missing context, Clearwing first adds bounded source for callers, callees, and
+declarations, then retries locally once. Exploratory work receives a separate,
 bounded share of the action budget and cannot become a reportable finding
 without satisfying the same evidence obligations.
 

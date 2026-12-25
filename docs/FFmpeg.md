@@ -183,7 +183,8 @@ Why these flags:
 - `--compile-commands` supplies the required C/C++ build truth.
 - `--model-routing local-first` sends bounded judgments to the small-model
   route, escalating the same atomic question to the frontier route only
-  after a local attempt remains unresolved.
+  after a local attempt remains unresolved. A local attempt blocked on missing
+  context gets one deterministic context expansion and one local retry first.
 - `--proof-local-model` and `--proof-frontier-model` give those two routes
   distinct, auditable model identities. With a single OpenAI-compatible
   endpoint, that endpoint must serve both names. With multi-provider config,
@@ -1030,8 +1031,22 @@ routes:
   proof_exploration: local_qwen
 ```
 
-`proof_local` receives the first bounded judgment. Only unresolved atomic
-questions advance to `proof_frontier`. `proof_falsifier` is a distinct role
+`proof_local` receives the first bounded judgment. If it returns `blocked` and
+names `missing_context`, one `expand_context_packet` action looks for the
+direct callers, direct callees, and declarations recorded by the stored facts.
+When it finds any, `proof_local` is asked once more with that source in the
+packet; when it finds none, there is no retry. Only questions that are still
+unresolved advance to `proof_frontier`. An obligation therefore costs at most
+three model calls. Each packet's `source_slices` completeness item lists what
+was included, truncated, or left out.
+
+Expanded context can support a proven obligation, such as reachability, but it
+cannot refute one. A guard in one caller says nothing about the other callers,
+and the extracted facts cannot show that every path is guarded: indirect calls
+are unresolved and control dominators are not available. A model refutation may
+rest only on the facts the generator attached to the candidate. If it cites
+anything else, directly or through an earlier claim or evidence item, the
+obligation stays blocked. `proof_falsifier` is a distinct role
 with a finite counterexample objective; its failure to find a counterexample
 does not count as positive evidence.
 

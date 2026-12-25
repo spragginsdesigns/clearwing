@@ -8,7 +8,15 @@ from datetime import datetime, timezone
 
 from .calibration import SchedulerCalibration, profile_key
 from .graph import ProofGraph, revise
-from .models import Action, ActionStatus, Candidate, Obligation, ObligationStatus, utc_now
+from .models import (
+    EXPAND_CONTEXT,
+    Action,
+    ActionStatus,
+    Candidate,
+    Obligation,
+    ObligationStatus,
+    utc_now,
+)
 from .store import ProofStore
 
 _MECHANICAL_ACTIONS = {
@@ -27,6 +35,7 @@ _MECHANICAL_ACTIONS = {
     "lifetime_query",
     "state_model_query",
     "api_contract_query",
+    EXPAND_CONTEXT,
 }
 
 _DYNAMIC_ACTIONS = {
@@ -183,7 +192,9 @@ class ActionScheduler:
             ),
             key=lambda action: (action.created_at, action.logical_id),
         )
-        choices: list[tuple[float, Candidate, Obligation, str, str | None, UtilityEstimate]] = []
+        choices: list[
+            tuple[float, Candidate, Obligation, str, str | None, UtilityEstimate, dict[str, object]]
+        ] = []
         for current_candidate in candidate_pool:
             previous = [
                 action
@@ -222,9 +233,28 @@ class ActionScheduler:
                     obligation
                 ):
                     templates.append("bounded_model_judgment")
+                history = [
+                    action for action in previous if obligation.logical_id in action.obligation_ids
+                ]
+                expansion = next(
+                    (action for action in history if action.template == EXPAND_CONTEXT), None
+                )
+                expanded = expansion is not None and expansion.status == ActionStatus.COMPLETED
+                requested_context = _requested_context(history)
+                # Expansion only pays off if the retry can still run after it.
+                if (
+                    requested_context
+                    and expansion is None
+                    and state.actions_total + 2 <= self.budget.max_actions
+                    and state.structured_actions + 2 <= structured_cap
+                    and state.model_calls < self.budget.max_model_calls
+                ):
+                    templates.insert(templates.index("bounded_model_judgment"), EXPAND_CONTEXT)
                 for template in templates:
                     attempt_count = attempted[(obligation.logical_id, template)]
-                    max_attempts = 2 if template == "bounded_model_judgment" else 1
+                    # One local and one frontier attempt, plus one local retry
+                    # when an expansion found new source for it to read.
+                    max_attempts = (2 + expanded) if template == "bounded_model_judgment" else 1
                     if attempt_count >= max_attempts:
                         continue
                     if template in _DYNAMIC_ACTIONS and (
@@ -233,14 +263,14 @@ class ActionScheduler:
                         continue
                     prior_model_attempts = sum(
                         1
-                        for action in previous
-                        if obligation.logical_id in action.obligation_ids
-                        and action.template == template
-                        and action.model_route is not None
+                        for action in history
+                        if action.template == template and action.model_route is not None
                     )
+                    # The blocked attempt is not counted once its packet has
+                    # been expanded, so the retry stays on the local route.
                     route = self.route_policy.route(
                         template,
-                        prior_attempts=prior_model_attempts,
+                        prior_attempts=max(0, prior_model_attempts - expanded),
                     )
                     if route and state.model_calls >= self.budget.max_model_calls:
                         continue
@@ -252,6 +282,12 @@ class ActionScheduler:
                         starvation_rounds=starvation_rounds,
                         unattempted=not previous,
                     )
+                    context_inputs: dict[str, object] = {}
+                    if template == EXPAND_CONTEXT or (route and expanded):
+                        context_inputs = {
+                            "expanded_context": True,
+                            "requested_context": requested_context,
+                        }
                     choices.append(
                         (
                             estimate.score,
@@ -260,12 +296,13 @@ class ActionScheduler:
                             template,
                             route,
                             estimate,
+                            context_inputs,
                         )
                     )
                     break
         if not choices:
             return None
-        _, selected_candidate, obligation, template, route, estimate = max(
+        _, selected_candidate, obligation, template, route, estimate, context_inputs = max(
             choices,
             key=lambda item: (
                 item[0],
@@ -285,6 +322,7 @@ class ActionScheduler:
                 "utility_score": estimate.score,
                 "starvation_rounds": estimate.starvation_rounds,
                 "calibration_profile": estimate.calibration_profile,
+                **context_inputs,
             },
             permitted_tools=[template],
             model_route=route,
@@ -334,6 +372,7 @@ class ActionScheduler:
         status: ActionStatus,
         evidence_ids: list[str] | None = None,
         claim_ids: list[str] | None = None,
+        missing_context: list[str] | None = None,
         error: str | None = None,
     ) -> Action:
         timing: dict[str, object] = {}
@@ -357,6 +396,7 @@ class ActionScheduler:
             status=status,
             output_evidence_ids=evidence_ids or [],
             output_claim_ids=claim_ids or [],
+            missing_context=missing_context or [],
             error=error,
             **timing,
         )
@@ -440,6 +480,15 @@ class ActionScheduler:
         if template in _DYNAMIC_ACTIONS:
             return min(1.0, base + 0.15)
         return base
+
+
+def _requested_context(history: list[Action]) -> list[str]:
+    """Return what the first local judgment of an obligation said it was missing."""
+
+    judgments = [action for action in history if action.template == "bounded_model_judgment"]
+    if not judgments or judgments[0].model_route != "proof_local":
+        return []
+    return judgments[0].missing_context
 
 
 def _elapsed_seconds(started_at: str, completed_at: str) -> float:
