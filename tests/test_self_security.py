@@ -68,6 +68,11 @@ class TestSeccompProfiles:
         blocked = profile["syscalls"][0]["names"]
         assert "unshare" in blocked
 
+    @pytest.mark.parametrize("mode", ["hunter", "exploit"])
+    def test_profiles_block_the_per_uid_kernel_keyring(self, mode):
+        blocked = get_seccomp_profile(mode)["syscalls"][0]["names"]
+        assert {"add_key", "keyctl", "request_key"} <= set(blocked)
+
     def test_exploit_profile_allows_unshare(self):
         profile = get_seccomp_profile("exploit")
         blocked = profile["syscalls"][0]["names"]

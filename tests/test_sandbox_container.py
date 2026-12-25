@@ -193,6 +193,19 @@ class TestSandboxFileIO:
         target_dir = container.put_archive.call_args[0][0]
         assert target_dir == "/scratch"
 
+    def test_write_file_is_owned_by_the_container_user(self, mock_docker):
+        client, container = mock_docker
+        sb = SandboxContainer(SandboxConfig(image="alpine", user="1000:1001", group_add=[27]))
+        sb.start()
+        sb.write_file("/scratch/exploit.sh", b"#!/bin/sh\n")
+
+        assert client.containers.run.call_args.kwargs["user"] == "1000:1001"
+        assert client.containers.run.call_args.kwargs["group_add"] == [27]
+        archive = io.BytesIO(container.put_archive.call_args[0][1])
+        with tarfile.open(fileobj=archive) as tar:
+            member = tar.getmember("exploit.sh")
+        assert (member.uid, member.gid) == (1000, 1001)
+
     def test_write_file_before_start_raises(self, mock_docker):
         sb = SandboxContainer(SandboxConfig(image="alpine"))
         with pytest.raises(RuntimeError, match="before start"):

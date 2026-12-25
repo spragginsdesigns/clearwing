@@ -22,6 +22,11 @@ _BLOCKED_SYSCALLS = [
     "init_module",
     "finit_module",
     "delete_module",
+    # The kernel keyring is per-uid, not per-container. Hunt containers can run
+    # with the operator's uid, so these would reach the operator's own keys.
+    "add_key",
+    "keyctl",
+    "request_key",
 ]
 
 _EXTRA_HUNTER_BLOCKED = [

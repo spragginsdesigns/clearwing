@@ -5,7 +5,7 @@ Lifecycle:
     2. .prepare_environment() asks the configured backend for the required
        toolchain, tools, and sanitizer support.
     3. Each hunter agent calls .spawn(session_id) → SandboxInstance with
-       /workspace mounted read-only and /scratch as a tmpfs scratch dir.
+       /workspace mounted read-only and /scratch as a writable scratch dir.
     4. .cleanup() removes spawned instances and optionally releases prepared
        environments.
 """
@@ -332,7 +332,7 @@ class HunterSandbox:
         The container has:
             - /workspace mounted read-only from self.repo_path (default),
               or a writable copy of the source tree (writable_workspace=True)
-            - /scratch as a writable tmpfs (if scratch_mount=True)
+            - /scratch as a writable directory (if scratch_mount=True)
             - network_mode="none"
             - memory and CPU caps
             - Sanitizer env vars computed for the selected variant

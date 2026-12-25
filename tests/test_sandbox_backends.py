@@ -539,6 +539,58 @@ def test_slow_inspect_after_a_failed_build_does_not_hide_the_build_error():
         DockerSandboxBackend(process=process).ensure_environment(spec)
 
 
+_WORKSPACE = ("/home/me/repo", "/workspace", "ro")
+_SCRATCH = ("/tmp/clearwing-scratch-x", "/scratch", "rw")
+
+
+def _docker_config(monkeypatch, mounts, *, uid=1000, platform="linux", info=None):
+    monkeypatch.setattr("clearwing.sandbox.backend.sys.platform", platform)
+    monkeypatch.setattr("os.getuid", lambda: uid, raising=False)
+    monkeypatch.setattr("os.getgid", lambda: 1001, raising=False)
+    monkeypatch.setattr("os.getgroups", lambda: [1001, 27], raising=False)
+    client = MagicMock()
+    client.info.return_value = info or {"SecurityOptions": ["name=seccomp,profile=builtin"]}
+    backend = DockerSandboxBackend(lambda: client)
+    return backend.create("image:test", SandboxRunConfig(mounts=mounts)).config
+
+
+def test_bind_mounted_workspace_runs_as_the_host_file_owner(monkeypatch):
+    config = _docker_config(monkeypatch, [_WORKSPACE, _SCRATCH])
+
+    assert config.user == "1000:1001"
+    assert config.group_add == [1001, 27]
+    assert config.env["HOME"] == "/tmp"
+    assert config.mounts == [_WORKSPACE, _SCRATCH]
+    # The fix must not hand permission-bypassing capabilities back to root.
+    assert config.cap_drop == ["ALL"]
+    assert config.cap_add == ["SYS_PTRACE"]
+
+
+def test_writable_workspace_stays_root_and_uses_the_image_scratch(monkeypatch):
+    config = _docker_config(monkeypatch, [_SCRATCH])
+
+    assert config.user is None
+    assert config.mounts == []
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        {"uid": 0},
+        {"platform": "darwin"},
+        {"info": {"SecurityOptions": ["name=rootless"]}},
+        {"info": {"SecurityOptions": ["name=userns"]}},
+        {"info": {"OperatingSystem": "Docker Desktop"}},
+    ],
+)
+def test_container_stays_root_when_container_uids_are_not_host_uids(monkeypatch, host):
+    config = _docker_config(monkeypatch, [_WORKSPACE, _SCRATCH], **host)
+
+    assert config.user is None
+    assert config.group_add == []
+    assert config.mounts == [_WORKSPACE, _SCRATCH]
+
+
 def test_oversized_response_does_not_tear_down_connection():
     # Finding #4: one worker's oversized response must not fail every other
     # concurrent/subsequent call on the shared connection.
