@@ -1097,7 +1097,6 @@ def handle(cli, args):
                 args,
                 finding,
                 session_id,
-                endpoint,
                 provider_manager,
             )
         else:
@@ -1113,7 +1112,6 @@ def handle(cli, args):
                 args,
                 targets,
                 session_id,
-                endpoint,
                 provider_manager,
             )
         sys.exit(0)
@@ -1750,7 +1748,7 @@ def _boolean(value: Any, name: str) -> bool:
 # --- Elaborate helpers -------------------------------------------------------
 
 
-def _run_elaborate_interactive(cli, args, finding, session_id, endpoint, provider_manager):
+def _run_elaborate_interactive(cli, args, finding, session_id, provider_manager):
     """Launch an interactive HITL elaboration session."""
     import asyncio
     import json
@@ -1890,7 +1888,7 @@ def _run_elaborate_interactive(cli, args, finding, session_id, endpoint, provide
     cli.console.print(f"  Total cost: ${total_cost:.4f}")
 
 
-def _run_elaborate_auto(cli, args, targets, session_id, endpoint, provider_manager):
+def _run_elaborate_auto(cli, args, targets, session_id, provider_manager):
     """Run autonomous elaboration on a list of findings."""
     import asyncio
     import json

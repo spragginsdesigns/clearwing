@@ -13,12 +13,15 @@ Critical assertions:
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import os
 import tempfile
 from dataclasses import asdict
 from unittest.mock import MagicMock
+
+import pytest
 
 from clearwing.sourcehunt.elaboration import (
     ElaborationAgent,
@@ -454,3 +457,52 @@ class TestRunnerElaboration:
         # New finding is separate
         assert new_finding["id"] != "original-456"
         assert new_finding["severity_verified"] == "critical"
+
+
+# --- The --elaborate command line ---------------------------------------------
+
+
+class TestElaborateCommand:
+    @staticmethod
+    def _run_cli(tmp_path, monkeypatch, typed: list[str], *options: str) -> tuple[int, str]:
+        """Run ``sourcehunt --elaborate*`` on a saved session with several providers set up.
+
+        ``typed`` holds the lines the user enters. Returns the exit code and output.
+        """
+        from clearwing.ui.commands import sourcehunt
+
+        session = tmp_path / "out" / "session-1"
+        session.mkdir(parents=True)
+        (session / "findings.json").write_text(json.dumps({"findings": [_make_finding()]}))
+
+        parser = argparse.ArgumentParser()
+        sourcehunt.add_parser(parser.add_subparsers())
+        args = parser.parse_args(
+            ["sourcehunt", str(tmp_path), "--output-dir", str(tmp_path / "out")]
+            + ["--elaborate-session", "session-1", *options]
+        )
+        cli = MagicMock()
+        cli.config.get_providers_config.return_value = {
+            "providers": {"local": {"base_url": "http://localhost:1/v1", "api_key": "unused"}},
+            "routes": {"default": "local"},
+            "task_models": {"default": "test-model"},
+        }
+        lines = iter(typed)
+        monkeypatch.setattr("rich.prompt.Prompt.ask", lambda *_args, **_kwargs: next(lines))
+        with pytest.raises(SystemExit) as exit_info:
+            sourcehunt.handle(cli, args)
+        printed = [str(call.args[0]) for call in cli.console.print.call_args_list if call.args]
+        return exit_info.value.code, "\n".join(printed)
+
+    @pytest.mark.parametrize(
+        ("options", "expected"),
+        [
+            (["--elaborate", "hunter-abc"], "Elaboration session for hunter-abc"),
+            (["--elaborate-auto"], "Autonomous elaboration: 1 findings"),
+        ],
+    )
+    def test_starts_with_a_multi_provider_config(self, tmp_path, monkeypatch, options, expected):
+        code, output = self._run_cli(tmp_path, monkeypatch, ["quit"], *options)
+
+        assert code == 0
+        assert expected in output
