@@ -49,6 +49,10 @@ and every difference. A tool that uses a blocked call sees `EPERM`, for example
 `ENOSYS`, so a 32-bit program whose C library opens sockets through it cannot use
 sockets at all, not even local ones.
 
+`sourcehunt --reveng` starts its container through the same Docker backend. It
+mounts only the binary, not the directory around it, so a library that the binary
+expects next to itself is not visible.
+
 When enhanced isolation (`--gvisor`) is requested, a sandbox either runs under
 that runtime or does not start; Clearwing never falls back to the default
 runtime. `sourcehunt --reveng`, `--watch` and `--webhook` cannot use it yet and

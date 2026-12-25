@@ -583,7 +583,7 @@ RUN mkdir -p /scratch
         # root ignore permissions, run as the uid that owns those files.
         mounts, env = config.mounts, config.env
         user = self._host_user() if mounts else None
-        if user and any(target == "/workspace" for _, target, _ in mounts):
+        if user and any(target != "/scratch" for _, target, _ in mounts):
             # This uid has no passwd entry, so HOME would be "/" and tools that
             # need a cache directory (go build, npm, pip) would fail.
             env = {"HOME": "/tmp", **env}

@@ -665,6 +665,14 @@ def test_bind_mounted_workspace_runs_as_the_host_file_owner(monkeypatch):
     assert config.cap_add == ["SYS_PTRACE"]
 
 
+def test_mount_below_the_workspace_runs_as_the_host_file_owner(monkeypatch):
+    binary = ("/home/me/target", "/workspace/binary/target", "ro")
+    config = _docker_config(monkeypatch, [binary])
+
+    assert config.user == "1000:1001"
+    assert config.mounts == [binary]
+
+
 def test_writable_workspace_stays_root_and_uses_the_image_scratch(monkeypatch):
     config = _docker_config(monkeypatch, [_SCRATCH])
 

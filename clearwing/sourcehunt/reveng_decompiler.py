@@ -154,6 +154,10 @@ ENV GHIDRA_INSTALL_DIR="/opt/ghidra"
 
 WORKDIR /workspace
 RUN mkdir -p /workspace/binary /workspace/source /workspace/analysis /scratch
+# The container may run as the caller's uid instead of root. That uid has no
+# passwd entry, so Java finds no home directory and Ghidra refuses to start.
+RUN chmod 1777 /workspace /workspace/source /workspace/analysis /scratch
+ENV JAVA_TOOL_OPTIONS="-Duser.home=/tmp"
 """
 
 
@@ -248,28 +252,24 @@ class RevengSandbox:
         if self._image_tag is None:
             self.build_image()
 
-        from ..sandbox.container import SandboxConfig, SandboxContainer
+        from ..sandbox.backend import DockerSandboxBackend, SandboxRunConfig
 
-        binary_dir = os.path.dirname(os.path.abspath(binary_path))
-        binary_name = os.path.basename(binary_path)
-
-        config = SandboxConfig(
-            image=self._image_tag,
-            network_mode="none",
-            mounts=[
-                (binary_dir, "/workspace/binary", "ro"),
-            ],
+        target = f"/workspace/binary/{os.path.basename(binary_path)}"
+        config = SandboxRunConfig(
+            # Only the file: the container may run as the caller, who can read
+            # every private file next to a binary in, say, a home directory.
+            mounts=[(os.path.abspath(binary_path), target, "ro")],
             memory_mb=4096,
             timeout_seconds=600,
-            working_dir="/workspace",
-            pids_limit=512,
-            cap_drop=["ALL"],
-            cap_add=["SYS_PTRACE"],
-            env={"REVENG_BINARY": f"/workspace/binary/{binary_name}"},
+            env={"REVENG_BINARY": target},
         )
 
-        container = SandboxContainer(config)
+        container = None
         try:
+            # The backend adds what every hunt container gets: no network, the
+            # seccomp profile, no-new-privileges and the uid that can read the
+            # mounted file.
+            container = DockerSandboxBackend().create(self._image_tag, config)
             container.start()
             container.exec(
                 ["mkdir", "-p", "/workspace/source", "/workspace/analysis", "/scratch"],
@@ -279,10 +279,8 @@ class RevengSandbox:
             return container
         except Exception as e:
             logger.warning("Reveng container spawn failed: %s", e)
-            try:
+            if container is not None:
                 container.stop()
-            except Exception:
-                pass
             return None
 
     def cleanup(self):

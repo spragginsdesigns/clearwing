@@ -39,7 +39,7 @@ from clearwing.sandbox.backend import (
 )
 from clearwing.sandbox.builders import BuildSystemDetector
 from clearwing.sandbox.hunter_sandbox import HunterSandbox
-from clearwing.sourcehunt.reveng_decompiler import REVENG_DOCKERFILE
+from clearwing.sourcehunt.reveng_decompiler import REVENG_DOCKERFILE, RevengSandbox
 
 
 def _docker_available() -> bool:
@@ -1036,3 +1036,26 @@ class TestReverseEngineeringSandbox:
             timeout=110,
         )
         assert result.returncode == 0, result.stderr
+
+    @pytest.mark.timeout(60)
+    def test_private_binary_runs_and_its_neighbours_stay_hidden(self, tmp_path: Path):
+        """The binary is 0700 in a 0700 directory, next to a private file."""
+        private = tmp_path / "private"
+        private.mkdir(mode=0o700)
+        (private / "id_rsa").write_text("secret")
+        binary = private / "target"
+        binary.write_text("#!/bin/sh\necho ran\n")
+        binary.chmod(0o700)
+        sandbox = RevengSandbox()
+        sandbox._image_tag = "gcc:12-bookworm"  # the real image takes minutes to build
+
+        container = sandbox.spawn(str(binary))
+        assert container is not None
+        try:
+            result = container.exec(["/workspace/binary/target"])
+            assert (result.stdout, result.stderr) == ("ran\n", "")
+            assert container.exec("ls /workspace/binary").stdout == "target\n"
+            assert "NoNewPrivs:\t1" in container.exec("cat /proc/self/status").stdout
+            assert container.exec("echo x >> /workspace/binary/target").exit_code != 0
+        finally:
+            sandbox.cleanup()
