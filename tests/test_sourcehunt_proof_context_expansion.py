@@ -671,6 +671,51 @@ async def test_merging_two_calls_in_one_function_keeps_their_guard(tmp_path) -> 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("file", "text"),
+    [
+        (
+            "reader.ts",
+            "class Reader {\n"
+            "  read(offset: number) {\n"
+            "    if (offset >= this.n) { return 0; }\n"
+            "    return this.data[offset];\n"
+            "  }\n"
+            "}\n",
+        ),
+        (
+            "reader.py",
+            "offset = int(input())\nif offset >= 8:\n    raise SystemExit\nprint(data[offset])\n",
+        ),
+        (
+            "reader.js",
+            "const read = function (offset) {\n"
+            "  if (offset >= n) { return 0; }\n"
+            "  return data[offset];\n"
+            "};\n"
+            "function other() { return 1; }\n",
+        ),
+    ],
+    ids=["typescript_method", "module_script", "function_expression"],
+)
+async def test_an_access_with_a_guard_of_unknown_scope_is_still_a_candidate(
+    tmp_path, file, text
+) -> None:
+    result, _store_, _calls = await _investigate(
+        tmp_path, {file: text}, lambda route, packet: _blocked("caller_slice")
+    )
+
+    parsers = {
+        item.logical_id
+        for item in result.candidates
+        if item.suspected_mechanism == "parser_extent_boundary_contrast"
+    }
+    assert len(parsers) == 1
+    kinds = [item.kind for item in result.certificates if item.candidate_id in parsers]
+    assert kinds == [CertificateKind.INCOMPLETE]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("falsify", [False, True], ids=["resolver", "falsifier"])
 @pytest.mark.parametrize("cite_all", [False, True], ids=["one_guard", "both_guards"])
 async def test_a_refutation_must_cite_a_guard_for_every_store(tmp_path, falsify, cite_all) -> None:
