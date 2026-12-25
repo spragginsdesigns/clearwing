@@ -1,4 +1,4 @@
-"""CLI tests for running a tiered campaign."""
+"""CLI tests for running a tiered campaign and deciding the cutover gate."""
 
 from __future__ import annotations
 
@@ -125,3 +125,165 @@ def test_frontier_url_alone_does_not_send_the_local_model_to_anthropic(
     assert status == 1
     assert endpoints == {}
     assert "--local-base-url" in capsys.readouterr().out
+
+
+def _group(flow: str, tier: str, **values) -> dict:
+    """One baseline group: ten runs, and by default five hits and no false alarms."""
+
+    hits = values.pop("hits", 5)
+    false_alarms = values.pop("false_alarms", 0)
+    return {
+        "flow": flow,
+        "model_tier": tier,
+        "model": f"{tier}-model",
+        "level": 1,
+        "runs": 10,
+        "true_positives": hits,
+        "false_positives": false_alarms,
+        "false_negatives": 10 - hits,
+        "precision": hits / (hits + false_alarms) if hits + false_alarms else 0.0,
+        "recall": hits / 10,
+        "mean_cost_usd": 1.0,
+        "mean_tokens": 100.0,
+        "report_claims": 0,
+        "unsupported_claims": 0,
+        "unsupported_claim_rate": 0.0,
+        "report_failure_rate": 0.0,
+        "failure_stage_counts": {},
+        **values,
+    }
+
+
+def _baseline(**proof_local) -> dict:
+    """A baseline that passes every gate unless the proof/local group is changed."""
+
+    return {
+        "schema_version": 1,
+        "plan_id": "evalplan-test",
+        "complete": True,
+        "expected_runs": 40,
+        "observed_runs": 40,
+        "missing_run_ids": [],
+        "unexpected_run_ids": [],
+        "groups": [
+            _group("legacy", "frontier"),
+            _group("legacy", "local"),
+            _group("proof", "frontier"),
+            _group("proof", "local", **{"hits": 7, **proof_local}),
+        ],
+    }
+
+
+def _cutover(tmp_path, baseline: dict | str) -> int:
+    source = tmp_path / "baseline.json"
+    source.write_text(
+        baseline if isinstance(baseline, str) else json.dumps(baseline), encoding="utf-8"
+    )
+    return _run_cli(
+        "sourcehunt-cutover",
+        *("--baseline", str(source)),
+        *("--output", str(tmp_path / "out" / "cutover.json")),
+    )
+
+
+def test_cutover_passes_and_writes_json_and_markdown(tmp_path, capsys) -> None:
+    baseline = _baseline()
+    # Assisted levels are diagnostic. This one would fail every check.
+    baseline["groups"].append(_group("proof", "local", level=7, hits=0, mean_cost_usd=99.0))
+
+    assert _cutover(tmp_path, baseline) == 0
+
+    payload = json.loads((tmp_path / "out" / "cutover.json").read_text(encoding="utf-8"))
+    assert payload["decision"]["passed"] is True
+    assert payload["plan_id"] == "evalplan-test"
+    assert payload["metrics"] == {
+        "frontier_recall": 0.5,
+        "legacy_frontier_recall": 0.5,
+        "local_recall": 0.7,
+        "legacy_local_recall": 0.5,
+        "precision": 1.0,
+        "legacy_precision": 1.0,
+        "mean_cost": 1.0,
+        "legacy_mean_cost": 1.0,
+    }
+    markdown = (tmp_path / "out" / "cutover.md").read_text(encoding="utf-8")
+    assert "Decision: **PASS**" in markdown
+    assert "| `local_recall_plus_10pp` | 0.700 | 0.500 | pass |" in markdown
+    assert "| proof | local | local-model | 10 | 7 | 0 | 3 | $1.0000 |" in markdown
+    assert "Cutover gate: PASS" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("proof_local", "failed_check"),
+    [
+        ({"hits": 5}, "local_recall_plus_10pp"),
+        ({"false_alarms": 1}, "precision_not_worse"),
+        ({"mean_cost_usd": 1.6}, "cost_within_1_25x"),
+    ],
+)
+def test_cutover_exits_one_and_names_the_failed_check(
+    tmp_path, capsys, proof_local, failed_check
+) -> None:
+    assert _cutover(tmp_path, _baseline(**proof_local)) == 1
+
+    payload = json.loads((tmp_path / "out" / "cutover.json").read_text(encoding="utf-8"))
+    failed = [name for name, passed in payload["decision"]["checks"].items() if not passed]
+    assert failed == [failed_check]
+    markdown = (tmp_path / "out" / "cutover.md").read_text(encoding="utf-8")
+    assert "Decision: **FAIL**" in markdown
+    assert f"FAIL  {failed_check}" in capsys.readouterr().out
+
+
+def test_cutover_weights_cost_by_runs(tmp_path) -> None:
+    # Unweighted, proof would cost (1.0 + 1.4) / 2 = 1.2 and pass.
+    _cutover(tmp_path, _baseline(runs=30, mean_cost_usd=1.4))
+
+    payload = json.loads((tmp_path / "out" / "cutover.json").read_text(encoding="utf-8"))
+    assert payload["metrics"]["mean_cost"] == pytest.approx(1.3)
+    assert payload["decision"]["checks"]["cost_within_1_25x"] is False
+
+
+@pytest.mark.parametrize(
+    ("baseline", "message"),
+    [
+        ("{not json", "Invalid JSON"),
+        ("[]", "BaselineReport"),
+        ({**_baseline(), "groups": [{"flow": "[/red]"}]}, "groups.0"),
+        ({**_baseline(), "complete": False, "observed_runs": 39}, "39/40 runs"),
+        ({**_baseline(), "groups": _baseline()["groups"][1:]}, "legacy/frontier, found 0"),
+        (
+            {**_baseline(), "groups": _baseline()["groups"] + [_group("proof", "local")]},
+            "proof/local, found 2",
+        ),
+    ],
+)
+def test_cutover_rejects_an_unusable_baseline(tmp_path, capsys, baseline, message) -> None:
+    assert _cutover(tmp_path, baseline) == 1
+
+    assert message in " ".join(capsys.readouterr().out.split())
+    assert not (tmp_path / "out").exists()
+
+
+def test_cutover_reports_a_missing_baseline(tmp_path, capsys) -> None:
+    status = _run_cli(
+        "sourcehunt-cutover",
+        *("--baseline", str(tmp_path / "absent.json")),
+        *("--output", str(tmp_path / "cutover.json")),
+    )
+
+    assert status == 1
+    assert "No such file" in " ".join(capsys.readouterr().out.split())
+
+
+@pytest.mark.parametrize("output", ["baseline.json", "cutover.md"])
+def test_cutover_never_overwrites_its_input_or_its_own_output(tmp_path, output) -> None:
+    source = tmp_path / "baseline.json"
+    source.write_text(json.dumps(_baseline()), encoding="utf-8")
+
+    status = _run_cli(
+        "sourcehunt-cutover", "--baseline", str(source), "--output", str(tmp_path / output)
+    )
+
+    assert status == 1
+    assert json.loads(source.read_text(encoding="utf-8")) == _baseline()
+    assert [path.name for path in tmp_path.iterdir()] == ["baseline.json"]

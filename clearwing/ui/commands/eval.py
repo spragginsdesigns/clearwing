@@ -7,6 +7,7 @@ Subcommands:
     sourcehunt-run  Execute or resume a pinned ablation matrix
     sourcehunt-observe Score completed sourcehunt sessions
     sourcehunt-baseline Aggregate precision, recall, cost, and failures
+    sourcehunt-cutover Decide the legacy-to-proof cutover gate from a baseline
 """
 
 from __future__ import annotations
@@ -224,6 +225,19 @@ def add_parser(subparsers):
         action="store_true",
         help="Emit a visibly incomplete report instead of failing",
     )
+    sourcehunt_cutover = sub.add_parser(
+        "sourcehunt-cutover",
+        help="Decide the cutover gate from a complete baseline (exit 0: pass, 1: fail)",
+    )
+    sourcehunt_cutover.add_argument(
+        "--baseline", required=True, help="JSON written by sourcehunt-baseline"
+    )
+    sourcehunt_cutover.add_argument("--output", required=True, help="JSON decision file")
+    sourcehunt_cutover.add_argument(
+        "--markdown-output",
+        default="",
+        help="Readable summary (default: --output with a .md suffix)",
+    )
     sourcehunt_calibrate = sub.add_parser(
         "sourcehunt-calibrate",
         help="Compile Phase-3 scheduler utility from proof evaluation sessions",
@@ -292,7 +306,7 @@ def handle(cli, args):
         cli.console.print(
             "[yellow]Usage: clearwing eval <preprocessing|compare|sourcehunt-plan|"
             "sourcehunt-run|sourcehunt-observe|sourcehunt-baseline|"
-            "sourcehunt-calibrate|sourcehunt-counterfactual|sourcehunt-promote|"
+            "sourcehunt-cutover|sourcehunt-calibrate|sourcehunt-counterfactual|sourcehunt-promote|"
             "sourcehunt-learning-coverage>[/yellow]",
         )
         return
@@ -304,6 +318,7 @@ def handle(cli, args):
         "sourcehunt-observe": _handle_sourcehunt_observe,
         "sourcehunt-run": _handle_sourcehunt_run,
         "sourcehunt-baseline": _handle_sourcehunt_baseline,
+        "sourcehunt-cutover": _handle_sourcehunt_cutover,
         "sourcehunt-calibrate": _handle_sourcehunt_calibrate,
         "sourcehunt-counterfactual": _handle_sourcehunt_counterfactual,
         "sourcehunt-promote": _handle_sourcehunt_promote,
@@ -618,6 +633,35 @@ def _handle_sourcehunt_baseline(cli, args):
         cli.console.print(f"[red]Unable to aggregate sourcehunt baseline: {exc}[/red]")
         sys.exit(1)
     cli.console.print(f"[green]Wrote baseline to {target} and {markdown_target}[/green]")
+
+
+def _handle_sourcehunt_cutover(cli, args):
+    from pathlib import Path
+
+    from rich.markup import escape
+
+    from ...eval.sourcehunt import BaselineReport, decide_cutover
+
+    try:
+        baseline = Path(args.baseline).expanduser()
+        output = Path(args.output).expanduser()
+        markdown = Path(args.markdown_output or output.with_suffix(".md")).expanduser()
+        if len({path.resolve() for path in (baseline, output, markdown)}) != 3:
+            raise ValueError("--baseline, --output and --markdown-output must be different files")
+        report = decide_cutover(BaselineReport.load(baseline))
+        report.write(output)
+        markdown.parent.mkdir(parents=True, exist_ok=True)
+        markdown.write_text(report.markdown(), encoding="utf-8")
+    except Exception as exc:
+        # Validation errors quote the input in brackets, which Rich reads as markup.
+        cli.console.print(f"[red]Unable to decide the cutover gate: {escape(str(exc))}[/red]")
+        sys.exit(1)
+    for check, passed in report.decision.checks.items():
+        cli.console.print(f"{'[green]pass[/green]' if passed else '[red]FAIL[/red]'}  {check}")
+    verdict = "[green]PASS[/green]" if report.decision.passed else "[red]FAIL[/red]"
+    cli.console.print(f"Cutover gate: {verdict}; wrote {escape(f'{output} and {markdown}')}")
+    if not report.decision.passed:
+        sys.exit(1)
 
 
 def _handle_sourcehunt_calibrate(cli, args):

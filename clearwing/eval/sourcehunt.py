@@ -24,6 +24,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from clearwing.eval.proof_flow import CutoverDecision, CutoverMetrics, evaluate_cutover
 from clearwing.sourcehunt.instrumentation import stable_run_id
 
 FUNNEL_STAGES: tuple[str, ...] = (
@@ -471,6 +472,10 @@ class BaselineReport(_EvalModel):
     unexpected_run_ids: list[str]
     groups: list[BaselineGroup]
 
+    @classmethod
+    def load(cls, path: str | Path) -> BaselineReport:
+        return cls.model_validate_json(Path(path).expanduser().read_text(encoding="utf-8"))
+
     def write(self, path: str | Path) -> Path:
         target = Path(path).expanduser()
         _atomic_write_text(
@@ -599,6 +604,125 @@ def aggregate_baseline(
         missing_run_ids=missing,
         unexpected_run_ids=unexpected,
         groups=groups,
+    )
+
+
+class CutoverReport(_EvalModel):
+    """A cutover decision together with the Level-1 numbers behind it."""
+
+    schema_version: Literal[1] = 1
+    plan_id: str
+    metrics: CutoverMetrics
+    decision: CutoverDecision
+    groups: list[BaselineGroup]
+
+    def write(self, path: str | Path) -> Path:
+        target = Path(path).expanduser()
+        _atomic_write_text(
+            target,
+            json.dumps(self.model_dump(mode="json"), indent=2, sort_keys=True) + "\n",
+        )
+        return target
+
+    def markdown(self) -> str:
+        metrics = self.metrics
+        rows = [
+            (
+                "frontier_recall_not_worse",
+                f"{metrics.frontier_recall:.3f}",
+                f"{metrics.legacy_frontier_recall:.3f}",
+            ),
+            (
+                "local_recall_plus_10pp",
+                f"{metrics.local_recall:.3f}",
+                f"{metrics.legacy_local_recall:.3f}",
+            ),
+            (
+                "precision_not_worse",
+                f"{metrics.precision:.3f}",
+                f"{metrics.legacy_precision:.3f}",
+            ),
+            (
+                "cost_within_1_25x",
+                f"${metrics.mean_cost:.4f}",
+                f"${metrics.legacy_mean_cost:.4f}",
+            ),
+        ]
+        lines = [
+            "# Sourcehunt cutover gate",
+            "",
+            f"- Decision: **{'PASS' if self.decision.passed else 'FAIL'}**",
+            f"- Plan: `{self.plan_id}`",
+            "",
+            "| Check | Proof | Legacy | Result |",
+            "|---|---:|---:|---|",
+            *(
+                f"| `{check}` | {proof} | {legacy} | "
+                f"{'pass' if self.decision.checks[check] else 'FAIL'} |"
+                for check, proof, legacy in rows
+            ),
+            "",
+            "## Level-1 runs behind the checks",
+            "",
+            "| Flow | Tier | Model | Runs | TP | FP | FN | Mean cost |",
+            "|---|---|---|---:|---:|---:|---:|---:|",
+            *(
+                f"| {group.flow} | {group.model_tier} | {group.model} | {group.runs} | "
+                f"{group.true_positives} | {group.false_positives} | "
+                f"{group.false_negatives} | ${group.mean_cost_usd:.4f} |"
+                for group in self.groups
+            ),
+            "",
+            "Passing is necessary, not sufficient: see the go/no-go checklist in",
+            "docs/eval_rollout.md.",
+        ]
+        return "\n".join(lines) + "\n"
+
+
+def decide_cutover(baseline: BaselineReport) -> CutoverReport:
+    """Apply the cutover gate to the Level-1 groups of a complete baseline.
+
+    Recall is compared per tier. Precision is pooled over both tiers, and mean
+    cost is weighted by runs.
+    """
+
+    if not baseline.complete:
+        raise ValueError(
+            f"Baseline is incomplete: {baseline.observed_runs}/{baseline.expected_runs} runs"
+        )
+    level_one = [group for group in baseline.groups if group.level == AblationLevel.REPOSITORY]
+
+    def recall(flow: str, tier: str) -> float:
+        matches = [group for group in level_one if group.flow == flow and group.model_tier == tier]
+        if len(matches) != 1:
+            raise ValueError(f"Expected one Level-1 group for {flow}/{tier}, found {len(matches)}")
+        return matches[0].recall
+
+    def pooled(flow: str) -> tuple[float, float]:
+        groups = [group for group in level_one if group.flow == flow]
+        true_positives = sum(group.true_positives for group in groups)
+        claims = true_positives + sum(group.false_positives for group in groups)
+        runs = sum(group.runs for group in groups)
+        cost = sum(group.mean_cost_usd * group.runs for group in groups)
+        return (true_positives / claims if claims else 0.0), (cost / runs if runs else 0.0)
+
+    proof_precision, proof_cost = pooled("proof")
+    legacy_precision, legacy_cost = pooled("legacy")
+    metrics = CutoverMetrics(
+        frontier_recall=recall("proof", "frontier"),
+        legacy_frontier_recall=recall("legacy", "frontier"),
+        local_recall=recall("proof", "local"),
+        legacy_local_recall=recall("legacy", "local"),
+        precision=proof_precision,
+        legacy_precision=legacy_precision,
+        mean_cost=proof_cost,
+        legacy_mean_cost=legacy_cost,
+    )
+    return CutoverReport(
+        plan_id=baseline.plan_id,
+        metrics=metrics,
+        decision=evaluate_cutover(metrics),
+        groups=level_one,
     )
 
 

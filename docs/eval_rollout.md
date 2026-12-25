@@ -518,71 +518,26 @@ do not average a causal failure away with unrelated successes.
 
 ## 8. Evaluate the cutover gates
 
-The gate evaluator is currently a Python API. The following command reads the
-Level-1 baseline, uses frontier and local recall separately, and uses pooled
-micro-precision plus run-weighted mean cost across both tiers. This aggregation
-rule must be frozen before the campaign.
+Decide the gates from the Level-1 baseline:
 
 ```bash
-uv run python - "$EVAL_ROOT/reports/gate-baseline.json" \
-  "$EVAL_ROOT/reports/cutover.json" <<'PY'
-from dataclasses import asdict
-import json
-from pathlib import Path
-import sys
-
-from clearwing.eval import CutoverMetrics, evaluate_cutover
-
-baseline_path = Path(sys.argv[1])
-output_path = Path(sys.argv[2])
-baseline = json.loads(baseline_path.read_text())
-if not baseline["complete"]:
-    raise SystemExit("refusing cutover evaluation for an incomplete matrix")
-
-level_one = [group for group in baseline["groups"] if group["level"] == 1]
-
-def group(flow, tier):
-    matches = [
-        item for item in level_one
-        if item["flow"] == flow and item["model_tier"] == tier
-    ]
-    if len(matches) != 1:
-        raise SystemExit(f"expected one Level-1 group for {flow}/{tier}, got {len(matches)}")
-    return matches[0]
-
-def pooled(flow):
-    selected = [item for item in level_one if item["flow"] == flow]
-    tp = sum(item["true_positives"] for item in selected)
-    fp = sum(item["false_positives"] for item in selected)
-    runs = sum(item["runs"] for item in selected)
-    precision = tp / (tp + fp) if tp + fp else 0.0
-    mean_cost = (
-        sum(item["mean_cost_usd"] * item["runs"] for item in selected) / runs
-        if runs else 0.0
-    )
-    return precision, mean_cost
-
-proof_precision, proof_cost = pooled("proof")
-legacy_precision, legacy_cost = pooled("legacy")
-metrics = CutoverMetrics(
-    frontier_recall=group("proof", "frontier")["recall"],
-    legacy_frontier_recall=group("legacy", "frontier")["recall"],
-    local_recall=group("proof", "local")["recall"],
-    legacy_local_recall=group("legacy", "local")["recall"],
-    precision=proof_precision,
-    legacy_precision=legacy_precision,
-    mean_cost=proof_cost,
-    legacy_mean_cost=legacy_cost,
-)
-decision = evaluate_cutover(metrics)
-payload = {"metrics": asdict(metrics), "decision": asdict(decision)}
-output_path.parent.mkdir(parents=True, exist_ok=True)
-output_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
-print(json.dumps(payload, indent=2, sort_keys=True))
-if not decision.passed:
-    raise SystemExit(1)
-PY
+clearwing eval sourcehunt-cutover \
+  --baseline "$EVAL_ROOT/reports/gate-baseline.json" \
+  --output "$EVAL_ROOT/reports/cutover.json" \
+  --markdown-output "$EVAL_ROOT/reports/cutover.md"
 ```
+
+The command exits 0 when every check passes and 1 when any check fails. It also
+exits 1, without writing a decision, when the baseline is missing, malformed or
+incomplete, or lacks one of the four Level-1 groups (legacy and proof, local
+and frontier). Other levels in the baseline are ignored. `--markdown-output`
+defaults to `--output` with a `.md` suffix.
+
+Frontier and local recall are compared separately. Precision is pooled over
+both tiers (total true positives over total claims), and mean cost is weighted
+by runs. This aggregation rule must be frozen before the campaign. The Markdown
+summary lists each check beside the counts it came from. The same decision is
+available in Python as `clearwing.eval.decide_cutover()`.
 
 The threshold evaluator does not calculate statistical significance. Require
 the result to be stable across the pre-registered replicates and inspect
@@ -686,7 +641,7 @@ reports/
   gate-baseline.{json,md}
   scheduler-calibration.json
   ffmpeg-counterfactual.json
-  cutover.json
+  cutover.{json,md}
 sessions/
   <run-id>/...
 counterfactual-patches/
