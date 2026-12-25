@@ -220,7 +220,8 @@ class AutoPatcher:
         msg = "Verified vulnerability:\n\n"
         msg += json.dumps(redact_tree(view), indent=2)
         if file_content:
-            msg += f"\n\nCurrent file content (capped to 8 KB):\n{redact_text(file_content)[:8000]}"
+            excerpt, first_line = _source_excerpt(file_content, finding.get("line_number"))
+            msg += f"\n\nCurrent file content (from line {first_line}, capped to 8 KB):\n{excerpt}"
         return msg
 
     def _parse_response(self, content: str) -> dict | None:
@@ -229,6 +230,29 @@ class AutoPatcher:
         except ValueError:
             return None
         return parsed
+
+
+def _source_excerpt(content: str, line_number: Any, limit: int = 8000) -> tuple[str, int]:
+    """Return up to *limit* redacted characters around a line, and the first line shown.
+
+    Falls back to the head of the file when *line_number* is not a line in it.
+    """
+    text = redact_text(content)
+    lines = content.split("\n")
+    if len(text) <= limit or not isinstance(line_number, int) or not 1 <= line_number <= len(lines):
+        return text[:limit], 1
+
+    # Redaction can shorten the file, so locate the line in the redacted text.
+    before = "".join(line + "\n" for line in lines[: line_number - 1])
+    lines_before = redact_text(before).count("\n")
+    target = sum(len(line) + 1 for line in text.split("\n")[:lines_before])
+
+    start = max(0, min(target - limit // 2, len(text) - limit))
+    if start > 0:
+        # Begin on a whole line; the newline before the target bounds this search.
+        start = text.find("\n", start) + 1
+    first_line = line_number - text.count("\n", start, target)
+    return text[start : start + limit], first_line
 
 
 def _invoke_rerun_poc(
