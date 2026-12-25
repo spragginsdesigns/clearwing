@@ -220,6 +220,14 @@ test -s build-eval/compile_commands.json
 Record the database digests and retain the build logs. Generated and untracked
 build files are permitted; tracked source modifications are not.
 
+Each run analyzes an archived snapshot of the commit, not the checkout itself.
+`sourcehunt-run` points the database's paths at that snapshot and copies the
+checkout's untracked headers (such as `config.h`) into it. Other untracked files
+are left out, so a trigger or harness kept in the checkout does not reach a
+blind run. Build inside the checkout: a run stops with an error when the
+database has no command for any source file, or runs a compiler outside the
+checkout.
+
 ```bash
 shasum -a 256 \
   "$EVAL_ROOT/checkouts/ffmpeg-h264-slice-sentinel/compile_commands.json" \

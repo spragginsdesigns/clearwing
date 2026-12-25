@@ -11,6 +11,8 @@ from __future__ import annotations
 import inspect
 import json
 import os
+import re
+import shlex
 import subprocess
 import tempfile
 from collections import Counter, defaultdict
@@ -678,6 +680,101 @@ CampaignExecutor = Callable[
 ]
 
 
+_HEADER_SUFFIXES = frozenset({".h", ".hh", ".hpp", ".hxx", ".inc"})
+
+
+def _relocate_paths(text: str, old_roots: Iterable[str], new_root: str) -> str:
+    """Point every path under one of ``old_roots`` in ``text`` at ``new_root``."""
+
+    for old_root in old_roots:
+        # A path starts after a separator or a glued-on flag such as -I, and the
+        # root must end where a path component ends: /src is not in /home/src or
+        # in /src-old.
+        text = re.sub(
+            r"(?:(?<![\w.-])|(?<=-[IFL])|(?<=-isystem)|(?<=-iquote))"
+            + re.escape(old_root)
+            + r"(?![\w.-])",
+            lambda _match: new_root,
+            text,
+        )
+    return text
+
+
+def _relocate_c_build(
+    checkout: str | Path,
+    snapshot: str | Path,
+    compile_commands: str | Path,
+    output: Path,
+) -> None:
+    """Make a checkout's C/C++ build description usable inside its snapshot.
+
+    The build ran in the checkout, so its compile_commands.json names checkout
+    paths. The proof extractor only accepts translation units inside the
+    snapshot, and skips every other entry without failing.
+    """
+
+    checkout_path = Path(checkout).expanduser()
+    snapshot_path = Path(snapshot).resolve()
+    # Build tools record the path as it was typed, which may go through a symlink.
+    old_roots = dict.fromkeys([str(checkout_path.absolute()), str(checkout_path.resolve())])
+
+    def relocate(text: str) -> str:
+        return _relocate_paths(text, old_roots, str(snapshot_path))
+
+    entries = json.loads(Path(compile_commands).expanduser().read_text(encoding="utf-8"))
+    if not isinstance(entries, list):
+        raise ValueError(f"{compile_commands} must contain a JSON array")
+    relocated: list[dict[str, Any]] = []
+    source_files = 0
+    for index, entry in enumerate(entries):
+        try:
+            arguments = entry.get("arguments") or shlex.split(entry["command"])
+            arguments = [relocate(argument) for argument in arguments]
+            directory = relocate(os.path.normpath(entry.get("directory") or "."))
+            file = relocate(os.path.normpath(entry["file"]))
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"{compile_commands} entry {index} is not a compile command") from exc
+        directory_path = (snapshot_path / directory).resolve()
+        file_path = (directory_path / file).resolve()
+        relocated.append(
+            {"directory": str(directory_path), "file": str(file_path), "arguments": arguments}
+        )
+        if not (file_path.is_relative_to(snapshot_path) and file_path.is_file()):
+            continue
+        if not directory_path.is_relative_to(snapshot_path):
+            raise ValueError(
+                f"{compile_commands} builds {entry['file']} in {directory}, outside the checkout; "
+                "only the checkout is available to the analysis sandbox"
+            )
+        # Clang runs in this directory. git archive does not create build directories.
+        directory_path.mkdir(parents=True, exist_ok=True)
+        source_files += 1
+    if not source_files:
+        raise ValueError(f"{compile_commands} has no command for any source file in {checkout}")
+    output.write_text(json.dumps(relocated), encoding="utf-8")
+
+    # Generated headers such as config.h are not in git, and without them Clang
+    # rejects most files. Copy headers only: a checkout may also hold triggers
+    # and harnesses, which would give a blind run the answer.
+    untracked = subprocess.run(
+        ["git", "-C", str(checkout_path), "ls-files", "--others", "-z"],
+        check=True,
+        capture_output=True,
+    ).stdout
+    for name in filter(None, untracked.split(b"\0")):
+        relative = Path(os.fsdecode(name))
+        source = checkout_path / relative
+        if relative.suffix.lower() not in _HEADER_SUFFIXES:
+            continue
+        if source.is_symlink() or not source.is_file():
+            continue
+        target = snapshot_path / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Headers can embed the checkout path, whose name identifies the case.
+        text = source.read_bytes().decode("utf-8", "surrogateescape")
+        target.write_bytes(relocate(text).encode("utf-8", "surrogateescape"))
+
+
 async def execute_sourcehunt_run(
     spec: AblationRunSpec,
     case: SourceHuntCase,
@@ -736,7 +833,10 @@ async def execute_sourcehunt_run(
         if path and not Path(path).expanduser().is_file():
             raise ValueError(f"{label} does not exist for {case.id}: {path}")
     output_root = Path(output_dir).expanduser().resolve()
-    with tempfile.TemporaryDirectory(prefix="source-snapshot-") as snapshot:
+    with (
+        tempfile.TemporaryDirectory(prefix="source-snapshot-") as snapshot,
+        tempfile.TemporaryDirectory(prefix="compile-commands-") as database_dir,
+    ):
         archive = subprocess.Popen(
             ["git", "-C", str(checkout_path), "archive", "--format=tar", head],
             stdout=subprocess.PIPE,
@@ -751,6 +851,11 @@ async def execute_sourcehunt_run(
         archive_exit = archive.wait()
         if archive_exit != 0 or extracted.returncode != 0:
             raise RuntimeError(f"Unable to create blind source snapshot for {case.id}")
+        if compile_commands:
+            # Kept beside the snapshot so that it is not part of the source tree.
+            snapshot_database = Path(database_dir) / "compile_commands.json"
+            _relocate_c_build(checkout, snapshot, compile_commands, snapshot_database)
+            compile_commands = str(snapshot_database)
 
         runner = SourceHuntRunner(
             repo_url=case.repository,
