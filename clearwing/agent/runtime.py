@@ -134,6 +134,14 @@ class _PendingToolResume:
     tool_args: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass(slots=True)
+class _RunUsage:
+    """What one run has used of its AgentLimits, kept while it waits for approval."""
+
+    steps: int = 0
+    tool_calls: int = 0
+
+
 class NativeAgentGraph:
     def __init__(
         self,
@@ -175,6 +183,7 @@ class NativeAgentGraph:
         self.on_text_delta: Callable[[str], None] | None = None
         self._state: dict[str, dict[str, Any]] = {}
         self._pending: dict[str, _PendingToolResume | None] = {}
+        self._usage: dict[str, _RunUsage] = {}
 
         self.cost_tracker = (
             CostTracker() if enable_cost_tracker and capabilities.has("telemetry") else None
@@ -226,6 +235,9 @@ class NativeAgentGraph:
 
         state = self._get_or_create_state(thread_id)
         self._merge_input(state, input_data)
+        # Only new input starts a new run. A resume (above) continues the paused
+        # one, or a run that keeps asking for approval would never hit its limits.
+        self._usage[thread_id] = _RunUsage()
         async for event in self._arun_loop(thread_id):
             yield event
 
@@ -286,23 +298,22 @@ class NativeAgentGraph:
         limits = self.agent_limits
         max_steps = limits.max_steps if limits else None
         max_tool_calls = limits.max_tool_calls if limits else None
-        steps = 0
-        tool_calls_total = 0
+        usage = self._usage.setdefault(thread_id, _RunUsage())
         while True:
-            if max_steps is not None and steps >= max_steps:
+            if max_steps is not None and usage.steps >= max_steps:
                 logger.info("agent loop stopped: reached max_steps=%d", max_steps)
                 break
             assistant_event = await self._aassistant_step(state)
-            steps += 1
+            usage.steps += 1
             yield assistant_event
             last = state["messages"][-1]
             tool_calls = getattr(last, "tool_calls", []) or []
             if not tool_calls:
                 break
-            if max_tool_calls is not None and tool_calls_total >= max_tool_calls:
+            if max_tool_calls is not None and usage.tool_calls >= max_tool_calls:
                 logger.info("agent loop stopped: reached max_tool_calls=%d", max_tool_calls)
                 break
-            tool_calls_total += len(tool_calls)
+            usage.tool_calls += len(tool_calls)
             tool_events, paused = await self._arun_tool_calls(
                 state, tool_calls, resume_decision=Ellipsis
             )
