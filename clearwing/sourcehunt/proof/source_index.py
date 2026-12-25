@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..paths import resolve_repo_file
+from ..source_lines import split_source_lines
 from .models import Candidate, Fact
 
 _IDENTIFIER = re.compile(r"[A-Za-z_]\w*")
@@ -211,7 +212,7 @@ class SourceIndex:
             return None
         if hashlib.sha256(text.encode("utf-8")).hexdigest() != digest:
             return None
-        return text.splitlines()
+        return split_source_lines(text)
 
 
 def names_in(facts: Iterable[Fact]) -> set[str]:

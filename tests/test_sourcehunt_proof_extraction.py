@@ -15,6 +15,7 @@ from clearwing.sourcehunt.proof import (
     FactExtractor,
     ProofPreflightError,
     ProofStore,
+    SourceIndex,
     capture_snapshot,
 )
 from clearwing.sourcehunt.proof.extractors import CommandResult
@@ -282,6 +283,81 @@ def test_tree_sitter_callgraph_and_taint_are_normalized_as_facts(
         result.completeness.items["taint_paths"].status
         == CompletenessStatus.PARTIAL
     )
+
+
+_C_HANDLER = [
+    "#include <string.h>",
+    "",
+    "int decode(char *out) {",
+    "    char buf[64];",
+    "    read(0, buf, 64);",
+    "    memcpy(out, buf, 64);",
+    "    return 0;",
+    "}",
+]
+_PYTHON_HANDLER = [
+    "import os",
+    "",
+    "def decode():",
+    "    data = input()",
+    "    os.system(data)",
+]
+
+
+def _assert_lines_match_the_file(root: Path, name: str, lines: list[str], newline: str) -> None:
+    """Every extractor and the reader must place `decode` where `lines` does."""
+
+    source = root / name
+    source.write_bytes(newline.join([*lines, ""]).encode("utf-8"))
+    (root / "compile_commands.json").write_text(
+        json.dumps(
+            [{"directory": str(root), "file": str(source), "arguments": ["cc", "-c", str(source)]}]
+        )
+    )
+    facts = (
+        FactExtractor(root, "snapshot-1", command_runner=_FakeClangRunner(root, "{}"))
+        .extract()
+        .facts
+    )
+    sink = "memcpy" if name.endswith(".c") else "system"
+    source_line = next(n for n, text in enumerate(lines, 1) if "read(" in text or "input(" in text)
+    sink_line = next(n for n, text in enumerate(lines, 1) if f"{sink}(" in text)
+
+    function = next(fact for fact in facts if fact.kind == "function")
+    call = next(f for f in facts if f.kind == "call" and f.properties["callee"].endswith(sink))
+    function_range = next(fact for fact in facts if fact.kind == "function_range")
+    taint = next(fact for fact in facts if fact.kind == "taint_path")
+    assert function.location.line == 3
+    assert call.location.line == sink_line
+    assert (function_range.location.line, function_range.location.end_line) == (3, len(lines))
+    assert (taint.location.line, taint.location.end_line) == (source_line, sink_line)
+
+    index = SourceIndex(facts, root)
+    assert index.read_lines(name, 1, 99) == list(enumerate(lines, 1))
+
+
+@pytest.mark.parametrize(
+    ("name", "lines", "second_line"),
+    [
+        ("codec.c", _C_HANDLER, "\f"),
+        ("codec.c", _C_HANDLER, "\v"),
+        ("codec.c", _C_HANDLER, "/* \x1c \x1d \x1e \x85 \u2029 */"),
+        ("codec.c", _C_HANDLER, 'const char *separator = "\u2028";'),
+        ("app.py", _PYTHON_HANDLER, "\f"),
+        ("app.py", _PYTHON_HANDLER, 'separator = "\u2028"'),
+    ],
+)
+def test_only_newlines_advance_the_line_number(tmp_path, name, lines, second_line) -> None:
+    lines = [lines[0], second_line, *lines[2:]]
+    _assert_lines_match_the_file(tmp_path, name, lines, "\n")
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"], ids=["lf", "crlf", "cr"])
+@pytest.mark.parametrize(
+    ("name", "lines"), [("codec.c", _C_HANDLER), ("app.py", _PYTHON_HANDLER)], ids=["c", "python"]
+)
+def test_every_newline_style_gives_the_same_line_numbers(tmp_path, name, lines, newline) -> None:
+    _assert_lines_match_the_file(tmp_path, name, lines, newline)
 
 
 def test_snapshot_changes_when_dirty_content_changes(tmp_path) -> None:

@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 
+from ..source_lines import split_source_lines
 from .models import (
     CompletenessItem,
     CompletenessManifest,
@@ -835,7 +836,7 @@ class FactExtractor:
             producer_version="1",
             source_digest=digest,
         )
-        lines = source.splitlines()
+        lines = split_source_lines(source)
         facts = [
             Fact(
                 snapshot_id=self.snapshot_id,

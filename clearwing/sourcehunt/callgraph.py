@@ -27,6 +27,7 @@ from typing import Any
 
 from clearwing.core.events import EventBus
 from clearwing.sourcehunt.paths import resolve_repo_file
+from clearwing.sourcehunt.source_lines import lone_cr_to_lf
 
 logger = logging.getLogger(__name__)
 
@@ -361,7 +362,7 @@ class CallGraphBuilder:
     ) -> None:
         try:
             with open(abs_path, "rb") as f:
-                source = f.read()
+                source = lone_cr_to_lf(f.read())
         except OSError:
             return
         if len(source) > 2_000_000:  # skip huge files
