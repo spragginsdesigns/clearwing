@@ -15,6 +15,7 @@ from clearwing.sourcehunt.reveng_decompiler import (
     RevengSandbox,
     StaticAnalysisResult,
     format_static_summary,
+    run_ghidra_decompilation,
     validate_binary,
 )
 from clearwing.sourcehunt.reveng_reconstructor import (
@@ -149,6 +150,15 @@ class TestRevengSandbox:
         sandbox.spawn("/tmp/test.bin")
         sandbox.cleanup()
         mock_sandbox.stop.assert_called_once()
+
+    def test_ghidra_gets_an_existing_project_directory(self):
+        # analyzeHeadless aborts with "Directory not found" instead of creating it.
+        container = MagicMock()
+        run_ghidra_decompilation(container, "target")
+        command = container.exec.call_args.args[0]
+        assert command.startswith(
+            "mkdir -p /tmp/ghidra_project && analyzeHeadless /tmp/ghidra_project "
+        )
 
     def test_image_tag_deterministic(self):
         s1 = RevengSandbox()
