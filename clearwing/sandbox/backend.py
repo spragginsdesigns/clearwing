@@ -12,6 +12,7 @@ import json
 import os
 import platform
 import subprocess
+import sys
 import tempfile
 import threading
 from collections.abc import Callable, Mapping
@@ -573,6 +574,21 @@ RUN mkdir -p /scratch
 
         from .seccomp_profiles import get_seccomp_profile
 
+        # Container root has no capabilities, so it cannot open host files that
+        # belong to someone else (a 0700 clone or scratch dir). Rather than let
+        # root ignore permissions, run as the uid that owns those files.
+        mounts, env = config.mounts, config.env
+        user = self._host_user() if mounts else None
+        if user and any(target == "/workspace" for _, target, _ in mounts):
+            # This uid has no passwd entry, so HOME would be "/" and tools that
+            # need a cache directory (go build, npm, pip) would fail.
+            env = {"HOME": "/tmp", **env}
+        elif user:
+            # Writable hunts copy the source into the image's root-owned
+            # /workspace, so they stay root and use the image's own /scratch.
+            user = None
+            mounts = [mount for mount in mounts if mount[1] != "/scratch"]
+
         seccomp_json = json.dumps(get_seccomp_profile("hunter"))
         labels = {"managed-by": "clearwing", **self._extra_labels}
         return SandboxContainer(
@@ -580,14 +596,18 @@ RUN mkdir -p /scratch
                 image=environment_ref,
                 labels=labels,
                 network_mode="none",
-                mounts=config.mounts,
+                mounts=mounts,
+                user=user,
+                # "uid:gid" alone drops the caller's other groups, and with them
+                # any source file that is readable only through one of those.
+                group_add=os.getgroups() if user else [],
                 memory_mb=config.memory_mb,
                 cpu_shares=1024,
                 # The provider-neutral contract uses None for an unspecified
                 # limit. Docker's existing adapter represents that as 0.0.
                 cpus=0.0 if config.cpus is None else config.cpus,
                 timeout_seconds=config.timeout_seconds,
-                env=config.env,
+                env=env,
                 working_dir=config.working_dir,
                 pids_limit=config.pids_limit,
                 security_opt=[f"seccomp={seccomp_json}"],
@@ -596,6 +616,23 @@ RUN mkdir -p /scratch
                 runtime=self._enhanced_runtime if config.isolation == "enhanced" else None,
             )
         )
+
+    def _host_user(self) -> str | None:
+        """The ``uid:gid`` that owns this process's files inside a container.
+
+        None means container root already works: this process is root, or the
+        daemon maps container uids to other host uids (rootless Docker,
+        userns-remap, Docker Desktop's file sharing).
+        """
+        if sys.platform != "linux" or os.getuid() == 0:
+            return None
+        info = self._client().info()
+        for option in info.get("SecurityOptions") or []:
+            if option.startswith(("name=rootless", "name=userns")):
+                return None
+        if info.get("OperatingSystem") == "Docker Desktop":
+            return None
+        return f"{os.getuid()}:{os.getgid()}"
 
     def release_environment(self, environment_ref: str) -> None:
         self._client().images.remove(environment_ref, force=True)

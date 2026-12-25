@@ -22,6 +22,7 @@ Key failure modes these tests catch:
 
 from __future__ import annotations
 
+import os
 import platform
 import subprocess
 import tempfile
@@ -31,7 +32,11 @@ from pathlib import Path
 
 import pytest
 
-from clearwing.sandbox.backend import DockerSandboxBackend, SandboxEnvironmentSpec
+from clearwing.sandbox.backend import (
+    DockerSandboxBackend,
+    SandboxEnvironmentSpec,
+    SandboxRunConfig,
+)
 from clearwing.sandbox.builders import BuildSystemDetector
 from clearwing.sandbox.hunter_sandbox import HunterSandbox
 
@@ -452,6 +457,60 @@ class TestContainerSpawnAndExec:
                 assert "initial" in result.stdout.lower()
         finally:
             sb.cleanup(remove_image=True)
+
+    @pytest.mark.integration
+    @pytest.mark.timeout(120)
+    @pytest.mark.parametrize("writable_workspace", [False, True])
+    def test_scratch_files_can_be_written_and_made_executable(
+        self, c_repo: Path, writable_workspace: bool
+    ):
+        """Hunters drop scripts with write_file, then chmod and run them."""
+        sb = HunterSandbox(repo_path=str(c_repo))
+        container = sb.spawn(writable_workspace=writable_workspace)
+
+        try:
+            container.write_file("/scratch/run.sh", b"#!/bin/sh\necho ran > /scratch/out\n")
+            result = container.exec("chmod +x /scratch/run.sh && /scratch/run.sh")
+            assert result.exit_code == 0, result.stderr
+            assert container.read_file("/scratch/out") == b"ran\n"
+        finally:
+            sb.cleanup(remove_image=True)
+
+    @pytest.mark.integration
+    @pytest.mark.timeout(60)
+    def test_source_readable_only_through_a_supplementary_group(self, tmp_path: Path):
+        """A tree shared with one of the caller's groups stays readable."""
+        groups = set(os.getgroups()) - {os.getgid()}
+        if os.getuid() == 0 or not groups:
+            pytest.skip("needs a non-root user with a supplementary group")
+        image = "gcc:12-bookworm"
+        tree = tmp_path / "tree"
+        tree.mkdir(mode=0o750)
+        source = tree / "main.c"
+        source.write_text("int main;\n")
+        source.chmod(0o640)
+
+        def chown_tree(owner: str) -> None:
+            # Only root can give files away, so borrow root from a container.
+            subprocess.run(
+                ["docker", "run", "--rm", "-v", f"{tree}:/tree", image]
+                + ["chown", "-R", owner, "/tree"],
+                check=True,
+                timeout=30,
+            )
+
+        chown_tree(f"0:{groups.pop()}")
+        container = DockerSandboxBackend().create(
+            image, SandboxRunConfig(mounts=[(str(tree), "/workspace", "ro")])
+        )
+        try:
+            container.start()
+            result = container.exec("cat /workspace/main.c")
+            assert result.exit_code == 0, result.stderr
+            assert result.stdout == "int main;\n"
+        finally:
+            container.stop()
+            chown_tree(f"{os.getuid()}:{os.getgid()}")  # so pytest can delete it
 
     @pytest.mark.integration
     @pytest.mark.timeout(120)

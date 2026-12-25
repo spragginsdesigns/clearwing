@@ -21,6 +21,25 @@ sandbox.prepare_environment()
 instance = sandbox.spawn()
 ```
 
+On native Linux, the Docker backend runs a container that bind-mounts the
+source tree with the caller's uid and gid. Container root has every capability
+except `SYS_PTRACE` dropped, so without this it could not open a private (0700)
+clone or write to `/scratch`. Hunts with a writable workspace mount nothing from
+the host: they run as root on a copy of the source and use the image's own
+`/scratch`. Under rootless Docker, `userns-remap` and Docker Desktop, container
+uids are not host uids, so the container stays root there.
+
+Running as the caller has two effects inside read-only hunts: system directories
+such as `/usr` are not writable, and `gdb -p` can only attach to child processes
+when the host sets `kernel.yama.ptrace_scope=1`.
+
+It also gives code in the container your own access to the source tree. The
+container gets your supplementary groups too, so a file that only you or one of
+your groups can read, such as a 0600 `.env`, is readable by the target code. The
+mount is read-only, but that only stops writes to files: a process can still
+connect to a Unix socket or open a FIFO that lies inside the tree. Keep secrets
+and live sockets out of a tree before you hunt in it.
+
 Applications can inject a backend directly:
 
 ```python

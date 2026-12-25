@@ -49,6 +49,8 @@ class SandboxConfig:
     timeout_seconds: int = 300  # default per-exec timeout
     env: dict[str, str] = field(default_factory=dict)
     working_dir: str = "/workspace"
+    user: str | None = None  # "uid:gid"; None = the image's user (root)
+    group_add: list[int] = field(default_factory=list)  # supplementary gids
     name: str | None = None
     auto_remove: bool = True
     pids_limit: int = 512
@@ -132,6 +134,10 @@ class SandboxContainer:
             kwargs["runtime"] = self.config.runtime
         if self.config.cpus > 0:
             kwargs["nano_cpus"] = int(self.config.cpus * 1e9)
+        if self.config.user:
+            kwargs["user"] = self.config.user
+        if self.config.group_add:
+            kwargs["group_add"] = self.config.group_add
         if self.config.name:
             kwargs["name"] = self.config.name
         if self.config.labels:
@@ -273,6 +279,10 @@ class SandboxContainer:
         with tarfile.open(fileobj=buf, mode="w") as tar:
             info = tarfile.TarInfo(name=os.path.basename(container_path))
             info.size = len(content)
+            if self.config.user:
+                # tar entries default to root, which the container user could
+                # not chmod or overwrite.
+                info.uid, info.gid = map(int, self.config.user.split(":"))
             tar.addfile(info, io.BytesIO(content))
         buf.seek(0)
         target_dir = os.path.dirname(container_path) or "/"
