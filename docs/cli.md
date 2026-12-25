@@ -409,7 +409,21 @@ clearwing eval preprocessing              # A/B test preprocessing pipeline
 
 clearwing eval compare <file_a> <file_b>   # compare two eval results
   [--format table|json|markdown]
+
+clearwing eval sourcehunt-run ...          # run a planned legacy/proof campaign
+  [--base-url URL]                         # endpoint for both model tiers
+  [--local-base-url URL]                   # endpoint for the local tier only
+  [--frontier-base-url URL]                # endpoint for the frontier tier only
+
+clearwing eval sourcehunt-cutover          # decide the legacy-to-proof gate
+  --baseline baseline.json                 # from sourcehunt-baseline
+  --output cutover.json
+  [--markdown-output cutover.md]           # default: --output with .md
 ```
+
+`sourcehunt-cutover` exits 0 when every gate passes and 1 when a gate fails or
+the baseline cannot be used. The other `sourcehunt-*` evaluation commands and
+the full campaign are described in [eval_rollout.md](eval_rollout.md).
 
 Runs the sourcehunt pipeline under different configurations for the
 same (project, model, budget) triple. Compares: findings verified,
