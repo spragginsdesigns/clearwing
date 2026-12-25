@@ -194,6 +194,26 @@ Across sessions, this gives the interactive agent a memory of what's
 been found — ask "what did we learn about 10.0.0.5" and the loader
 pulls back the relevant subgraph.
 
+`GraphReasoner` ranks paths through that graph. `attack_paths(source, target)`
+returns the easiest paths first, and `blast_radius(source)` returns everything
+reachable with the easiest path to each entity. Ties are ordered by entity id.
+The agent asks through `query_knowledge_graph`: "attack paths from A to B",
+"blast radius of A".
+
+Each hop costs `1 + 9 * (1 - ease)`, and a lower cost is easier for an attacker:
+
+| Hop | `ease` |
+|---|---|
+| Known exploited (`known_exploited`, CISA KEV) | 1 |
+| Has a `cvss` or `epss` score | `max(cvss / 10, epss)` |
+| Weakness without a score (a `cvss` of 0.0 counts as missing) | 0.5 |
+| No weakness involved, such as host to port | 1 |
+
+Paths follow the direction of the relationships, so they are only as complete as
+the graph. The scanners record `cvss`. Nothing stores `epss` or
+`known_exploited` in the graph yet, and pivots between hosts have to be added as
+relationships.
+
 ## Tool organization
 
 After Phase 4b, the agent tool set lives in seven domain subdirs:
