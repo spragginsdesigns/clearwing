@@ -79,6 +79,7 @@ class AutoPatcher:
         evidence_level >= root_cause_explained
         severity in {critical, high}
         (severity is verified_severity if set, else the original severity)
+        verified, unless the caller passes require_verified=False
     """
 
     PATCH_GATE: EvidenceLevel = "root_cause_explained"
@@ -90,13 +91,15 @@ class AutoPatcher:
         *,
         eligible_severities: set[str] | None = None,
         patch_gate: EvidenceLevel | None = None,
+        require_verified: bool = True,
     ):
         self.llm = llm
         self.eligible_severities = eligible_severities or set(self._ELIGIBLE_SEVERITIES)
         self.patch_gate = patch_gate or self.PATCH_GATE
+        self.require_verified = require_verified
 
     def is_eligible(self, finding: Finding) -> bool:
-        if not finding.get("verified", False):
+        if self.require_verified and not finding.get("verified", False):
             return False
         sev = (finding.get("severity_verified") or finding.get("severity") or "").lower()
         if sev not in self.eligible_severities:

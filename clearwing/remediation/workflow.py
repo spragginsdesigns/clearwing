@@ -84,6 +84,7 @@ class RemediationWorkflow:
             remediator_llm,
             eligible_severities={item.lower() for item in self.policy.allowed_severities},
             patch_gate=cast(EvidenceLevel, self.policy.minimum_evidence),
+            require_verified=self.policy.require_verified,
         )
 
     async def run(
