@@ -87,6 +87,10 @@ Depths:
   30s per file) and enables auto-patch mode. Most expensive in both
   wall time and tokens.
 
+For a repository with C or C++ files, every depth except `quick` builds
+the sandbox image with clang added (libFuzzer needs it), which makes the
+image larger and the first build slower.
+
 ### Agent & prompt control (specs 001–002)
 
 ```bash
@@ -220,6 +224,46 @@ Enabled by default. Runs validated PoCs through 3 fresh containers
 flaky (50–90%), or unreliable (<50%). One hardening attempt for
 unreliable PoCs before archival. Race conditions (CWE-362 etc.)
 use a lowered 70% threshold with 100 runs.
+
+A fourth result, `not_replayed`, means the target could not be built or
+run at all, so no run says anything about the PoC. It is reported with
+the build error and is never counted as a reproduction.
+
+How a finding is replayed depends on what it carries:
+
+- A `reproducer` (saved when the crash came from fuzzing): the saved
+  harness is rebuilt with clang against the finding's file and run on
+  the saved input.
+- Otherwise the `poc` text: the finding's file is built as a program
+  and the text is piped to it on stdin. This needs a file with a
+  `main()`.
+
+Both builds try the finding's file alone first. If the linker reports
+functions defined in other files, the project's other C/C++ sources are
+compiled with the same sanitizers and linked in. The project's own build
+system is not run, so a file that needs generated headers or build
+flags is `not_replayed`.
+
+The same replay judges patches (`--auto-patch`, the patch oracle,
+`clearwing remediate --sandbox-validate`). Before any patch is judged,
+the crash must reproduce on the unpatched source; if it does not, the
+patch is not validated.
+
+#### The reproducer record
+
+In `findings.json` a reproducer is stored on the finding under
+`extra.reproducer`:
+
+| Key | Content |
+| --- | --- |
+| `harness_source` | The libFuzzer harness that reached the crash |
+| `target_file` | Repo-relative source file linked with the harness |
+| `input_b64` | The crashing input, base64 |
+| `sha256` | Checksum of the three values above |
+
+A reproducer whose checksum no longer matches is ignored. This happens
+when report redaction replaced secret-looking text inside the harness;
+such a finding can no longer be replayed from the report.
 
 ### Self-security (spec 013)
 
