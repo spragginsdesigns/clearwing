@@ -101,6 +101,13 @@ input for the next:
    patch gates rebuild that harness and rerun that input, so a crash
    in a library function can be replayed even though the file has no
    `main()` of its own.
+   Every one of these builds tries the target file alone first. When
+   the linker reports functions defined elsewhere, the project's other
+   C/C++ files are compiled with the same sanitizers into one static
+   library and the link is repeated with it, so only the files the
+   target needs are pulled in. This does not run the project's own
+   build: a file that needs generated headers or build-system macros
+   still fails to build and is reported as not replayed.
 4. **Tiered hunt** (`clearwing.sourcehunt.pool.HunterPool`) — files
    split into Tier A/B/C by priority. Budget allocated 70/25/5 with
    rollover. Tier C files get a narrower `build_propagation_auditor_tools(ctx)`

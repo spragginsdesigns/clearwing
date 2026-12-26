@@ -37,7 +37,8 @@ from typing import Any
 from clearwing.llm import AsyncLLMClient, BudgetExceeded
 from clearwing.sandbox.hunter_sandbox import HunterSandbox
 
-from .fuzz_build import fuzz_compile_command, harness_suffix
+from .fuzz_build import fuzz_compile_command, fuzz_object_flags, harness_suffix
+from .project_link import link_with_project
 from .reproducer import read_crash_input
 from .state import FileTarget
 
@@ -266,8 +267,12 @@ class HarnessGenerator:
             sandbox.write_file(harness_path, harness_source.encode("utf-8"))
 
             binary_path = f"/scratch/fuzz_{uuid.uuid4().hex[:6]}"
-            compile_result = sandbox.exec(
+            compile_result = link_with_project(
+                sandbox,
                 fuzz_compile_command(harness_path, [target_path], binary_path),
+                target_file=file_target.get("path", ""),
+                c_compiler="clang",
+                object_flags=fuzz_object_flags(),
                 timeout=self.config.compile_timeout_seconds,
             )
             if compile_result.exit_code != 0:

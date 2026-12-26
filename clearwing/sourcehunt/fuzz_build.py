@@ -16,6 +16,17 @@ from pathlib import PurePosixPath
 
 _LINKABLE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx"}
 _CXX_SUFFIXES = {".cc", ".cpp", ".cxx", ".hpp"}
+_SANITIZERS = "address,undefined"
+_CODE_FLAGS = ["-g", "-O1", "-fno-omit-frame-pointer"]
+
+
+def fuzz_object_flags() -> list[str]:
+    """Return the flags for a project file that is linked into a fuzz binary.
+
+    ``fuzzer-no-link`` adds the coverage counters libFuzzer steers by without
+    adding libFuzzer's own main(), which only the final link may bring in.
+    """
+    return [f"-fsanitize=fuzzer-no-link,{_SANITIZERS}", *_CODE_FLAGS]
 
 
 def harness_suffix(target_path: str) -> str:
@@ -51,10 +62,8 @@ def fuzz_compile_command(
     command = [
         # clang, because gcc has no -fsanitize=fuzzer.
         "clang++" if is_cxx else "clang",
-        "-fsanitize=fuzzer,address,undefined",
-        "-g",
-        "-O1",
-        "-fno-omit-frame-pointer",
+        f"-fsanitize=fuzzer,{_SANITIZERS}",
+        *_CODE_FLAGS,
         # Kernels with 32 bits of mmap randomness can load a position-independent
         # binary where clang 14's ASan wants its shadow memory. The binary then
         # segfaults at startup, which would be counted as a crash in the target.

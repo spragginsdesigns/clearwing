@@ -35,8 +35,9 @@ from typing import Any
 
 from clearwing.sandbox.backend import SandboxInstance
 
-from .fuzz_build import fuzz_compile_command, harness_suffix
+from .fuzz_build import fuzz_compile_command, fuzz_object_flags, harness_suffix
 from .paths import safe_repo_relative_path
+from .project_link import link_with_project
 from .reproducer import crash_input_of, reproducer_for
 from .state import Finding
 
@@ -261,8 +262,13 @@ class PocRunner:
             binary_path,
             source_path,
         ]
-        result = self.sandbox.exec(
+        # The file alone first; the rest of the project only if the link asks.
+        result = link_with_project(
+            self.sandbox,
             compile_cmd,
+            target_file=file_rel,
+            c_compiler="cc",
+            object_flags=[f"-fsanitize={san_flags}", *shlex.split(self.config.extra_cflags)],
             timeout=self.config.compile_timeout_seconds,
         )
         if result.exit_code != 0:
@@ -297,7 +303,14 @@ class PocRunner:
             # original file are still found there.
             extra_include_dirs=[os.path.dirname(original)],
         )
-        result = self.sandbox.exec(command, timeout=self.config.compile_timeout_seconds)
+        result = link_with_project(
+            self.sandbox,
+            command,
+            target_file=file_rel,
+            c_compiler="clang",
+            object_flags=fuzz_object_flags(),
+            timeout=self.config.compile_timeout_seconds,
+        )
         if result.exit_code != 0:
             return False, "", (result.stdout + result.stderr).strip()
         return True, binary_path, ""

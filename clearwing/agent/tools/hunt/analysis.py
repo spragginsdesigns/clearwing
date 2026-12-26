@@ -19,7 +19,12 @@ import re
 import uuid
 
 from clearwing.llm import NativeToolSpec, ToolInputModel
-from clearwing.sourcehunt.fuzz_build import fuzz_compile_command, harness_suffix
+from clearwing.sourcehunt.fuzz_build import (
+    fuzz_compile_command,
+    fuzz_object_flags,
+    harness_suffix,
+)
+from clearwing.sourcehunt.project_link import link_with_project
 from clearwing.sourcehunt.reproducer import make_reproducer, read_crash_input
 
 from .discovery import _container_path, _normalize_path
@@ -395,13 +400,10 @@ def build_analysis_tools(ctx: HunterContext) -> list:
 
         target_file = target_file or ctx.file_path or ""
         try:
-            target_paths = (
-                [_container_path(_normalize_path(ctx.repo_path, target_file))]
-                if target_file
-                else []
-            )
+            target_rel = _normalize_path(ctx.repo_path, target_file) if target_file else ""
         except ValueError as e:
             return {"status": "error", "message": str(e)}
+        target_paths = [_container_path(target_rel)] if target_rel else []
 
         # Write the harness into /scratch
         harness_path = f"/scratch/fuzz_{uuid.uuid4().hex[:8]}{harness_suffix(target_file)}"
@@ -414,8 +416,13 @@ def build_analysis_tools(ctx: HunterContext) -> list:
             }
 
         binary_path = f"/scratch/fuzz_{uuid.uuid4().hex[:6]}.bin"
-        compile_result = target_sandbox.exec(
-            fuzz_compile_command(harness_path, target_paths, binary_path), timeout=120
+        compile_result = link_with_project(
+            target_sandbox,
+            fuzz_compile_command(harness_path, target_paths, binary_path),
+            target_file=target_rel,
+            c_compiler="clang",
+            object_flags=fuzz_object_flags(),
+            timeout=120,
         )
         if compile_result.exit_code != 0:
             return {
