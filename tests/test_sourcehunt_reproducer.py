@@ -16,12 +16,15 @@ import pytest
 
 from clearwing.agent.tools.hunt import HunterContext, build_analysis_tools
 from clearwing.agent.tools.hunt.reporting import build_reporting_tools
+from clearwing.findings.types import Finding
+from clearwing.remediation.workflow import load_findings
 from clearwing.sandbox.container import ExecResult
 from clearwing.sourcehunt.poc_runner import (
     PocRunner,
     ReplayUnavailable,
     build_rerun_poc_callback,
 )
+from clearwing.sourcehunt.reporter import write_sourcehunt_report
 from clearwing.sourcehunt.reproducer import (
     crash_input_of,
     make_reproducer,
@@ -98,6 +101,43 @@ class TestReproducerRecord:
         finding = _finding()
         finding["reproducer"] = {**finding["reproducer"], "input_b64": "not base64!"}
         assert reproducer_for(finding) is None
+
+    def test_reproducer_survives_findings_json(self, tmp_path: Path):
+        """A report written to disk and loaded back still replays."""
+        finding = Finding(
+            id="f1",
+            file="src/record.c",
+            crash_evidence=ASAN,
+            extra={"reproducer": make_reproducer(HARNESS, "src/record.c", CRASH_INPUT)},
+        )
+        paths = write_sourcehunt_report(
+            str(tmp_path), "s1", "repo", [finding], [finding], {}, formats=["json"]
+        )
+        [reloaded] = load_findings(paths["json"])
+
+        assert "reproducer" not in reloaded  # on disk it is under "extra"
+        assert crash_input_of(reproducer_for(reloaded)) == CRASH_INPUT
+        assert reproducer_for(reloaded) == reproducer_for(finding)
+
+    def test_reproducer_altered_by_report_redaction_is_not_replayed(self, tmp_path: Path):
+        """Redaction rewrites a secret-looking literal; that is another harness."""
+        # Shaped like an AWS key id; built from pieces so no such literal is committed.
+        key_shaped = "AKIA" + "IOSFODNN7" + "EXAMPLE"
+        harness = HARNESS + f'static const char *key = "{key_shaped}";\n'
+        finding = Finding(
+            id="f1",
+            file="src/record.c",
+            crash_evidence=ASAN,
+            extra={"reproducer": make_reproducer(harness, "src/record.c", CRASH_INPUT)},
+        )
+        assert reproducer_for(finding) is not None
+        paths = write_sourcehunt_report(
+            str(tmp_path), "s1", "repo", [finding], [], {}, formats=["json"]
+        )
+        [reloaded] = load_findings(paths["json"])
+
+        assert reloaded["extra"]["reproducer"]["harness_source"] != harness
+        assert reproducer_for(reloaded) is None
 
     def test_finding_without_one(self):
         assert reproducer_for({"file": "src/record.c", "poc": "AAAA"}) is None
@@ -181,18 +221,20 @@ class TestSavingTheReproducer:
         assert ctx.reproducer["harness_source"] == HARNESS
         assert crash_input_of(ctx.reproducer) == CRASH_INPUT
 
-    def _record(self, ctx: HunterContext, file: str):
+    def _record(self, ctx: HunterContext, file: str, line: int = 9, crash_evidence: str = ASAN):
         tools = {t.name: t.handler for t in build_reporting_tools(ctx)}
-        tools["record_trace_step"](file=file, line=9, note="ENTRY/SINK: memcpy past the buffer")
-        tools["record_finding"](
+        tools["record_trace_step"](file=file, line=line, note="ENTRY/SINK: memcpy past the buffer")
+        already = len(ctx.findings)
+        result = tools["record_finding"](
             file=file,
-            line_number=9,
+            line_number=line,
             finding_type="memory_safety",
             severity="high",
             cwe="CWE-787",
-            description="memcpy overflow",
-            crash_evidence=ASAN,
+            description=f"memcpy overflow at line {line}",
+            crash_evidence=crash_evidence,
         )
+        assert len(ctx.findings) == already + 1, result
         return ctx.findings[-1]
 
     def test_record_finding_saves_the_observed_crash(self):
@@ -217,6 +259,29 @@ class TestSavingTheReproducer:
         ctx.reproducer = make_reproducer(HARNESS, "src/record.c", CRASH_INPUT)
         finding = self._record(ctx, "src/other.c")
         assert finding.get("reproducer") is None
+
+    def test_finding_without_crash_evidence_does_not_get_the_crash(self):
+        """A logic bug in the fuzzed file is not the crash the fuzzer saw."""
+        ctx = HunterContext(repo_path="/tmp/repo", sandbox=MagicMock(), agent_mode="deep")
+        ctx.reproducer = make_reproducer(HARNESS, "src/record.c", CRASH_INPUT)
+        finding = self._record(ctx, "src/record.c", crash_evidence="")
+        assert finding.get("reproducer") is None
+
+    def test_one_crash_is_saved_on_one_finding(self):
+        ctx = HunterContext(repo_path="/tmp/repo", sandbox=MagicMock(), agent_mode="deep")
+        ctx.reproducer = make_reproducer(HARNESS, "src/record.c", CRASH_INPUT)
+        first = self._record(ctx, "src/record.c", line=9)
+        second = self._record(ctx, "src/record.c", line=80)
+        assert reproducer_for(first) == ctx.reproducer
+        assert second.get("reproducer") is None
+
+    def test_a_new_crash_is_saved_on_the_next_finding(self):
+        ctx = HunterContext(repo_path="/tmp/repo", sandbox=MagicMock(), agent_mode="deep")
+        ctx.reproducer = make_reproducer(HARNESS, "src/record.c", CRASH_INPUT)
+        self._record(ctx, "src/record.c", line=9)
+        ctx.reproducer = make_reproducer(HARNESS, "src/record.c", b"another input")
+        second = self._record(ctx, "src/record.c", line=80)
+        assert crash_input_of(reproducer_for(second)) == b"another input"
 
 
 # --- Real containers --------------------------------------------------------
@@ -263,7 +328,7 @@ BAD_PATCH = PATCH_HEAD + "+    memcpy(record, data, size > 16 ? 16 : size);\n" +
 @pytest.mark.integration
 @pytest.mark.timeout(600)
 @pytest.mark.skipif(not _docker_available(), reason="Docker daemon not available")
-def test_fuzzed_library_crash_is_recorded_and_replayed(tmp_path: Path):
+def test_fuzzed_library_crash_is_recorded_and_replayed(tmp_path: Path, tmp_path_factory):
     import asyncio
 
     from clearwing.sourcehunt.runner import SourceHuntRunner
@@ -326,6 +391,16 @@ def test_fuzzed_library_crash_is_recorded_and_replayed(tmp_path: Path):
         bare = {"id": "bare", "file": "src/record.c", "crash_evidence": finding["crash_evidence"]}
         with pytest.raises(ReplayUnavailable):
             build_rerun_poc_callback(patch_sandbox)(patch_sandbox, bare, GOOD_PATCH)
+
+        # 5. Written to findings.json and loaded back, it is still replayable.
+        report_dir = tmp_path_factory.mktemp("report")
+        paths = write_sourcehunt_report(
+            str(report_dir), "s1", "repo", [finding], [], {}, formats=["json"]
+        )
+        [reloaded] = load_findings(paths["json"])
+        replay_reloaded = build_rerun_poc_callback(patch_sandbox)
+        assert replay_reloaded(patch_sandbox, reloaded, GOOD_PATCH) is False
+        assert replay_reloaded(patch_sandbox, reloaded, BAD_PATCH) is True
     finally:
         hunter_sandbox.stop()
         patch_sandbox.stop()
