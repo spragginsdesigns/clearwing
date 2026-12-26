@@ -1,7 +1,7 @@
 """The one compile line for libFuzzer harnesses.
 
-Used by the harness generator and by the hunter's ``fuzz_harness`` tool, so the
-two cannot drift apart.
+Used by the harness generator, the hunter's ``fuzz_harness`` tool, the PoC
+runner and the proof flow's template harness, so they cannot drift apart.
 
 The rule both follow: the target source file is always compiled and linked next
 to the harness, and the harness only declares the target function or includes
@@ -18,6 +18,19 @@ _LINKABLE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx"}
 _CXX_SUFFIXES = {".cc", ".cpp", ".cxx", ".hpp"}
 _SANITIZERS = "address,undefined"
 _CODE_FLAGS = ["-g", "-O1", "-fno-omit-frame-pointer"]
+
+
+def fuzz_binary_flags() -> list[str]:
+    """Return the flags every libFuzzer binary is built with."""
+    return [
+        f"-fsanitize=fuzzer,{_SANITIZERS}",
+        *_CODE_FLAGS,
+        # Kernels with 32 bits of mmap randomness can load a position-independent
+        # binary where clang 14's ASan wants its shadow memory. The binary then
+        # segfaults at startup: a crash that is not in the target, or a real
+        # crash that goes unreported.
+        "-no-pie",
+    ]
 
 
 def fuzz_object_flags() -> list[str]:
@@ -59,16 +72,8 @@ def fuzz_compile_command(
             sources.append(target)
 
     is_cxx = any(PurePosixPath(source).suffix in _CXX_SUFFIXES for source in sources)
-    command = [
-        # clang, because gcc has no -fsanitize=fuzzer.
-        "clang++" if is_cxx else "clang",
-        f"-fsanitize=fuzzer,{_SANITIZERS}",
-        *_CODE_FLAGS,
-        # Kernels with 32 bits of mmap randomness can load a position-independent
-        # binary where clang 14's ASan wants its shadow memory. The binary then
-        # segfaults at startup, which would be counted as a crash in the target.
-        "-no-pie",
-    ]
+    # clang, because gcc has no -fsanitize=fuzzer.
+    command = ["clang++" if is_cxx else "clang", *fuzz_binary_flags()]
     for directory in include_dirs:
         command += ["-I", directory]
     return [*command, *sources, "-o", binary_path]

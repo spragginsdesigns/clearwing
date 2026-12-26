@@ -11,6 +11,7 @@ from typing import Literal, cast
 from pydantic import Field, model_validator
 
 from clearwing.agent.tools.hunt.analysis import _default_libfuzzer_template
+from clearwing.sourcehunt.fuzz_build import fuzz_binary_flags
 
 from .extractors import CommandRunner, ProofPreflightError
 from .models import Candidate, Evidence, Obligation, Provenance, StrictModel
@@ -265,14 +266,8 @@ class TemplateHarnessBackend:
                 "signature": spec.signature,
             },
         )
-        command = [
-            "clang",
-            "-fsanitize=fuzzer,address,undefined",
-            "-fno-omit-frame-pointer",
-            "-g",
-            "-O1",
-            harness_path,
-        ]
+        # The same flags as every other fuzz binary in sourcehunt.
+        command = ["clang", *fuzz_binary_flags(), harness_path]
         for directory in spec.include_dirs:
             command.extend(["-I", self.runner.map_path((repo_root / directory).resolve())])
         command.extend(
