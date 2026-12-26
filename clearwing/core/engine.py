@@ -160,6 +160,29 @@ class CoreEngine:
         )
 
         for vuln in self.scan_result.vulnerabilities:
+            cve = vuln.get("cve", "")
+            if cve not in rce_exploiter.EXPLOITS:
+                continue
+
+            # This stage runs without asking anyone. A scanner row that matched
+            # on the service name alone says nothing about this target, so it
+            # is not grounds to fire an exploit at it.
+            if vuln.get("version_matched") is not True:
+                self.scan_result.exploits.append(
+                    {
+                        "success": False,
+                        "status": "skipped",
+                        "cve": cve,
+                        "exploit_name": rce_exploiter.EXPLOITS[cve]["name"],
+                        "reason": (
+                            f"skipped: the scanner listed {cve} for port {vuln.get('port')} "
+                            "from the service name alone and did not confirm an affected "
+                            "version, so the exploit was not run"
+                        ),
+                    }
+                )
+                continue
+
             exploit_result = await rce_exploiter.exploit(target, vuln)
             if exploit_result["success"]:
                 self.scan_result.exploits.append(exploit_result)

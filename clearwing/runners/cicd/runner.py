@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from clearwing.agent.graph import create_agent
+from clearwing.exploitation.exploit_findings import confirmed_exploit_findings
 from clearwing.observability.telemetry import CostTracker, RunCost
 
 from .sarif import SARIFGenerator
@@ -234,15 +235,9 @@ class CICDRunner:
             }
             findings.append(finding)
 
-        for exploit in exploit_results:
-            if exploit.get("success"):
-                finding = {
-                    "description": f"Exploitable: {exploit.get('vulnerability', 'unknown')}",
-                    "severity": "critical",
-                    "cve": exploit.get("cve"),
-                    "details": exploit.get("details", "Exploitation was successful"),
-                }
-                findings.append(finding)
+        for finding in confirmed_exploit_findings(exploit_results):
+            finding["details"] = finding["evidence"]
+            findings.append(finding)
 
         return findings
 

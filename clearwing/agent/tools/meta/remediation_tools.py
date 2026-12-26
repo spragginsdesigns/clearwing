@@ -64,7 +64,7 @@ async def verify_remediation(
     return {
         "status": "unverified",
         "verified": False,
-        "message": (
+        "reason": (
             f"Unverified: the patch was reported as applied to {target}, but no re-test of "
             f"'{exploit_name}' was run. Re-run the exploit to confirm it no longer works."
         ),
