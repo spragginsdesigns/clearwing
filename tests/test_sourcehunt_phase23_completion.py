@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from clearwing.sourcehunt.fuzz_build import fuzz_binary_flags
 from clearwing.sourcehunt.proof import (
     Action,
     ActionScheduler,
@@ -447,6 +448,9 @@ def test_proof_flow_reuses_a_sandboxed_libfuzzer_template(tmp_path) -> None:
     assert len(evidence_ids) == 2
     assert any(path.endswith(".c") for path in runner.writes)
     assert runner.commands[0][0] == "clang"
+    # Without -no-pie the binary can die at startup and a real crash is not counted.
+    assert "-no-pie" in runner.commands[0]
+    assert runner.commands[0][1 : 1 + len(fuzz_binary_flags())] == fuzz_binary_flags()
     kinds = {evidence.kind for evidence in store.latest(Evidence).values()}
     assert {"harness_build", "sanitizer_crash"} <= kinds
 
