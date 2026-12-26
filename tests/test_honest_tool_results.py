@@ -11,15 +11,21 @@ import base64
 import re
 import time
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock, MagicMock
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import yaml
 from aiohttp import web
 
 from clearwing.agent.operator import OperatorAgent, OperatorConfig
 from clearwing.agent.tools.meta.remediation_tools import verify_remediation
 from clearwing.agent.tools.meta.wargame_tools import start_wargame_simulation
+from clearwing.core.config import ScanConfig
+from clearwing.core.engine import CoreEngine, ScanResult
 from clearwing.exploitation.exploiters import PasswordCracker, PrivilegeEscalator, RCEExploiter
+from clearwing.reporting import ReportGenerator
+from clearwing.runners.cicd.runner import CICDRunner
 from clearwing.scanning import VulnerabilityScanner
 
 STRUTS = {"cve": "CVE-2017-5638"}
@@ -134,6 +140,16 @@ class TestProftpdNeedsFinalReply:
             result = await RCEExploiter().exploit("127.0.0.1", {**PROFTPD, "port": port})
         assert result["success"] is True
         assert "250 Copy successful" in result["evidence"]
+        assert "/tmp/passwd" in result["side_effects"]
+
+    @pytest.mark.asyncio
+    async def test_other_code_inside_a_multi_line_refusal_is_not_success(self):
+        refusal = b"550-Copy refused\r\n250 this line is part of the refusal\r\n550 Denied\r\n"
+        replies = [b"350 File or directory exists\r\n", refusal]
+        async with line_server(b"220-Welcome\r\n220 ProFTPD\r\n", replies) as port:
+            result = await RCEExploiter().exploit("127.0.0.1", {**PROFTPD, "port": port})
+        assert result["success"] is False
+        assert "550 Denied" in result["reason"]
 
 
 class TestUnimplementedExploitsSayNotImplemented:
@@ -167,7 +183,7 @@ class TestHttpBasicCracker:
             result = await PasswordCracker().crack("127.0.0.1", port, "HTTP", "admin")
         assert result["success"] is False
         assert "password" not in result
-        assert "basic auth" in result["message"]
+        assert "basic auth" in result["reason"]
 
     @pytest.mark.asyncio
     async def test_real_basic_auth_password_is_found(self):
@@ -193,11 +209,68 @@ class TestHttpBasicCracker:
             result = await PasswordCracker().crack("127.0.0.1", port, "HTTP", "admin")
         assert result["success"] is False
 
+    @pytest.mark.asyncio
+    async def test_site_accepting_any_credentials_is_not_cracked(self):
+        async def accepts_anything(request):
+            if "Authorization" in request.headers:
+                return web.Response(text="hello")
+            return web.Response(status=401, headers={"WWW-Authenticate": 'Basic realm="test"'})
+
+        async with http_server(accepts_anything) as port:
+            result = await PasswordCracker().crack("127.0.0.1", port, "HTTP", "admin")
+        assert result["success"] is False
+        assert "password" not in result
+        assert "random password" in result["reason"]
+
+    @pytest.mark.asyncio
+    async def test_bearer_site_is_not_tried(self):
+        async def bearer_site(request):
+            if request.path == "/login":
+                return web.Response(text="please sign in")
+            if "Authorization" in request.headers:
+                raise web.HTTPFound("/login")
+            return web.Response(status=401, headers={"WWW-Authenticate": "Bearer"})
+
+        async with http_server(bearer_site) as port:
+            result = await PasswordCracker().crack("127.0.0.1", port, "HTTP", "admin")
+        assert result["success"] is False
+        assert "basic auth" in result["reason"]
+
+    @pytest.mark.asyncio
+    async def test_redirect_to_a_login_page_is_not_a_password(self):
+        async def redirects_attempts(request):
+            if request.path == "/login":
+                return web.Response(text="please sign in")
+            if "Authorization" in request.headers:
+                raise web.HTTPFound("/login")
+            return web.Response(status=401, headers={"WWW-Authenticate": 'Basic realm="test"'})
+
+        async with http_server(redirects_attempts) as port:
+            result = await PasswordCracker().crack("127.0.0.1", port, "HTTP", "admin")
+        assert result["success"] is False
+
 
 class TestTelnetCracker:
     @pytest.mark.asyncio
     async def test_empty_reply_is_not_a_login(self):
         async with line_server(b"login: ", [b"Password: "]) as port:
+            result = await PasswordCracker().crack("127.0.0.1", port, "TELNET", "admin", ["guess"])
+        assert result["success"] is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "reply",
+        [b"\r\n", b"Access denied\r\n", b"Login failed\r\n", b"password: "],
+    )
+    async def test_reply_without_a_shell_is_not_a_login(self, reply):
+        async with line_server(b"login: ", [b"Password: ", reply]) as port:
+            result = await PasswordCracker().crack("127.0.0.1", port, "TELNET", "admin", ["guess"])
+        assert result["success"] is False
+
+    @pytest.mark.asyncio
+    async def test_failure_text_before_a_new_prompt_is_not_a_login(self):
+        reply = b"Login incorrect\r\nhost login: "
+        async with line_server(b"login: ", [b"Password: ", reply]) as port:
             result = await PasswordCracker().crack("127.0.0.1", port, "TELNET", "admin", ["guess"])
         assert result["success"] is False
 
@@ -255,6 +328,23 @@ class TestVulnerabilityScannerLocalDb:
         user_enum = [v for v in vulns if v["cve"] == "CVE-2018-15473"]
         assert user_enum[0]["version_matched"] is False
 
+    @pytest.mark.asyncio
+    async def test_version_that_is_not_a_string_does_not_abort_the_scan(self, scanner):
+        vulns = await scanner.scan("127.0.0.1", [{"port": 22, "service": "SSH", "version": 7.4}])
+        user_enum = [v for v in vulns if v["cve"] == "CVE-2018-15473"]
+        assert user_enum[0]["version_matched"] is False
+
+    @pytest.mark.asyncio
+    async def test_nvd_rows_are_kept_for_every_port(self, scanner):
+        async def one_nvd_row(service):
+            return [{"cve": "CVE-2099-0001", "description": "from NVD", "cvss": 5.0}]
+
+        scanner._query_nvd = one_nvd_row
+        services = [{"port": 80, "service": "HTTP"}, {"port": 8000, "service": "HTTP"}]
+        vulns = await scanner.scan("127.0.0.1", services)
+        nvd_rows = [v for v in vulns if v["cve"] == "CVE-2099-0001"]
+        assert [v["port"] for v in nvd_rows] == [80, 8000]
+
     def test_cve_descriptions_name_the_right_software(self, scanner):
         descriptions = {
             entry["cve"]: entry["description"]
@@ -276,6 +366,7 @@ class TestMetaToolsDoNotClaimWork:
         )
         assert result["verified"] is False
         assert result["status"] == "unverified"
+        assert "no re-test" in result["reason"]
 
     @pytest.mark.asyncio
     async def test_wargame_reports_not_implemented(self):
@@ -314,3 +405,122 @@ class TestOperatorFindingsNeedEvidence:
         assert "CVE-2017-5638" in findings[0]["description"]
         assert "?" not in findings[0]["description"]
         assert findings[0]["evidence"] == "response contained 123"
+
+    def test_evidence_must_be_text(self):
+        assert self._findings([{"success": True, "cve": "CVE-2017-5638", "evidence": True}]) == []
+        assert self._findings([{"success": True, "cve": "CVE-2017-5638", "evidence": "  "}]) == []
+
+
+class TestCicdRunnerFindingsNeedEvidence:
+    def _findings(self, exploit_results):
+        return CICDRunner(target="127.0.0.1")._collect_findings([], exploit_results)
+
+    def test_success_without_evidence_is_not_a_finding(self):
+        assert self._findings([{"success": True}]) == []
+
+    def test_confirmed_exploit_is_named_and_carries_its_evidence(self):
+        confirmed = {
+            "success": True,
+            "cve": "CVE-2017-5638",
+            "exploit_name": "Apache Struts RCE",
+            "evidence": "response contained 123",
+        }
+        findings = self._findings([confirmed])
+        assert len(findings) == 1
+        assert findings[0]["severity"] == "critical"
+        assert findings[0]["description"] == "Exploited: Apache Struts RCE (CVE-2017-5638)"
+        assert findings[0]["cve"] == "CVE-2017-5638"
+        assert findings[0]["details"] == "response contained 123"
+
+
+class TestReportsShowReasonAndEvidence:
+    @pytest.fixture
+    def scan_result(self):
+        result = ScanResult(target="127.0.0.1")
+        result.exploits = [
+            {
+                "success": True,
+                "cve": "CVE-2017-5638",
+                "exploit_name": "Apache Struts RCE",
+                "message": "Struts exploit successful",
+                "evidence": "the response contained 123456",
+            },
+            {
+                "success": False,
+                "cve": "CVE-2015-3306",
+                "exploit_name": "ProFTPD mod_copy",
+                "status": "skipped",
+                "reason": "skipped because only the service name matched",
+            },
+        ]
+        return result
+
+    @pytest.mark.parametrize("report_format", ["text", "html", "markdown"])
+    def test_report_prints_reason_and_evidence(self, scan_result, report_format):
+        report = ReportGenerator().generate(scan_result, report_format)
+        assert "skipped because only the service name matched" in report
+        assert "the response contained 123456" in report
+
+    def test_text_report_labels_a_skipped_exploit(self, scan_result):
+        report = ReportGenerator().generate(scan_result, "text")
+        assert "[SKIPPED] ProFTPD mod_copy" in report
+
+
+class TestEngineOnlyFiresExploitsOnVersionMatches:
+    async def _run_exploit_stage(self, vulnerabilities):
+        """Run CoreEngine._exploit with a stand-in exploiter and return what it was asked."""
+        attempted = []
+
+        class RecordingExploiter:
+            EXPLOITS = RCEExploiter.EXPLOITS
+
+            async def exploit(self, target, vulnerability):
+                attempted.append(vulnerability["cve"])
+                return {
+                    "success": True,
+                    "cve": vulnerability["cve"],
+                    "exploit_name": "stand-in",
+                    "evidence": "stand-in evidence",
+                }
+
+        engine = CoreEngine()
+        engine.scan_result = ScanResult(target="127.0.0.1")
+        engine.scan_result.vulnerabilities = vulnerabilities
+        with patch("clearwing.core.engine.RCEExploiter", RecordingExploiter):
+            await engine._exploit("127.0.0.1", ScanConfig(target="127.0.0.1"))
+        return attempted, engine.scan_result.exploits
+
+    @pytest.mark.asyncio
+    async def test_name_only_match_is_skipped_and_recorded(self):
+        name_only = {"cve": "CVE-2015-3306", "port": 21, "service": "FTP", "version_matched": False}
+        attempted, exploits = await self._run_exploit_stage([name_only])
+        assert attempted == []
+        assert len(exploits) == 1
+        assert exploits[0]["success"] is False
+        assert exploits[0]["status"] == "skipped"
+        assert exploits[0]["cve"] == "CVE-2015-3306"
+        assert "version" in exploits[0]["reason"]
+
+    @pytest.mark.asyncio
+    async def test_version_match_is_exploited(self):
+        matched = {"cve": "CVE-2015-3306", "port": 21, "service": "FTP", "version_matched": True}
+        attempted, exploits = await self._run_exploit_stage([matched])
+        assert attempted == ["CVE-2015-3306"]
+        assert exploits[0]["success"] is True
+
+    @pytest.mark.asyncio
+    async def test_cve_without_an_exploit_is_not_recorded(self):
+        no_exploit = {"cve": "CVE-2018-15473", "port": 22, "version_matched": True}
+        attempted, exploits = await self._run_exploit_stage([no_exploit])
+        assert attempted == []
+        assert exploits == []
+
+
+def test_bundled_exploit_definitions_file_mod_copy_under_its_own_cve():
+    import clearwing.core
+
+    path = Path(clearwing.core.__file__).parent / "config_data" / "exploits.yaml"
+    definitions = yaml.safe_load(path.read_text(encoding="utf-8"))["exploits"]
+    cves = [definition["cve"] for definition in definitions.values()]
+    assert "CVE-2015-3306" in cves
+    assert "CVE-2012-1823" not in cves

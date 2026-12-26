@@ -128,11 +128,18 @@ class ReportGenerator:
         lines.append("-" * 70)
         if scan_result.exploits:
             for exploit in scan_result.exploits:
-                status = "SUCCESS" if exploit.get("success") else "FAILED"
+                if exploit.get("success"):
+                    status = "SUCCESS"
+                elif exploit.get("status") == "skipped":
+                    status = "SKIPPED"
+                else:
+                    status = "FAILED"
                 lines.append(
                     f"  [{status}] {exploit.get('exploit_name', 'N/A')} ({exploit.get('cve', 'N/A')})"
                 )
-                lines.append(f"    Message: {exploit.get('message', exploit.get('error', 'N/A'))}")
+                lines.append(f"    Message: {_exploit_message(exploit)}")
+                if exploit.get("evidence"):
+                    lines.append(f"    Evidence: {exploit['evidence']}")
         else:
             lines.append("  No exploits attempted")
         lines.append("")
@@ -231,7 +238,7 @@ class ReportGenerator:
     
     <h2>Exploits</h2>
     <table>
-        <tr><th>Exploit</th><th>CVE</th><th>Status</th><th>Message</th></tr>
+        <tr><th>Exploit</th><th>CVE</th><th>Status</th><th>Message</th><th>Evidence</th></tr>
 """
         for exploit in scan_result.exploits:
             status_class = "success" if exploit.get("success") else "error"
@@ -240,7 +247,8 @@ class ReportGenerator:
                 f"<td>{html_escape(str(exploit.get('exploit_name', 'N/A')))}</td>"
                 f"<td>{html_escape(str(exploit.get('cve', 'N/A')))}</td>"
                 f"<td class='{status_class}'>{html_escape(str(exploit.get('success', False)))}</td>"
-                f"<td>{html_escape(str(exploit.get('message', exploit.get('error', 'N/A'))))}</td>"
+                f"<td>{html_escape(_exploit_message(exploit))}</td>"
+                f"<td>{html_escape(str(exploit.get('evidence', '')))}</td>"
                 "</tr>\n"
             )
 
@@ -285,18 +293,31 @@ class ReportGenerator:
             )
 
         md += "\n## Exploits\n\n"
-        md += "| Exploit | CVE | Success | Message |\n"
-        md += "|---------|-----|---------|----------|\n"
+        md += "| Exploit | CVE | Success | Message | Evidence |\n"
+        md += "|---------|-----|---------|---------|----------|\n"
 
         for exploit in scan_result.exploits:
             md += (
                 f"| {markdown_table_cell(exploit.get('exploit_name', 'N/A'))} "
                 f"| {markdown_table_cell(exploit.get('cve', 'N/A'))} "
                 f"| {markdown_table_cell(exploit.get('success', False))} "
-                f"| {markdown_table_cell(exploit.get('message', exploit.get('error', 'N/A')))} |\n"
+                f"| {markdown_table_cell(_exploit_message(exploit))} "
+                f"| {markdown_table_cell(exploit.get('evidence', ''))} |\n"
             )
 
         return md
+
+
+def _exploit_message(exploit: dict[str, Any]) -> str:
+    """Pick the text that explains an exploit result.
+
+    Successes carry "message", results that did not succeed carry "reason",
+    and crashes carry "error".
+    """
+    for key in ("message", "reason", "error"):
+        if exploit.get(key):
+            return str(exploit[key])
+    return "N/A"
 
 
 def _format_service_label(service: str, version: Any) -> str:
