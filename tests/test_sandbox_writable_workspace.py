@@ -182,6 +182,7 @@ class TestSourceHuntSandboxCpuWiring:
         cls.assert_called_once_with(
             repo_path="/tmp/repo",
             languages=["c"],
+            extra_features=["toolchain.clang"],
             deep_agent_mode=True,
             default_cpus=1.5,
             default_memory_mb=4096,

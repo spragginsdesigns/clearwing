@@ -4,9 +4,10 @@ For each rank-4+ file tagged as a parser / decoder / fuzzable, the generator:
 
     1. Asks an LLM to produce a libFuzzer-style harness that calls the
        file's main entry point with a (data, size) buffer.
-    2. Compiles the harness inside the HunterSandbox with ASan + libFuzzer.
+    2. Compiles the harness together with the target file inside the
+       HunterSandbox with ASan + UBSan + libFuzzer.
     3. Runs the harness in the background with a time budget.
-    4. On crash, captures the sanitizer report + minimized input.
+    4. On crash, captures the sanitizer report + the crashing input.
     5. Returns a SeededCrash record for each file that crashed.
 
 The Hunter agents for those files get a different system prompt that
@@ -36,6 +37,7 @@ from typing import Any
 from clearwing.llm import AsyncLLMClient, BudgetExceeded
 from clearwing.sandbox.hunter_sandbox import HunterSandbox
 
+from .fuzz_build import fuzz_compile_command, harness_suffix
 from .state import FileTarget
 
 logger = logging.getLogger(__name__)
@@ -64,6 +66,7 @@ class SeededCrash:
     file: str  # repo-relative path of the file being fuzzed
     target_function: str
     report: str  # parsed ASan/UBSan report
+    # The input libFuzzer saved for the crash; empty if it could not be read back.
     minimized_input: bytes = b""
     harness_source: str = ""
     crashed: bool = True
@@ -75,8 +78,13 @@ class HarnessGeneratorResult:
     seeded_crashes: list[SeededCrash] = field(default_factory=list)
     harnesses_generated: int = 0
     harnesses_crashed: int = 0
+    harnesses_failed_to_compile: int = 0
     total_duration_seconds: float = 0.0
     cost_usd: float = 0.0
+
+
+class HarnessCompileError(Exception):
+    """A generated harness did not build. The message is the compiler output."""
 
 
 # --- Harness-generator LLM prompt ------------------------------------------
@@ -84,7 +92,7 @@ class HarnessGeneratorResult:
 
 HARNESS_GEN_SYSTEM_PROMPT = """You are a security researcher writing a libFuzzer harness for a single C/C++ function so a fuzzer can find crashes.
 
-Given the file's source code and the target function signature, produce ONLY a complete C file that:
+Given the file's source code and the target function signature, produce ONLY a complete source file that:
 
 1. Includes <stdint.h> and whatever headers the target function needs from the project.
 2. Defines `int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size)`.
@@ -96,8 +104,10 @@ Requirements:
 - No network, no filesystem outside /tmp.
 - No infinite loops.
 - Under 80 lines.
+- The target file is compiled and linked next to your harness. Declare the target function yourself or include its header. Never `#include` the target .c/.cpp file: its symbols would be defined twice and the link would fail.
+- If the target file is C++, write the harness in C++ and define the entry point as `extern "C" int LLVMFuzzerTestOneInput(...)`.
 
-Return ONLY the C source code, no markdown fences, no prose."""
+Return ONLY the source code, no markdown fences, no prose."""
 
 
 # --- Generator --------------------------------------------------------------
@@ -170,6 +180,10 @@ class HarnessGenerator:
                     for pending in futures:
                         pending.cancel()
                     raise
+                except HarnessCompileError as e:
+                    result.harnesses_failed_to_compile += 1
+                    logger.warning("Harness for %s did not compile:\n%s", ft.get("path"), e)
+                    continue
                 except Exception as e:
                     logger.debug("Harness for %s failed: %s", ft.get("path"), e)
                     continue
@@ -182,9 +196,10 @@ class HarnessGenerator:
 
         result.total_duration_seconds = time.monotonic() - start
         logger.info(
-            "HarnessGenerator: %d harnesses generated, %d crashed",
+            "HarnessGenerator: %d harnesses generated, %d crashed, %d failed to compile",
             result.harnesses_generated,
             result.harnesses_crashed,
+            result.harnesses_failed_to_compile,
         )
         return result
 
@@ -212,7 +227,10 @@ class HarnessGenerator:
         file_target: FileTarget,
         repo_path: str,
     ) -> SeededCrash | None:
-        """Generate + compile + run a harness for one file."""
+        """Generate + compile + run a harness for one file.
+
+        Raises HarnessCompileError when the harness does not build.
+        """
         sandbox = self._spawn_sandbox()
         if sandbox is None:
             logger.debug("No sandbox for %s; skipping", file_target.get("path"))
@@ -242,47 +260,45 @@ class HarnessGenerator:
                 return None
 
             # 4. Write the harness into /scratch and compile it with libFuzzer
-            harness_filename = f"harness_{uuid.uuid4().hex[:6]}.c"
-            sandbox.write_file(f"/scratch/{harness_filename}", harness_source.encode("utf-8"))
+            target_path = f"/workspace/{file_target.get('path', '')}"
+            harness_path = f"/scratch/harness_{uuid.uuid4().hex[:6]}{harness_suffix(target_path)}"
+            sandbox.write_file(harness_path, harness_source.encode("utf-8"))
 
             binary_path = f"/scratch/fuzz_{uuid.uuid4().hex[:6]}"
-            compile_cmd = (
-                f"gcc -fsanitize=address,undefined,fuzzer -g -O1 "
-                f"-I /workspace -I /workspace/include "
-                f"/scratch/{harness_filename} "
-                f"-o {binary_path} 2>&1"
-            )
             compile_result = sandbox.exec(
-                ["sh", "-c", compile_cmd],
+                fuzz_compile_command(harness_path, [target_path], binary_path),
                 timeout=self.config.compile_timeout_seconds,
             )
             if compile_result.exit_code != 0:
-                logger.debug(
-                    "Compile failed for %s: %s",
-                    file_target.get("path"),
-                    compile_result.stdout[:500],
-                )
-                return None
+                compiler_output = compile_result.stdout + compile_result.stderr
+                raise HarnessCompileError("\n".join(compiler_output.splitlines()[:15])[:2000])
 
-            # 5. Run libFuzzer for the per-harness duration
+            # 5. Run libFuzzer for the per-harness duration. By default it saves
+            #    a crashing input in the working directory, which is read-only.
+            artifact_prefix = f"{binary_path}-"
             run_result = sandbox.exec(
                 [
                     "sh",
                     "-c",
-                    f"{binary_path} -max_total_time={self.config.per_harness_duration_seconds} 2>&1",
+                    f"{binary_path} -artifact_prefix={artifact_prefix} "
+                    f"-max_total_time={self.config.per_harness_duration_seconds} 2>&1",
                 ],
                 timeout=self.config.per_harness_duration_seconds + 10,
             )
 
             crashed = run_result.exit_code not in (0, 124)
             report = ""
+            crash_input = b""
             if crashed:
-                report = _parse_sanitizer_report(run_result.stdout or run_result.stderr)
+                output = run_result.stdout or run_result.stderr
+                report = _parse_sanitizer_report(output)
+                crash_input = _read_crash_input(sandbox, output, artifact_prefix)
 
             return SeededCrash(
                 file=file_target.get("path", ""),
                 target_function=target_function,
                 report=report,
+                minimized_input=crash_input,
                 harness_source=harness_source,
                 crashed=crashed,
                 duration_seconds=run_result.duration_seconds,
@@ -341,6 +357,10 @@ _C_FUNCTION_DEF = re.compile(
     re.MULTILINE,
 )
 
+# main() is not a library function. The keywords are here because
+# `if (...) {` has the same shape as a function definition to the regex.
+_NOT_A_TARGET = {"main", "if", "for", "while", "switch"}
+
 
 def _guess_target_function(source: str) -> str | None:
     """Pick the last non-static function defined in a C source file.
@@ -348,10 +368,34 @@ def _guess_target_function(source: str) -> str | None:
     Heuristic — in practice the LLM will also pick a function in its harness.
     We mostly need a hint to pass to the LLM prompt.
     """
-    candidates = _C_FUNCTION_DEF.findall(source)
-    # Filter out main() — we want a library function
-    candidates = [c for c in candidates if c != "main"]
+    candidates = []
+    for match in _C_FUNCTION_DEF.finditer(source):
+        name = match.group(1)
+        # The harness is a separate object file, so it cannot call a static function.
+        is_static = "static" in match.group(0).split("(")[0].split()
+        if not is_static and name not in _NOT_A_TARGET:
+            candidates.append(name)
     return candidates[-1] if candidates else None
+
+
+def _read_crash_input(sandbox: Any, fuzzer_output: str, artifact_prefix: str) -> bytes:
+    """Read back the crashing input that libFuzzer says it saved."""
+    # Imported here because clearwing.bench.replay imports this package.
+    from clearwing.bench.replay import read_input_file
+
+    # libFuzzer names the file after the kind of failure and the input's SHA-1.
+    saved = re.findall(
+        re.escape(artifact_prefix) + r"(?:crash|leak|oom|timeout)-[0-9a-f]{40}", fuzzer_output
+    )
+    if not saved:
+        logger.warning("libFuzzer reported a crash but saved no input")
+        return b""
+    try:
+        return read_input_file(sandbox, saved[-1])
+    except Exception as e:
+        # The report is still worth keeping without the input.
+        logger.warning("Could not read crash input %s: %s", saved[-1], e)
+        return b""
 
 
 def _strip_markdown_fences(content: str) -> str:

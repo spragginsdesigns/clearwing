@@ -1,0 +1,57 @@
+"""The one compile line for libFuzzer harnesses.
+
+Used by the harness generator and by the hunter's ``fuzz_harness`` tool, so the
+two cannot drift apart.
+
+The rule both follow: the target source file is always compiled and linked next
+to the harness, and the harness only declares the target function or includes
+its header. A harness that ``#include``s the target .c file would define every
+symbol in it a second time, and the link would fail.
+"""
+
+from __future__ import annotations
+
+from pathlib import PurePosixPath
+
+_LINKABLE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx"}
+_CXX_SUFFIXES = {".cc", ".cpp", ".cxx", ".hpp"}
+
+
+def harness_suffix(target_path: str) -> str:
+    """Return the file extension the harness for ``target_path`` needs.
+
+    A C++ function has a mangled name that a C harness cannot link against.
+    """
+    return ".cc" if PurePosixPath(target_path).suffix in _CXX_SUFFIXES else ".c"
+
+
+def fuzz_compile_command(harness_path: str, target_paths: list[str], binary_path: str) -> list[str]:
+    """Return the argv that builds a libFuzzer binary inside the sandbox.
+
+    All paths are container paths. The result is an argv list, not a shell
+    string, because target file names come from the repository under test.
+    """
+    sources = [harness_path]
+    include_dirs = ["/workspace", "/workspace/include"]
+    for target in target_paths:
+        include_dirs.append(str(PurePosixPath(target).parent))
+        # A header has nothing to link; the harness includes it instead.
+        if PurePosixPath(target).suffix in _LINKABLE_SUFFIXES:
+            sources.append(target)
+
+    is_cxx = any(PurePosixPath(source).suffix in _CXX_SUFFIXES for source in sources)
+    command = [
+        # clang, because gcc has no -fsanitize=fuzzer.
+        "clang++" if is_cxx else "clang",
+        "-fsanitize=fuzzer,address,undefined",
+        "-g",
+        "-O1",
+        "-fno-omit-frame-pointer",
+        # Kernels with 32 bits of mmap randomness can load a position-independent
+        # binary where clang 14's ASan wants its shadow memory. The binary then
+        # segfaults at startup, which would be counted as a crash in the target.
+        "-no-pie",
+    ]
+    for directory in include_dirs:
+        command += ["-I", directory]
+    return [*command, *sources, "-o", binary_path]
