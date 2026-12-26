@@ -20,6 +20,7 @@ import uuid
 
 from clearwing.llm import NativeToolSpec, ToolInputModel
 from clearwing.sourcehunt.fuzz_build import fuzz_compile_command, harness_suffix
+from clearwing.sourcehunt.reproducer import make_reproducer, read_crash_input
 
 from .discovery import _container_path, _normalize_path
 from .sandbox import HunterContext, _parse_variant_arg
@@ -449,9 +450,19 @@ def build_analysis_tools(ctx: HunterContext) -> list:
         crash_evidence = _parse_sanitizer_report(output) if run_result.exit_code != 0 else ""
         crashes_found = 1 if run_result.exit_code not in (0, 124) else 0
 
+        # Keep what is needed to replay the crash later: the stability check
+        # and the patch gates rebuild this harness and rerun this input.
+        reproducer = None
+        if crashes_found and target_file:
+            crash_input = read_crash_input(target_sandbox, output, f"{binary_path}-")
+            reproducer = make_reproducer(source_to_use, target_file, crash_input)
+        if reproducer is not None:
+            ctx.reproducer = reproducer
+
         return {
             "status": "completed",
             "crashes_found": crashes_found,
+            "reproducer_saved": reproducer is not None,
             "crash_evidence": crash_evidence,
             "harness_path": harness_path,
             "harness_source_kind": source_kind,

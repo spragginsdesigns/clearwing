@@ -47,6 +47,9 @@ class HunterContext:
     session_id: str | None = None
     specialist: str = "general"  # "general" | "memory_safety" | "logic_auth" | "propagation"
     seeded_crash: dict | None = None  # v0.2: from harness generator
+    # The last crash fuzz_harness found: harness, target file and input.
+    # record_finding saves it on a finding in the same file.
+    reproducer: dict | None = None
     # v0.4 MSan variant support: a HunterSandbox manager so tools can
     # spawn alternative-sanitizer containers (e.g. MSan) on demand.
     # Variant containers are cached in `variant_sandboxes` and torn down
