@@ -23,6 +23,7 @@ import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from .callgraph import CallGraphBuilder
 from .github_checks import (
@@ -69,6 +70,10 @@ class CommitScanResult:
     duration_seconds: float = 0.0
     notes: str = ""
     check_run_outcome: CheckRunOutcome | None = None  # v0.4
+    # Why the scan cannot vouch for this commit: the exception text when the
+    # run crashed, or the run status when it stopped early. Empty when the
+    # scan finished, which is the only case an empty findings list means clean.
+    scan_error: str = ""
 
 
 class CommitMonitor:
@@ -150,13 +155,15 @@ class CommitMonitor:
         blast_radius = self._compute_blast_radius(changed)
 
         # Kick off a sourcehunt runner scoped to the blast radius
-        findings = self._run_sourcehunt_on(blast_radius)
+        findings, scan_error = self._run_sourcehunt_on(blast_radius)
 
         # v0.4: publish as a GitHub check run if configured
         check_outcome = None
         if self._checks_publisher is not None:
             try:
-                check_outcome = self._checks_publisher.publish(commit_sha, findings)
+                check_outcome = self._checks_publisher.publish(
+                    commit_sha, findings, scan_error=scan_error
+                )
                 if check_outcome.published:
                     logger.info(
                         "Published check run %s for %s: %s (%d annotations)",
@@ -178,6 +185,7 @@ class CommitMonitor:
             findings=findings,
             duration_seconds=round(time.monotonic() - start, 2),
             check_run_outcome=check_outcome,
+            scan_error=scan_error,
         )
 
     # --- git helpers --------------------------------------------------------
@@ -247,16 +255,34 @@ class CommitMonitor:
 
     # --- sourcehunt invocation ---------------------------------------------
 
-    def _run_sourcehunt_on(self, files: list[str]) -> list[Finding]:
+    def _run_sourcehunt_on(self, files: list[str]) -> tuple[list[Finding], str]:
         """Run a SourceHuntRunner pass on a specific set of files.
+
+        Returns the findings and a scan error. The error is empty only when
+        the run finished; a crash or an early stop is reported there so the
+        caller never reads "no findings" as "clean".
 
         v0.3 scope: calls the runner against the whole repo but doesn't yet
         scope it down to just the blast radius (that's a runner-level
         enhancement). For now, the blast radius is recorded in the result
         for observability; the runner scans the whole repo as usual.
         """
+        try:
+            # Building the runner is inside the try on purpose: a missing
+            # model endpoint is a scan that did not run, same as a crash.
+            result = self._build_runner(files).run()
+        except Exception as exc:
+            logger.warning("watch-mode sourcehunt run failed", exc_info=True)
+            return [], f"scan crashed: {type(exc).__name__}: {exc}"
+        status = getattr(result, "status", "completed")
+        if status != "completed":
+            return list(result.findings), f"scan stopped early: {status}"
+        return list(result.findings), ""
+
+    def _build_runner(self, files: list[str]) -> Any:
+        """Return the injected test runner, or a real SourceHuntRunner."""
         if self.config.runner_factory is not None:
-            runner = self.config.runner_factory(files)
+            return self.config.runner_factory(files)
         else:
             from clearwing.providers import ProviderManager, resolve_llm_endpoint
 
@@ -265,7 +291,7 @@ class CommitMonitor:
 
             endpoint = resolve_llm_endpoint()
             provider_manager = ProviderManager.for_endpoint(endpoint)
-            runner = SourceHuntRunner(
+            return SourceHuntRunner(
                 repo_url=self.config.repo_path,
                 local_path=self.config.repo_path,
                 depth=self.config.depth,
@@ -281,12 +307,6 @@ class CommitMonitor:
                 sandbox_memory_mb=self.config.sandbox_memory_mb,
                 enable_semgrep=self.config.enable_semgrep,
             )
-        try:
-            result = runner.run()
-            return list(result.findings)
-        except Exception:
-            logger.warning("watch-mode sourcehunt run failed", exc_info=True)
-            return []
 
     # --- poll sleep --------------------------------------------------------
 

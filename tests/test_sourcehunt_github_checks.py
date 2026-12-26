@@ -450,7 +450,7 @@ class TestCommitMonitorIntegration:
 
         def runner_factory(files):
             runner = MagicMock()
-            result = MagicMock(findings=[])
+            result = MagicMock(findings=[], status="completed")
             runner.run.return_value = result
             return runner
 
@@ -490,7 +490,9 @@ class TestCommitMonitorIntegration:
                 repo_path=str(repo),
                 enable_github_checks=False,
                 runner_factory=lambda files: MagicMock(
-                    run=MagicMock(return_value=MagicMock(findings=[])),
+                    run=MagicMock(
+                        return_value=MagicMock(findings=[], status="completed"),
+                    ),
                 ),
             )
         )
@@ -507,3 +509,130 @@ class TestCommitMonitorIntegration:
         )
         assert monitor._checks_publisher is not None
         assert monitor._checks_publisher.config.repo_path == str(tmp_path)
+
+
+# --- A scan that did not finish must never post a green check ---------------
+
+
+def _one_commit_repo(tmp_path) -> tuple[str, str]:
+    """Create a git repo with one commit and return (repo path, HEAD sha)."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "-C", str(repo), "init", "-q", "-b", "main"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@t"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.name", "t"], check=True)
+    (repo / "main.c").write_text("int main() { return 0; }\n")
+    subprocess.run(["git", "-C", str(repo), "add", "main.c"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "initial"], check=True)
+    head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True)
+    return str(repo), head.strip()
+
+
+def _scan_and_capture_check(tmp_path, runner):
+    """Scan one commit with `runner` and return (scan result, posted check payload).
+
+    Uses the real monitor and the real publisher; only the `gh api` call is
+    replaced, so the payload is exactly what GitHub would have received.
+    """
+    repo, head = _one_commit_repo(tmp_path)
+    posted: list[dict] = []
+
+    def fake_gh_api_call(self, endpoint, method, payload):
+        posted.append(payload)
+        return {"id": 1}
+
+    monitor = CommitMonitor(
+        CommitMonitorConfig(
+            repo_path=repo,
+            enable_github_checks=True,
+            github_owner="acme",
+            github_repo="tool",
+            runner_factory=lambda files: runner,
+        )
+    )
+    with (
+        patch("shutil.which", return_value="/usr/bin/gh"),
+        patch.object(GitHubChecksPublisher, "_gh_api_call", fake_gh_api_call),
+    ):
+        result = monitor.scan_commit(head)
+    assert len(posted) == 1
+    return result, posted[0]
+
+
+class TestScanThatDidNotFinish:
+    def test_crashed_scan_posts_a_failed_check(self, tmp_path):
+        runner = MagicMock()
+        runner.run.side_effect = RuntimeError("sandbox image missing")
+
+        result, check = _scan_and_capture_check(tmp_path, runner)
+
+        assert check["conclusion"] == "failure"
+        assert "did not finish" in check["output"]["title"]
+        assert "sandbox image missing" in check["output"]["summary"]
+        assert result.findings == []
+        assert "RuntimeError: sandbox image missing" in result.scan_error
+
+    def test_runner_that_cannot_be_built_posts_a_failed_check(self, tmp_path):
+        """No model endpoint configured is a scan that never ran, not a clean one."""
+        repo, head = _one_commit_repo(tmp_path)
+        posted: list[dict] = []
+
+        def no_endpoint(files):
+            raise ValueError("no LLM endpoint configured")
+
+        monitor = CommitMonitor(
+            CommitMonitorConfig(
+                repo_path=repo,
+                enable_github_checks=True,
+                github_owner="acme",
+                github_repo="tool",
+                runner_factory=no_endpoint,
+            )
+        )
+        with (
+            patch("shutil.which", return_value="/usr/bin/gh"),
+            patch.object(
+                GitHubChecksPublisher,
+                "_gh_api_call",
+                lambda self, endpoint, method, payload: posted.append(payload) or {"id": 1},
+            ),
+        ):
+            result = monitor.scan_commit(head)
+
+        assert posted[0]["conclusion"] == "failure"
+        assert "ValueError: no LLM endpoint configured" in result.scan_error
+
+    def test_scan_stopped_by_budget_posts_a_failed_check(self, tmp_path):
+        runner = MagicMock()
+        runner.run.return_value = MagicMock(findings=[], status="budget_exhausted")
+
+        result, check = _scan_and_capture_check(tmp_path, runner)
+
+        assert check["conclusion"] == "failure"
+        assert "budget_exhausted" in check["output"]["summary"]
+        assert result.scan_error == "scan stopped early: budget_exhausted"
+
+    def test_unfinished_scan_still_reports_the_findings_it_had(self, tmp_path):
+        runner = MagicMock()
+        runner.run.return_value = MagicMock(
+            findings=[_finding(severity="low")], status="incomplete"
+        )
+
+        result, check = _scan_and_capture_check(tmp_path, runner)
+
+        # One low finding alone would be "neutral"; the early stop makes it a failure.
+        assert check["conclusion"] == "failure"
+        assert "1 findings so far" in check["output"]["title"]
+        assert "Severity breakdown" in check["output"]["summary"]
+        assert len(check["output"]["annotations"]) == 1
+        assert len(result.findings) == 1
+
+    def test_finished_clean_scan_is_still_green(self, tmp_path):
+        runner = MagicMock()
+        runner.run.return_value = MagicMock(findings=[], status="completed")
+
+        result, check = _scan_and_capture_check(tmp_path, runner)
+
+        assert check["conclusion"] == "success"
+        assert check["output"]["title"] == "Clearwing: no findings"
+        assert result.scan_error == ""

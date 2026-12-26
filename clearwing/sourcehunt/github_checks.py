@@ -6,7 +6,8 @@ commit the Commit Monitor scans, this publisher posts a check run with:
     - name: "Clearwing Sourcehunt"
     - head_sha: commit SHA
     - status: completed
-    - conclusion: failure (critical/high) | neutral (findings) | success (clean)
+    - conclusion: failure (critical/high, or the scan did not finish)
+                  | neutral (findings) | success (scan finished clean)
     - output.title: "N findings (M critical, K high)"
     - output.summary: per-tier + per-severity breakdown
     - output.annotations: per-finding {path, start_line, end_line, level, message}
@@ -139,8 +140,13 @@ class GitHubChecksPublisher:
         self,
         commit_sha: str,
         findings: list[Finding],
+        scan_error: str = "",
     ) -> CheckRunOutcome:
         """Post a check run to GitHub for one commit.
+
+        `scan_error` says the scan crashed or stopped early. The check is
+        then posted as a failure, because a scan that did not finish cannot
+        show the commit is clean.
 
         Best-effort: returns a CheckRunOutcome indicating what happened
         but never raises. Logs warnings on failure.
@@ -159,9 +165,9 @@ class GitHubChecksPublisher:
             )
         owner, repo = owner_repo
 
-        conclusion = self._conclusion_from_findings(findings)
-        summary = self._build_summary(findings)
-        title = self._build_title(findings)
+        conclusion = self._conclusion_from_findings(findings, scan_error)
+        summary = self._build_summary(findings, scan_error)
+        title = self._build_title(findings, scan_error)
         all_annotations = self._build_annotations(findings)
 
         # First API call: create the check run with up to MAX annotations
@@ -232,8 +238,14 @@ class GitHubChecksPublisher:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _conclusion_from_findings(findings: list[Finding]) -> str:
-        """Pick the check run conclusion based on highest severity."""
+    def _conclusion_from_findings(findings: list[Finding], scan_error: str = "") -> str:
+        """Pick the check run conclusion based on highest severity.
+
+        A scan that did not finish is always a failure: its findings list is
+        partial, so neither "success" nor "neutral" would be true.
+        """
+        if scan_error:
+            return "failure"
         if not findings:
             return "success"
         highest = "info"
@@ -244,7 +256,9 @@ class GitHubChecksPublisher:
                 highest = sev
         return _CONCLUSION_FOR_HIGHEST_SEVERITY.get(highest, "neutral")
 
-    def _build_title(self, findings: list[Finding]) -> str:
+    def _build_title(self, findings: list[Finding], scan_error: str = "") -> str:
+        if scan_error:
+            return f"Clearwing: scan did not finish ({len(findings)} findings so far)"
         if not findings:
             return "Clearwing: no findings"
         counts = _severity_counts(findings)
@@ -254,7 +268,16 @@ class GitHubChecksPublisher:
                 parts.append(f"{counts[sev]} {sev}")
         return f"{len(findings)} findings ({', '.join(parts)})"
 
-    def _build_summary(self, findings: list[Finding]) -> str:
+    def _build_summary(self, findings: list[Finding], scan_error: str = "") -> str:
+        if scan_error:
+            # The error text can carry an exception message of any length.
+            notice = (
+                "**The sourcehunt scan did not finish, so this commit was not "
+                f"fully checked.**\n\n`{scan_error[:2000]}`"
+            )
+            if not findings:
+                return notice
+            return notice + "\n\n" + self._build_summary(findings)
         if not findings:
             return "Sourcehunt scan complete — no findings on this commit."
 
