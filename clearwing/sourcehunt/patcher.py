@@ -27,6 +27,7 @@ from typing import Any, cast
 from clearwing.llm import AsyncLLMClient, BudgetExceeded, extract_json_object
 from clearwing.reporting.safety import redact_text, redact_tree
 
+from .project_tests import ProjectTestResult
 from .state import EvidenceLevel, Finding, evidence_at_or_above
 
 logger = logging.getLogger(__name__)
@@ -70,6 +71,9 @@ class PatchAttempt:
     confidence: str  # high | medium | low
     notes: str  # free-form (failure reason, etc.)
     raw_response: str = ""
+    # What the project's own tests said about the patch: "passed",
+    # "regressed", "not_checked", or "" when they were not asked.
+    tests_outcome: str = ""
 
 
 class AutoPatcher:
@@ -115,6 +119,7 @@ class AutoPatcher:
         file_content: str = "",
         sandbox: Any = None,
         rerun_poc: Callable | None = None,
+        run_tests: Callable[[str], ProjectTestResult] | None = None,
     ) -> PatchAttempt:
         """Attempt an auto-patch. Validates ONLY if sandbox + rerun_poc are both provided.
 
@@ -125,6 +130,10 @@ class AutoPatcher:
             rerun_poc: Optional callable
                 `(sandbox, finding, candidate_diff) -> still_crashes: bool`.
                 Legacy two-argument callbacks remain supported.
+            run_tests: Optional callable `(candidate_diff) -> ProjectTestResult`
+                that runs the project's tests without and with the patch. It
+                is called only for a patch that already stopped the PoC, and
+                a patch that makes the tests fail is not validated.
         """
         if not self.is_eligible(finding):
             return PatchAttempt(
@@ -180,6 +189,7 @@ class AutoPatcher:
         confidence = (parsed.get("confidence") or "low").lower()
 
         validated = False
+        tests_outcome = ""
         notes = "llm-only — no sandbox, not validated"
         if sandbox is not None and rerun_poc is not None:
             try:
@@ -188,8 +198,8 @@ class AutoPatcher:
                 if still_crashes:
                     notes = "rejected — crash reproduces with the patch applied"
                 else:
-                    validated = True
-                    notes = "validated — PoC no longer crashes with the patch"
+                    tests = run_tests(diff) if run_tests is not None else None
+                    validated, tests_outcome, notes = _judge_patch_that_stops_the_poc(tests)
             except Exception as e:
                 notes = f"validation error: {e}"
 
@@ -203,6 +213,7 @@ class AutoPatcher:
             confidence=confidence,
             notes=notes,
             raw_response=content,
+            tests_outcome=tests_outcome,
         )
 
     def _build_user_message(self, finding: Finding, file_content: str) -> str:
@@ -230,6 +241,29 @@ class AutoPatcher:
         except ValueError:
             return None
         return parsed
+
+
+def _judge_patch_that_stops_the_poc(
+    tests: ProjectTestResult | None,
+) -> tuple[bool, str, str]:
+    """Return (validated, tests_outcome, notes) for a patch the PoC no longer crashes.
+
+    Only a regression rejects the patch. When the tests could not be checked
+    the patch is still validated, as it was before this gate existed, but the
+    note says the tests were not part of the evidence.
+    """
+    base = "validated — PoC no longer crashes with the patch"
+    if tests is None:
+        return True, "", base
+    if tests.outcome == "regressed":
+        return (
+            False,
+            "regressed",
+            f"rejected — the patch stops the PoC but breaks the project's tests: {tests.notes}",
+        )
+    if tests.outcome == "passed":
+        return True, "passed", f"{base}; the project's tests still pass"
+    return True, "not_checked", f"{base}; project tests not checked: {tests.notes}"
 
 
 def _source_excerpt(content: str, line_number: Any, limit: int = 8000) -> tuple[str, int]:
@@ -311,4 +345,10 @@ def apply_patch_attempt(
             current = finding.get("evidence_level", "suspicion")  # type: ignore[union-attr]
             if _EL.index("patch_validated") > _EL.index(current):
                 finding["evidence_level"] = "patch_validated"  # type: ignore[index]
+    if attempt.attempted:
+        # Kept with the finding so a report can say why a patch was rejected
+        # and whether the project's tests were part of the evidence.
+        finding["auto_patch_notes"] = attempt.notes
+        if attempt.tests_outcome:
+            finding["auto_patch_tests"] = attempt.tests_outcome
     return finding

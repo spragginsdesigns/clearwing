@@ -318,3 +318,76 @@ class TestApplyPatchAttempt:
         apply_patch_attempt(finding, attempt)
         assert finding.get("auto_patch") is None
         assert finding.get("auto_patch_validated") is None
+
+
+# --- Project test gate ------------------------------------------------------
+
+
+class TestProjectTestGate:
+    """A patch that stops the PoC is validated only if it keeps the tests passing."""
+
+    def _attempt(self, tests_result, still_crashes=False):
+        from clearwing.sourcehunt.project_tests import ProjectTestResult
+
+        llm = _mock_llm(
+            {"diff": "# fix", "commit_message": "fix", "explanation": "ok", "confidence": "high"}
+        )
+        calls: list[str] = []
+
+        def run_tests(diff: str) -> ProjectTestResult:
+            calls.append(diff)
+            return tests_result
+
+        attempt = _run(
+            AutoPatcher(llm).aattempt(
+                _make_finding(),
+                sandbox=MagicMock(),
+                rerun_poc=lambda sb, f, diff: still_crashes,
+                run_tests=run_tests,
+            )
+        )
+        return attempt, calls
+
+    def test_patch_that_breaks_the_tests_is_rejected(self):
+        from clearwing.sourcehunt.project_tests import ProjectTestResult
+
+        attempt, calls = self._attempt(ProjectTestResult("regressed", "FAIL: decode"))
+        assert attempt.validated is False
+        assert attempt.tests_outcome == "regressed"
+        assert "breaks the project's tests: FAIL: decode" in attempt.notes
+        assert calls == ["# fix"]  # the tests ran against the exact candidate diff
+
+    def test_patch_that_keeps_the_tests_passing_is_validated(self):
+        from clearwing.sourcehunt.project_tests import ProjectTestResult
+
+        attempt, _ = self._attempt(ProjectTestResult("passed"))
+        assert attempt.validated is True
+        assert attempt.tests_outcome == "passed"
+        assert "tests still pass" in attempt.notes
+
+    def test_unchecked_tests_do_not_block_but_are_named(self):
+        from clearwing.sourcehunt.project_tests import ProjectTestResult
+
+        attempt, _ = self._attempt(ProjectTestResult("not_checked", "no test command"))
+        assert attempt.validated is True
+        assert attempt.tests_outcome == "not_checked"
+        assert "project tests not checked: no test command" in attempt.notes
+
+    def test_tests_are_not_run_for_a_patch_that_leaves_the_crash(self):
+        from clearwing.sourcehunt.project_tests import ProjectTestResult
+
+        attempt, calls = self._attempt(ProjectTestResult("passed"), still_crashes=True)
+        assert attempt.validated is False
+        assert attempt.tests_outcome == ""
+        assert calls == []
+
+    def test_outcome_and_notes_are_kept_on_the_finding(self):
+        from clearwing.sourcehunt.project_tests import ProjectTestResult
+
+        attempt, _ = self._attempt(ProjectTestResult("regressed", "FAIL: decode"))
+        finding = _make_finding()
+        apply_patch_attempt(finding, attempt)
+        assert finding["auto_patch_validated"] is False
+        assert finding["auto_patch_tests"] == "regressed"
+        assert "FAIL: decode" in finding["auto_patch_notes"]
+        assert finding["evidence_level"] == "root_cause_explained"  # not bumped
