@@ -66,11 +66,13 @@ def parse_tile(tile_num, column, other):
     tile_map[column] = tile_num
     return tile_map[min(other, MAX_TILE)]
 """
-# The model says that the quoting holds: a REJECTION that costs model calls.
+# The model says that the check is enough: a REJECTION that costs model calls. It
+# is accepted because the cited guard leaves before the call and tests its argument.
 SHELL = """\
 def greet(user_name):
-    command = "echo " + quote(user_name)
-    return system(command + user_name)
+    if not user_name.isalnum():
+        return None
+    return system(user_name)
 """
 FILES = {
     "decoder.py": DECODER,
@@ -104,10 +106,12 @@ class _ScriptedModel:
             packet = json.loads(kwargs["user"])
             self.questions.append(packet["question"])
             refuted = "encod" in packet["question"].lower()
+            # A refutation is accepted only if it cites the guard that protects the call.
+            guards = [item["fact_id"] for item in packet["excerpts"] if item["kind"] == "guard"]
             payload = {
                 "status": "disproven" if refuted else "proven",
                 "conclusion": "Supported by the cited fact.",
-                "cited_fact_ids": packet["fact_ids"][:1],
+                "cited_fact_ids": guards if refuted else packet["fact_ids"][:1],
             }
         return type("Response", (), {"first_text": json.dumps(payload), "texts": []})()
 
@@ -455,7 +459,12 @@ async def test_summary_and_report_count_the_reused_rejections(
 async def test_two_calls_on_one_source_line_are_both_compared(tmp_path) -> None:
     # Both calls get the same logical id. Reading only the latest record of each
     # logical id loses one of them, and then nothing would ever match.
-    source = 'def greet(user_name):\n    return system("echo " + quote(user_name))\n'
+    source = (
+        "def greet(user_name):\n"
+        "    if user_name > 9:\n"
+        "        return None\n"
+        "    return system(user_name) or done()\n"
+    )
     project = Project(tmp_path, {"shell.py": source})
     first = await project.run()
     assert first.certificate("system").kind == REJECTION
@@ -478,11 +487,13 @@ async def test_two_calls_on_one_source_line_are_both_compared(tmp_path) -> None:
 @pytest.mark.asyncio
 async def test_real_modules_are_reused_on_the_same_commit(tmp_path) -> None:
     # Real code has several calls on one line, nested functions, and long files.
+    # The candidates of the real modules end INCOMPLETE, because no guard in them is
+    # shown to protect its operation. The small files add certificates that settle.
     package = Path(clearwing.__file__).parent
     files = {
         f"clearwing/{name}": (package / name).read_text(encoding="utf-8") for name in REAL_MODULES
     }
-    project = Project(tmp_path, files)
+    project = Project(tmp_path, {**FILES, **files})
     first = await project.run()
     settled = [
         item for item in first.result.certificates if item.kind != CertificateKind.INCOMPLETE

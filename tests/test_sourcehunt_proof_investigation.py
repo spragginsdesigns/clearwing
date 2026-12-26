@@ -97,6 +97,9 @@ def _ffmpeg_style_facts(*, fixed: bool) -> list[Fact]:
             40,
             lhs="h->slice_table[mb_xy]",
             rhs="sl->slice_num",
+            stored_value="sl.slice_num",
+            value_type="unsignedint",  # The extractor drops the spaces.
+            element_type="uint16_t",
             excerpt="h->slice_table[mb_xy] = sl->slice_num;",
         ),
         _fact(
@@ -106,14 +109,34 @@ def _ffmpeg_style_facts(*, fixed: bool) -> list[Fact]:
         ),
     ]
     if fixed:
+        # The table is filled with -1, which names no number until something spells it out.
+        facts.append(
+            _fact(
+                "sentinel_use",
+                60,
+                expression="if (h->slice_table[neighbor_xy] == 0xFFFF)",
+                values=["0xFFFF"],
+            )
+        )
         facts.append(
             _fact(
                 "guard",
                 35,
                 expression=("if (sl->slice_num >= 0xFFFF) return AVERROR_INVALIDDATA;"),
+                structure=_HOLDS,
             )
         )
     return facts
+
+
+# The guard on line 35 leaves, and the store on line 40 follows it in its block.
+_HOLDS = {
+    "names": ["sl.slice_num"],
+    "tests": [["sl.slice_num", ">=", "0xFFFF"]],
+    "first_line": 36,
+    "last_line": 60,
+    "nested_functions": [],
+}
 
 
 def _completeness() -> CompletenessManifest:
@@ -259,7 +282,12 @@ def test_mechanical_guard_counterexample_emits_rejection_certificate(tmp_path) -
 
 def test_a_conditional_guard_neither_refutes_nor_proves_its_absence(tmp_path) -> None:
     _store, graph, candidate, _threat, facts = _build_graph(tmp_path, fixed=False)
-    guard = _fact("guard", 35, expression="if (strict && sl->slice_num >= 0xFFFF) return -1;")
+    guard = _fact(
+        "guard",
+        35,
+        expression="if (strict && sl->slice_num >= 0xFFFF) return -1;",
+        structure={**_HOLDS, "tests": []},
+    )
     payload = candidate.model_dump(mode="python")
     payload.update({"id": "", "fact_ids": [*candidate.fact_ids, guard.id]})
     completeness = CompletenessManifest(

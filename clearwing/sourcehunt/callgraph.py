@@ -297,9 +297,8 @@ class CallGraphBuilder:
         update_every = max(1, total // 10)
         parsed = 0
         for i, abs_path in enumerate(files):
-            ext = Path(abs_path).suffix.lower()
-            lang_name = _LANG_EXT_MAP.get(ext)
-            if lang_name is None or lang_name not in self._languages:
+            lang_name = self.language_of(abs_path)
+            if lang_name is None:
                 continue
             try:
                 self._ingest_file(abs_path, lang_name, graph, repo_path)
@@ -322,6 +321,22 @@ class CallGraphBuilder:
             "info",
         )
         return graph
+
+    def language_of(self, path: str) -> str | None:
+        """Return the language of a file, or None when no grammar can parse it."""
+        lang_name = _LANG_EXT_MAP.get(Path(path).suffix.lower())
+        return lang_name if lang_name in self._languages else None
+
+    def parse_file(self, abs_path: str, lang_name: str) -> tuple[bytes, Any] | None:
+        """Return the source and syntax tree of a file, or None if it is unreadable or huge."""
+        try:
+            with open(abs_path, "rb") as f:
+                source = lone_cr_to_lf(f.read())
+        except OSError:
+            return None
+        if len(source) > 2_000_000:  # skip huge files
+            return None
+        return source, self._get_parser(lang_name).parse(source)
 
     # --- internals ----------------------------------------------------------
 
@@ -365,16 +380,10 @@ class CallGraphBuilder:
         graph: CallGraph,
         repo_path: str,
     ) -> None:
-        try:
-            with open(abs_path, "rb") as f:
-                source = lone_cr_to_lf(f.read())
-        except OSError:
+        parsed = self.parse_file(abs_path, lang_name)
+        if parsed is None:
             return
-        if len(source) > 2_000_000:  # skip huge files
-            return
-
-        parser = self._get_parser(lang_name)
-        tree = parser.parse(source)
+        source, tree = parsed
         rel_path = Path(os.path.relpath(abs_path, repo_path)).as_posix()
 
         def_types = _FUNCTION_DEF_NODE_TYPES.get(lang_name, set())

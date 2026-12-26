@@ -1053,25 +1053,221 @@ function that holds the suspected operation. When several functions hold one,
 each of them needs such a guard. In files with parsed function ranges, code
 outside every function has no known scope, so a guard there is never attached.
 
-For a reserved-sentinel candidate, a refutation that cites guards must cite one
-for every store. The check reads the text of the guard; it does not follow
-control flow. A guard counts when it is in the store's function, its line or one
-of the next three has a statement such as `return` or `raise`, and it compares
-what the store writes with a number that covers the reserved value. If the
-source does not spell that value out, 0xFFFF is assumed. When a model judges the
-guard, a named constant whose value the facts do not give is accepted too, such
-as `>= MAX_SLICES` or `== INVALID_SLICE`.
+A refutation that would reject the candidate must cite a guard for every
+suspected operation. The check is deterministic and reads the syntax tree. It
+applies to the model, the falsifier and the mechanical guard rule. A guard
+counts at an operation when:
 
-The check does not establish that the statement belongs to the guard's branch,
-that the guard lies on every path to the store, or that the value stays the same
-in between. Only the mechanical rule requires the guard to be on an earlier line.
+- it is an `if` whose own branch ends in an exit such as `return` or `raise`,
+  with no other code on its last line
+- the operation comes after it in the same block, so it is in the same function
+  and the guard is not nested in a condition the operation is outside of
+- nothing it tests can have changed in between, by the rules below
+- it tests something the operation uses, by the rules for each kind of candidate
 
-There are two exceptions. Function ranges come from the call graph, which parses
-C, C++, Python, JavaScript, and Go. In other languages, such as TypeScript and
-Java, the function is the last definition seen above the line, so two methods
-with one name in a file count as one function. The exploratory lane is the other
-exception: the model chooses the facts of its own candidates, so a guard from
-another function can be among them.
+A guard stops counting at the first place where a value it tests may change:
+
+- a local variable or parameter holds across plain calls. It ends at a write to
+  it, and at a call that is given it. A number compared by order, as in
+  `n > limit`, survives being passed to a call, except in C, C++ and Rust, where
+  the call may be a macro or take a reference.
+- a field, an element, `*p` or a global ends at any call, `await` or `yield`. It
+  also ends where other code can run without a call: a `with` block such as
+  `with self.lock:`, a loop over an object, a Python import, decorator or class, a
+  JavaScript class, spread, destructuring or `${x}`, and a C++ `delete`. A field also
+  ends at a write to a field of that name on any other object, and in JavaScript at
+  any write such as `h[key] = 1`. In C++ `slice_num` and `this->slice_num` are one field.
+- a name whose address or reference is taken anywhere in the function, or that a
+  nested function writes, is never settled. A C++ lambda that captures it by
+  reference counts, as in `[&n]`, `[&r = n]` or `[&]`. Neither is a value behind a
+  pointer that the function itself makes, as in `p = &n`, because a write to `n`
+  changes it too. After `s = h->slices + i`, any write to an element ends a guard
+  on `s->n`.
+- in JavaScript, no local is settled in a function that uses `arguments` or `with`,
+  and every guard ends at `eval` and at a name written with an escape, as in
+  `slice\u005fnum = 1`.
+- in C++ a local variable whose type is not a built-in one, as in `Writer w;`, counts
+  as a call where it is declared. A guard above it has then ended before the
+  destructor runs at the end of the block. `Writer w(n);` and `Writer{n}` are also
+  given `n`, but `Writer w = n;` is not seen to be.
+
+What the guard must test depends on the candidate:
+
+- Injection: every name in the call's arguments, with its key: a test of
+  `form['id']` says nothing about `form['expr']`. An argument that is itself the
+  result of a call has not been tested.
+- State change: the object whose state changes, such as `peer` in
+  `peer.state = 2`.
+- Authorization: nothing in particular. An authorization check tests the caller,
+  which the operation need not mention, so any early exit before the operation
+  qualifies. The model's judgment is the only check that the exit is relevant.
+- Use after release: no guard counts.
+
+For a reserved-sentinel candidate the guard must also compare exactly the stored
+value with a number that covers the reserved one. `prev.slice_num` is not
+`slice_num`, `h['a b']` is not `h['ab']`, and a comparison joined with `and`, or in a
+condition with a call, does not count. Two values a model may accept leave the
+mechanical rule blocked:
+
+- a named limit that the source gives no value for, such as `>= MAX_SLICES`. When
+  the source does give a value, both use it.
+- `== 0xFFFF`, and a table filled with `-1`. Both depend on the width of the
+  table: `0x1FFFF` is not equal to `0xFFFF` but becomes it in 16 bits.
+
+In C and C++ a negative value passes `>= 0xFFFF` and is stored in a `uint16_t`
+table as 0xFFFF. So in these languages neither rule accepts a guard on a computed
+value. The stored value must be a name, a field, an element or `*p`, and not
+`n + 1`, `(int)n` or `k ? n : 1`.
+
+The mechanical rule also needs two declared types: that of the value, which must be
+unsigned, and that of an element, for which the reserved number must be all ones. A
+type counts only when it is a standard integer type and the source shows the
+declaration that the name refers to:
+
+- the declaration must be in the same file, or in one that it includes, directly or
+  through another file. Only `#include "x.h"` is followed: to the file next to the one
+  that includes it, or else to the only file whose path ends in that name. A `static`
+  or a struct in another `.c` file says nothing.
+- a field needs the declared type of its object and the one body of that struct. A
+  field of the same name in another struct says nothing. In a C++ method the class
+  around it must be visible, and a field that it does not declare may be inherited.
+- the type is unknown for a bit-field, a member of a union, a struct with a macro
+  among its fields, and a name that is also an enumerator, a macro, a template
+  parameter, a structured binding or a lambda capture with a value. A global is
+  also unknown when a macro body contains its name.
+- a standard name that the source defines again, as in `typedef int uint32_t`, is
+  unknown.
+- a name or a type that is a word in a file without a grammar here is unknown, because
+  an `.inc` file can declare it. Documentation is left out, as described below.
+
+A model is given both types as `value_type` and `element_type`, with `unknown` for a
+name that is declared in a way these rules do not settle. Unless the value is visibly
+unsigned, its rejection needs a guard that also tests `< 0`. When nothing in the
+source declares the name, and no macro or unparsed file contains it, there is no type
+to give and the sign is the model's judgment. That is so for a struct in a system
+header.
+
+A `.h` file is read as C++, because it can hold C++ and C++ has more ways to give a
+value a second name. It is read as C when only C can parse it. When neither can,
+every word in it opens the table of that name.
+
+The candidate also stays open unless every use of the table is understood. Plain
+assignments, reads of an element, `len` and filling with a constant are. A tuple
+target, `+=`, `insert`, a second name for the table, or passing it to a call is not.
+Neither is:
+
+- a function that returns an element by reference, as in
+  `uint16_t &slot(int i)`. In Python and JavaScript, where a returned element can be
+  a list, the source must show that the elements are numbers.
+- a C or C++ variable that starts as an element, as in `T r = t[i]`, unless it is a
+  plain name whose type is `auto` or a standard integer
+- any word in the body of a C macro, and a name that contains a part that a macro
+  joins, such as `_table_` in `a##_table_##b`
+- any word in a Python or JavaScript string other than a docstring, because
+  `globals()['t']` and `self['t']` reach a table
+- every Python table, when any Python file of the repository can reach one by a
+  computed name: `globals`, `locals`, `vars`, `exec`, `eval`, `__dict__`,
+  `__getattribute__`, `attrgetter`, `getmembers`, or `getattr` and `setattr` with a
+  name that is not a plain string
+- every JavaScript table, when any JavaScript file contains `eval`, `Reflect`,
+  `Function`, `Object.assign`, `Object.defineProperty`, `with` or a name written with
+  an escape, as in `slice\u005ftable`
+- every JavaScript table that is a property, an export or a `var`, when any
+  JavaScript file contains `x[k]` with a key that is not a plain string or number,
+  `Object.values`, `Object.entries` or `const {[k]: t} = x`. The exception is an `x`
+  that the same file shows to be a table of numbers. A repository that indexes other
+  lists loses the rejections for these tables.
+- any word in a text file that has no grammar here or fails to parse. This covers
+  every file of the repository, such as `.ts`, `.vue`, `.inc` and `.txt`, except
+  documentation. Folders such as `node_modules` are skipped.
+
+Documentation means `.md`, `.rst` and `.adoc` files and files named README, CHANGELOG,
+LICENSE, COPYING, AUTHORS or NOTICE, in any case, without an extension or with `.txt`;
+such a file counts again when an `#include` in a parsed C or C++ file names it, but not
+when a macro or a build flag pulls it in. Nor does it count when only an unparsed file
+includes it, such as a `raw.inc` with `#include "README.md"`.
+
+The mechanical spatial rule can support an overflow but never reject one. A copy
+that fits does not show that the other copies fit, or that the size is still the
+one that was allocated.
+
+Without such a guard the obligation is blocked and the certificate is
+INCOMPLETE. That includes correct protection of another shape:
+
+- a positive test (`if ok: store()`), an `elif`, or an exit in the `else`
+- a branch that ends in a call such as `exit()` or `abort()`
+- a guard on a value the stored one was derived from
+- a guard on a field, followed by a logging call, a `with` block or a loop over an
+  object
+- a C value whose type is a project typedef, or whose struct is not in the source
+- a computed C value, even when the guard tests the same expression
+- a table whose name is in a Python or JavaScript log message
+- a refutation that rests on something other than a guard
+- any guard in a language without a grammar here. The call graph parses C, C++,
+  Python, JavaScript, Go and Rust, but not TypeScript, Java, C#, PHP or Ruby.
+
+The check does not establish that the guard asks the right question. Whether
+`isdigit` is enough before `eval`, or `if self.debug: return` before a state change,
+is the model's judgment.
+
+It also has the limits below, and each of them can let a wrong rejection through. Every
+limit applies to all the guards that this check reads. That includes guards that the
+earlier check, which read a few lines of text, could not see. So a limit can dismiss a
+real bug that the earlier check left unresolved.
+
+- Macros are not expanded. A table named in a macro body is open, but an exit, or a
+  write to a value the macro is not given, is not seen. Nor is a table whose whole
+  name comes from arguments, as in `a##b`, `CAT(slice_, table)` or one such macro
+  inside another.
+- A parameter or a local declared through a macro, as in `ARG(int, slice_num)`, is not
+  seen as a declaration. If a global has the same name, its type is used instead. The
+  same happens with a name that a C++ `using` brings in.
+- A pointer, reference or second name made in another function is not followed,
+  for a tested value or for a table. The same goes for a local object that two
+  names share, when a method changes it through the other name, and for a reference
+  that a type name hides, as in `uref r = slice_num`, or `std::ref(slice_num)`.
+- A C++ cast such as `(Bump)slice_num` to a class whose constructor takes a
+  reference, or `Bump b = slice_num`, can change the value and is not seen to be
+  given it.
+- A property, a getter or an overloaded operator runs code but reads like a field
+  or an arithmetic operation, such as `if self.size >= 0xFFFF: return None` with a
+  `size` property that returns another number each time. So does Python that unpacks an
+  object, formats it in an f-string, matches it in a `case`, tests it with `in` or
+  `if raw:`, or drops the last reference to it, and JavaScript that turns an object
+  into text with `raw + ''`.
+- A computed name is seen only in the forms listed above and only in a file that is
+  parsed. `t[kind][i] = n` in a `.ts` or `.vue` file is not.
+- Another thread or a signal handler can change a field or global at any time.
+- When a model or the falsifier judges a length check, nothing shows that the size
+  it compares with is still the one that was allocated.
+- A name written with an escape (`slice\u005ftable`) in an unparsed file is not a
+  use of it. Nor is one that follows a written `\n` in the text of an `.ipynb` or
+  `.html` file, because it reads as `nslice_table`.
+- A source file that cannot be read, for example without permission, is reported as
+  an extraction error, but the tables it names stay settled.
+- Other ways to reach the same memory are not followed:
+  `memcpy(h, buf, sizeof(*h))` over a whole struct, `g[0] = *o` when `g` is a second
+  name for `h`, `p[0] = n` when `p` points to the field, a member of a union for a
+  model, and `let ref mut p = n` in Rust.
+- Named limits are read only from plain assignments. The mechanical rule is blocked
+  for a limit that is a parameter, one of a pair of Go constants, a Rust or C++
+  `static`, or defined in a TypeScript file. A model may still accept it, although
+  the real limit is too high.
+- Outside C and C++ the width and sign of a table are not known. `-1` passes
+  `>= 0xFFFF` in JavaScript, and a `Uint16Array` stores it as 0xFFFF. A table that
+  the source creates as such an array is open, but one that arrives as a parameter
+  looks like any other.
+- In a header that only partly parses, a `typedef` that gives a standard name another
+  meaning may be missed.
+- A C type that nothing in the source declares is left to the model, as is a table
+  wider or narrower than the reserved number.
+- When a model or the falsifier judges an injection, a change through a second name
+  for the input (`parts = user_input`, then `parts.append(tail)`) is not seen, and an
+  ordered comparison such as `user_input > limit` is taken to mean a number, which a
+  call cannot change.
+- The object a call is made on is not checked: `cmd` in `cmd.execute(query)`.
+- A candidate from the exploratory lane has its mechanism, sinks and facts chosen
+  by a model, so the model also chose which operations need a guard.
 
 `proof_falsifier` is a distinct role with a finite counterexample objective; its
 failure to find a counterexample does not count as positive evidence.

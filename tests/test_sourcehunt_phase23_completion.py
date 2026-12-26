@@ -127,6 +127,13 @@ def _memory_facts(
                 file=file,
                 function=function,
                 control_effect="return",
+                structure={
+                    "names": [capacity, requested],
+                    "tests": [[requested, ">", capacity]],
+                    "first_line": 26,
+                    "last_line": 40,
+                    "nested_functions": [],
+                },
             )
         )
     return FactNormalizer().normalize(facts)
@@ -226,8 +233,8 @@ def test_spatial_generator_is_stable_under_rename_and_move_and_ignores_decoy() -
         _complete_callgraph(),
     )
     assert decoy_resolution is not None
-    assert decoy_resolution.status == ObligationStatus.DISPROVEN
-    assert decoy_resolution.evidence[0].kind == "static_extent_containment"
+    # One write that fits says nothing about the others, so the rule never rejects.
+    assert decoy_resolution.status == ObligationStatus.BLOCKED
     assert _spatial_candidate(renamed).suspected_mechanism == (
         _spatial_candidate(original).suspected_mechanism
     )
@@ -235,7 +242,7 @@ def test_spatial_generator_is_stable_under_rename_and_move_and_ignores_decoy() -
     assert ProofPlanRegistry().select(_spatial_candidate(moved))[0].id == "memory-write-v1"
 
 
-def test_spatial_guard_and_unreachability_are_decisive_counterexamples(tmp_path) -> None:
+def test_a_length_guard_is_left_to_the_model_but_unreachability_is_decisive(tmp_path) -> None:
     resolver = MechanicalResolver()
     fixed_facts = _memory_facts(guarded=True)
     fixed = _spatial_candidate(fixed_facts)
@@ -257,8 +264,8 @@ def test_spatial_guard_and_unreachability_are_decisive_counterexamples(tmp_path)
     )
 
     assert guard_resolution is not None
-    assert guard_resolution.status == ObligationStatus.DISPROVEN
-    assert guard_resolution.evidence[0].kind == "dominating_spatial_guard"
+    # `k > n` before `memcpy(b, s, k)` proves nothing if `n` changed after `malloc(n)`.
+    assert guard_resolution.status == ObligationStatus.BLOCKED
 
     unreachable_facts = _memory_facts(reachable=False)
     unreachable = _spatial_candidate(unreachable_facts)
