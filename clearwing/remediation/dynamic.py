@@ -6,7 +6,11 @@ from pathlib import Path
 from typing import Any
 
 from clearwing.sandbox.hunter_sandbox import HunterSandbox
-from clearwing.sourcehunt.poc_runner import PocRunner
+from clearwing.sourcehunt.poc_runner import (
+    PocRunner,
+    ReplayUnavailable,
+    require_reproducing_baseline,
+)
 
 from .models import DynamicValidation
 
@@ -37,7 +41,13 @@ class SandboxPatchValidator:
             self._built = True
         sandbox = self.manager.spawn(runtime=self.runtime)
         try:
-            report = PocRunner(sandbox).replay(finding, diff)  # type: ignore[arg-type]
+            runner = PocRunner(sandbox)
+            try:
+                require_reproducing_baseline(runner, finding)  # type: ignore[arg-type]
+            except ReplayUnavailable as exc:
+                # Without a crash to remove, "the patch passed" would be empty.
+                return DynamicValidation(attempted=True, passed=False, notes=str(exc))
+            report = runner.replay(finding, diff)  # type: ignore[arg-type]
         finally:
             try:
                 sandbox.stop()

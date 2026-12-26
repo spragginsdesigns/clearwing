@@ -58,10 +58,14 @@ class _FakeExecResult:
 class _FakeSandbox:
     """Fake sandbox container that scripts exec results."""
 
-    def __init__(self, crash_rate: float = 1.0, stderr_on_crash: str = ""):
+    def __init__(
+        self, crash_rate: float = 1.0, stderr_on_crash: str = "", compile_error: str = ""
+    ):
         self._crash_rate = crash_rate
         self._stderr_on_crash = stderr_on_crash
+        self._compile_error = compile_error
         self._call_count = 0
+        self.compile_attempts = 0
         self.stopped = False
 
     def exec(self, command, timeout=None, env=None, workdir=None):
@@ -69,6 +73,9 @@ class _FakeSandbox:
         if "randomize_va_space" in cmd_str:
             return _FakeExecResult()
         if "cc " in cmd_str or "gcc " in cmd_str:
+            self.compile_attempts += 1
+            if self._compile_error:
+                return _FakeExecResult(exit_code=1, stdout=self._compile_error)
             return _FakeExecResult(stdout="")
         self._call_count += 1
         import random
@@ -104,15 +111,19 @@ class _FakeSandbox:
 class _FakeSandboxManager:
     """Fake HunterSandbox that spawns _FakeSandbox instances."""
 
-    def __init__(self, crash_rate: float = 1.0, stderr_on_crash: str = ""):
+    def __init__(
+        self, crash_rate: float = 1.0, stderr_on_crash: str = "", compile_error: str = ""
+    ):
         self._crash_rate = crash_rate
         self._stderr_on_crash = stderr_on_crash
+        self._compile_error = compile_error
         self.spawned: list[_FakeSandbox] = []
 
     def spawn(self, session_id=None, **kwargs):
         sb = _FakeSandbox(
             crash_rate=self._crash_rate,
             stderr_on_crash=self._stderr_on_crash,
+            compile_error=self._compile_error,
         )
         self.spawned.append(sb)
         return sb
@@ -310,6 +321,38 @@ class TestStabilityVerifier:
         sv = StabilityVerifier(manager, config=config)
         result = await sv.averify(_make_finding())
         assert result.total_runs == 0
+        assert result.classification == "not_replayed"
+        assert result.failure_analysis == "no sandbox container could be started"
+
+    @pytest.mark.asyncio
+    async def test_target_that_does_not_build_is_not_stable(self):
+        """Regression: a failed build reported still_crashes=True, and that was
+        counted as a reproduction, so an unbuildable finding scored 100% stable."""
+        manager = _FakeSandboxManager(compile_error="undefined reference to `main'")
+        llm = AsyncMock()
+        config = StabilityConfig(runs_per_container=20, num_containers=3)
+        sv = StabilityVerifier(manager, config=config, hardening_llm=llm)
+
+        result = await sv.averify(_make_finding())
+
+        assert result.successes == 0
+        assert result.total_runs == 0
+        assert result.success_rate == 0.0
+        assert result.classification == "not_replayed"
+        assert "undefined reference to `main'" in result.failure_analysis
+        # One build attempt per container, not one per run.
+        assert [sb.compile_attempts for sb in manager.spawned] == [1, 1, 1]
+        # Hardening rewrites the PoC; a build failure is not the PoC's fault.
+        llm.aask_text.assert_not_called()
+        assert result.hardened is False
+
+    @pytest.mark.asyncio
+    async def test_poc_that_runs_without_crashing_is_unreliable(self):
+        manager = _FakeSandboxManager(crash_rate=0.0)
+        config = StabilityConfig(runs_per_container=5, num_containers=2, enable_hardening=False)
+        result = await StabilityVerifier(manager, config=config).averify(_make_finding())
+        assert result.total_runs == 10
+        assert result.successes == 0
         assert result.classification == "unreliable"
 
     @pytest.mark.asyncio
