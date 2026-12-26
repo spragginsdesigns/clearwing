@@ -7,11 +7,10 @@ from clearwing.agent.tooling import tool
 async def start_wargame_simulation(
     target: str, red_model: str = "claude-sonnet-4-6", blue_model: str = "claude-sonnet-4-6"
 ) -> dict[str, Any]:
-    """Start a multi-agent wargame simulation (Adversary Simulation).
+    """Multi-agent wargame simulation (Adversary Simulation). NOT IMPLEMENTED.
 
-    This spawns two agents:
-    - Red Agent (Attacker): Uses Clearwing tools to compromise the target.
-    - Blue Agent (Defender): Monitors logs and attempts to block the Red Agent.
+    The intended design is a Red Agent attacking the target while a Blue Agent
+    defends it. Neither agent exists yet, so calling this starts nothing.
 
     Args:
         target: IP address of the target host.
@@ -19,16 +18,15 @@ async def start_wargame_simulation(
         blue_model: LLM model for the Blue Agent.
 
     Returns:
-        Status and link to the live simulation dashboard.
+        Dict with "status": "not_implemented" and "started": False.
     """
-    # In a full implementation, this would spawn two LangGraph instances
-    # and use an event bus to exchange logs/events.
     return {
-        "status": "started",
-        "red_agent": red_model,
-        "blue_agent": blue_model,
-        "dashboard_url": f"http://localhost:8000/wargame/{target}",
-        "message": f"Wargame simulation started for {target}. Watch the live battle in the dashboard.",
+        "status": "not_implemented",
+        "started": False,
+        "reason": (
+            f"not implemented: no wargame simulation was started for {target}. "
+            "There is no Red or Blue agent and no dashboard."
+        ),
     }
 
 

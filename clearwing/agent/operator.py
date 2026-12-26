@@ -604,14 +604,7 @@ class OperatorAgent:
             status=status,
             turns=self._turns,
             findings=sv.get("vulnerabilities", [])
-            + [
-                {
-                    "description": f"Exploitable: {e.get('vulnerability', '?')}",
-                    "severity": "critical",
-                }
-                for e in sv.get("exploit_results", [])
-                if e.get("success")
-            ],
+            + self._confirmed_exploit_findings(sv.get("exploit_results", [])),
             flags_found=sv.get("flags_found", []),
             cost_usd=sv.get("total_cost_usd", 0.0),
             tokens_used=sv.get("total_tokens", 0),
@@ -628,6 +621,33 @@ class OperatorAgent:
                 logger.debug("on_complete callback failed", exc_info=True)
 
         return result
+
+    @staticmethod
+    def _confirmed_exploit_findings(exploit_results: list[dict]) -> list[dict]:
+        """Turn exploit results into critical findings, confirmed ones only.
+
+        A result counts only if it has "success": True and the "evidence" the
+        exploit observed on the target. Failed, unconfirmed and not-implemented
+        results are attempts, not findings.
+        """
+        findings = []
+        for exploit in exploit_results:
+            if exploit.get("success") is not True or not exploit.get("evidence"):
+                continue
+            cve = exploit.get("cve") or ""
+            name = exploit.get("exploit_name") or cve or "exploit with no recorded name"
+            description = f"Exploited: {name}"
+            if cve and cve != name:
+                description += f" ({cve})"
+            findings.append(
+                {
+                    "description": description,
+                    "severity": "critical",
+                    "cve": cve,
+                    "evidence": exploit["evidence"],
+                }
+            )
+        return findings
 
     def _emit(self, role: str, content: str) -> None:
         """Emit a message via the callback if configured."""

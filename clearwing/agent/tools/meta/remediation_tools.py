@@ -42,27 +42,32 @@ def generate_remediation_patch(
 async def verify_remediation(
     target: str, exploit_name: str, patch_applied: bool = False
 ) -> dict[str, Any]:
-    """Verify if a remediation patch successfully fixed a vulnerability.
+    """Record that a patch was applied. Does NOT re-test the target.
 
-    This tool re-runs the specified exploit against the target. If the exploit
-    fails now but succeeded before, the remediation is considered verified.
+    This tool cannot re-run an exploit, so it never reports a remediation as
+    verified. To verify a fix, re-run the original exploit (for example with
+    `exploit_vulnerability`, which asks for approval) and compare the result
+    with the one from before the patch.
 
     Args:
         target: Target IP address.
-        exploit_name: Name of the exploit to re-run.
+        exploit_name: Name of the exploit the patch is meant to stop.
         patch_applied: Whether the patch was already applied to the target.
 
     Returns:
-        Status and verification result.
+        Dict with "verified" (always False) and a "status" of "unverified",
+        or "error" when the patch has not been applied yet.
     """
     if not patch_applied:
         return {"status": "error", "message": "Please apply the patch before verification."}
 
-    # In a real implementation, this would trigger the core engine to re-run the exploit
     return {
-        "status": "success",
-        "verified": True,
-        "message": f"Verified: Exploit '{exploit_name}' no longer works against {target} after patch.",
+        "status": "unverified",
+        "verified": False,
+        "message": (
+            f"Unverified: the patch was reported as applied to {target}, but no re-test of "
+            f"'{exploit_name}' was run. Re-run the exploit to confirm it no longer works."
+        ),
     }
 
 

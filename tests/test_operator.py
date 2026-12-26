@@ -286,8 +286,13 @@ class TestBuildResult:
         mock_state.values = {
             "vulnerabilities": [],
             "exploit_results": [
-                {"success": True, "vulnerability": "RCE"},
-                {"success": False, "vulnerability": "SQLi"},
+                {
+                    "success": True,
+                    "cve": "CVE-2017-5638",
+                    "exploit_name": "Apache Struts RCE",
+                    "evidence": "response contained the command output",
+                },
+                {"success": False, "cve": "CVE-2015-3306", "exploit_name": "ProFTPD mod_copy"},
             ],
             "flags_found": [],
             "total_cost_usd": 0.0,
@@ -297,9 +302,9 @@ class TestBuildResult:
         mock_graph.get_state.return_value = mock_state
 
         result = op._build_result(mock_graph, {}, time.time(), "completed")
-        # Only successful exploits become findings
+        # Only successful exploits that carry evidence become findings
         assert len(result.findings) == 1
-        assert "RCE" in result.findings[0]["description"]
+        assert "Apache Struts RCE" in result.findings[0]["description"]
 
 
 class TestEmit:
