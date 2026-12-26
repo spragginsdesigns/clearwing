@@ -235,6 +235,7 @@ use a lowered 70% threshold with 100 runs.
   [--poll-interval N]           # watch poll interval in seconds (default: 300)
   [--max-watch-iterations N]    # max iterations, 0 = infinite
   [--github-checks]             # post findings as GitHub check runs
+                                # (a scan that crashes or stops early posts a failed check, never a green one)
   [--webhook]                   # HTTP server for GitHub push events
   [--webhook-port PORT]         # default: 8787
   [--webhook-secret SECRET]     # HMAC-SHA256 secret (or GITHUB_WEBHOOK_SECRET env)

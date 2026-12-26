@@ -59,6 +59,7 @@ def _mock_runner(findings: list[dict]):
         runner = MagicMock()
         result = MagicMock()
         result.findings = findings
+        result.status = "completed"
         runner.run.return_value = result
         return runner
 
