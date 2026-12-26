@@ -206,14 +206,23 @@ def _build_capped_trace_step(step: dict, cap: int) -> TraceStep:
     return TraceStep(**data)
 
 
-def _observed_reproducer(ctx: HunterContext, file: str) -> dict[str, Any]:
+def _observed_reproducer(ctx: HunterContext, file: str, crash_evidence: str) -> dict[str, Any]:
     """Return the crash this hunter observed (or was seeded with) for *file*.
 
-    The result is the finding metadata to add: empty when there is no saved
-    crash, or when it belongs to another file.
+    The result is the finding metadata to add. It is empty when there is no
+    saved crash, when the crash belongs to another file, and in the two cases
+    below, where the crash is real but is not evidence for this finding.
     """
     observed = ctx.reproducer or (ctx.seeded_crash or {}).get(REPRODUCER_KEY)
     if reproducer_for({"file": file, REPRODUCER_KEY: observed}) is None:
+        return {}
+    # A finding reported without a crash (a logic bug, say) is not the crash
+    # the fuzzer saw, even in the same file. With no crash text to compare, a
+    # replay would count any failure of the harness as this finding.
+    if not crash_evidence.strip():
+        return {}
+    # One crash is evidence for one finding: the first one recorded with it.
+    if any(earlier.get(REPRODUCER_KEY) == observed for earlier in ctx.findings):
         return {}
     return {REPRODUCER_KEY: observed}
 
@@ -448,7 +457,7 @@ def build_reporting_tools(ctx: HunterContext) -> list:
         finding_metadata: dict[str, Any] = {"stable_finding_id": stable_finding_id}
         if ctx.work_item_id:
             finding_metadata["work_item_id"] = ctx.work_item_id
-        finding_metadata.update(_observed_reproducer(ctx, file))
+        finding_metadata.update(_observed_reproducer(ctx, file, crash_evidence))
 
         finding = Finding(
             # Keep the public legacy identifier shape stable. Evaluation and

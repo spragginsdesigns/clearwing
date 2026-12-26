@@ -10,6 +10,7 @@ A reproducer keeps those three things together, as plain JSON on the finding:
     harness_source  the libFuzzer harness that reached the crash
     target_file     the repo-relative source file linked with the harness
     input_b64       the crashing input, base64 because it is arbitrary bytes
+    sha256          checksum of the three, so an altered copy is not replayed
 
 PocRunner rebuilds the harness against the (possibly patched) target file and
 runs it on the input, so the stability check and every patch gate replay the
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import logging
 import re
 from collections.abc import Mapping
@@ -45,7 +47,13 @@ def make_reproducer(harness_source: str, target_file: str, crash_input: bytes) -
         "harness_source": harness_source,
         "target_file": target,
         "input_b64": base64.b64encode(crash_input).decode("ascii"),
+        "sha256": _checksum(harness_source, target, crash_input),
     }
+
+
+def _checksum(harness_source: str, target_file: str, crash_input: bytes) -> str:
+    parts = (harness_source.encode("utf-8"), target_file.encode("utf-8"), crash_input)
+    return hashlib.sha256(b"\0".join(parts)).hexdigest()
 
 
 def reproducer_for(finding: Mapping[str, Any] | Any) -> dict | None:
@@ -55,6 +63,12 @@ def reproducer_for(finding: Mapping[str, Any] | Any) -> dict | None:
     evidence for this finding.
     """
     candidate = finding.get(REPRODUCER_KEY)
+    if candidate is None:
+        # findings.json writes a Finding's fields as they are stored, so in a
+        # finding loaded back from disk the reproducer is under "extra".
+        extra = finding.get("extra")
+        if isinstance(extra, Mapping):
+            candidate = extra.get(REPRODUCER_KEY)
     if not isinstance(candidate, dict):
         return None
     harness = candidate.get("harness_source")
@@ -63,7 +77,13 @@ def reproducer_for(finding: Mapping[str, Any] | Any) -> dict | None:
         return None
     if target != safe_repo_relative_path(finding.get("file") or ""):
         return None
-    if not crash_input_of(candidate):
+    crash_input = crash_input_of(candidate)
+    if not crash_input:
+        return None
+    # A written report has secret-looking text replaced. If that touched the
+    # harness, what is on disk is no longer the program that crashed.
+    if candidate.get("sha256") != _checksum(harness, target, crash_input):
+        logger.warning("Reproducer for %s was changed after it was saved", target)
         return None
     return candidate
 
