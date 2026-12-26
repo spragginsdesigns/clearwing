@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 from clearwing.llm.budget import spend_metadata
+from clearwing.sandbox.container import SandboxConfig
 from clearwing.sandbox.hunter_sandbox import HunterSandbox
 
 from ..preprocessor import Preprocessor
@@ -54,6 +56,16 @@ from .resolvers import (
     Resolution,
     apply_resolution,
 )
+from .reuse import (
+    PreviousSession,
+    ReusePlan,
+    carry_forward,
+    describe_reuse,
+    files_on_disk,
+    plan_reuse,
+    run_identity,
+    seal_session,
+)
 from .scheduler import ActionScheduler, InvestigationBudget, is_dynamic_action
 from .snapshot import capture_snapshot
 from .source_index import SourceIndex
@@ -78,6 +90,8 @@ class ProofRunConfig:
     validation_manifest: str | None = None
     scheduler_calibration: str | None = None
     learning_registry: str | None = None
+    previous_session: str | None = None
+    reuse_rejections: bool = False
     build_configuration: str = "default"
     clang_binary: str = "clang"
     max_actions: int = 200
@@ -107,6 +121,7 @@ class ProofFlowResult:
     duration_seconds: float
     status: str
     errors: list[dict[str, Any]] = field(default_factory=list)
+    reuse_summary: str = ""
 
     @property
     def incomplete(self) -> bool:
@@ -175,6 +190,8 @@ class ProofFlowRunner:
         store.write_manifest(manifest)
         try:
             repo_path = self._resolve_repository()
+            # Before anything reads the source. `seal_session` compares it at the end.
+            files_at_start = files_on_disk(Path(repo_path))
             languages = self._language_inventory(Path(repo_path))
             validation_manifest = (
                 ValidationManifest.load(self.config.validation_manifest)
@@ -254,6 +271,11 @@ class ProofFlowRunner:
                 },
             )
             store.append(snapshot)
+            previous_session = (
+                PreviousSession.open(self.config.previous_session, Path(repo_path))
+                if self.config.previous_session
+                else None
+            )
             if self.config.validation_manifest:
                 assert validation_manifest is not None
                 validation_source = Path(self.config.validation_manifest).expanduser().resolve()
@@ -471,12 +493,35 @@ class ProofFlowRunner:
                 calibration=scheduler_calibration,
             )
             threats = store.latest_threats(snapshot.id)
+            identity = self._reuse_identity(snapshot, manifest, Path(repo_path), command_runner)
+            reuse: ReusePlan | None = None
+            reuse_summary = ""
+            if previous_session is not None:
+                reuse = plan_reuse(
+                    previous_session,
+                    repo=Path(repo_path),
+                    identity=identity,
+                    extraction=extraction,
+                    graph=graph,
+                    threats=threats,
+                    reuse_rejections=self.config.reuse_rejections,
+                )
+                manifest["reuse"] = reuse.summary()
+                reuse_summary = describe_reuse(manifest["reuse"])
+                logger.info("%s", reuse_summary)
+            carried = {
+                candidate.logical_id: carry_forward(
+                    reuse, reuse.proofs[candidate.logical_id], candidate, graph
+                )
+                for candidate in candidates
+                if reuse is not None and candidate.logical_id in reuse.proofs
+            }
             source = SourceIndex(extraction.facts, repo_path)
             await self._investigate_candidates(
                 store,
                 graph,
                 scheduler,
-                candidates,
+                [item for item in candidates if item.logical_id not in carried],
                 extraction.facts,
                 extraction.completeness,
                 command_runner=command_runner,
@@ -504,7 +549,11 @@ class ProofFlowRunner:
                     and obligation.status == ObligationStatus.DISPROVEN
                     for obligation in graph.candidate_obligations(candidate.logical_id)
                 )
-                if self.config.falsify and not decisive_rejection:
+                if (
+                    self.config.falsify
+                    and not decisive_rejection
+                    and candidate.logical_id not in carried
+                ):
                     falsification_planner = FalsificationPlanner()
                     scheduler_state = scheduler.state()
                     falsification_capacity = min(
@@ -595,7 +644,7 @@ class ProofFlowRunner:
                                 error=str(exc),
                             )
                     falsification_planner.materialize(store, candidate)
-                certificate = compiler.compile(
+                certificate = carried.get(candidate.logical_id) or compiler.compile(
                     candidate,
                     threat_model=threat,
                     facts=extraction.facts,
@@ -621,6 +670,7 @@ class ProofFlowRunner:
                 certificates,
                 candidates,
                 extraction.facts,
+                note=reuse_summary,
             )
             metrics_path, metrics = ProofTelemetryCompiler(store).write()
             paths["metrics"] = metrics_path
@@ -700,6 +750,15 @@ class ProofFlowRunner:
                 }
             )
             store.write_manifest(manifest)
+            not_reusable = seal_session(
+                store, identity, session_id, Path(repo_path), files_at_start
+            )
+            if not_reusable:
+                manifest["not_reusable_because"] = not_reusable
+                store.write_manifest(manifest)
+                notice = f"This session cannot be reused with --previous-session: {not_reusable}."
+                logger.warning("%s", notice)
+                reuse_summary = f"{reuse_summary} {notice}".strip()
             return ProofFlowResult(
                 session_id=session_id,
                 repo_path=repo_path,
@@ -712,8 +771,10 @@ class ProofFlowRunner:
                 duration_seconds=time.monotonic() - started,
                 status=status,
                 errors=errors,
+                reuse_summary=reuse_summary,
             )
         except ProofPreflightError as exc:
+            logger.warning("Proof flow stopped before the investigation: %s", exc)
             error = {
                 "stage": "preflight",
                 "message": str(exc),
@@ -1047,6 +1108,69 @@ class ProofFlowRunner:
                 missing=("analysis_sandbox",),
             ) from exc
         return SandboxCommandRunner(container, host_root=repo_path)
+
+    def _reuse_identity(
+        self,
+        snapshot: RepositorySnapshot,
+        manifest: dict[str, Any],
+        repo_path: Path,
+        command_runner: CommandRunner | None,
+    ) -> dict[str, Any]:
+        """Describe this run, so that a later one can tell whether it is comparable."""
+
+        container = getattr(command_runner, "container", None)
+        # The image holds the compiler and libraries that validation runs with.
+        sandbox_image = getattr(container, "image_id", None)
+        if container is not None and sandbox_image is None:
+            # Only Docker reports the image. An unknown one must not equal another.
+            sandbox_image = f"unknown in session {manifest['session_id']}"
+        compile_commands = self._compile_commands_path(repo_path)
+        input_digests = {
+            name: manifest.get(name, {}).get("digest")
+            for name in ("validation_manifest", "scheduler_calibration", "learning_registry")
+        }
+        return run_identity(
+            settings={
+                **input_digests,
+                "compile_commands": (
+                    hashlib.sha256(compile_commands.read_bytes()).hexdigest()
+                    if compile_commands.is_file()
+                    else None
+                ),
+                "sandbox_image": sandbox_image,
+                "sandbox_memory_mb": self.config.sandbox_memory_mb,
+                "sandbox_cpus": self.config.sandbox_cpus,
+                "sandbox_runtime": self.config.gvisor_runtime,
+                # Replaces the three requested values by those in effect.
+                **self._sandbox_settings(container),
+                "compiler": snapshot.compiler,
+                "build_configuration": self.config.build_configuration,
+                "falsify": self.config.falsify,
+                "exploration": self.config.exploration_fraction > 0,
+                "evaluation_hints": self.config.evaluation_hints,
+            },
+            tool_versions=snapshot.tool_versions,
+            model_client=self._model_client,
+        )
+
+    @staticmethod
+    def _sandbox_settings(container: Any | None) -> dict[str, Any]:
+        """Return every setting of the running sandbox that a command in it can notice.
+
+        A setting that is added later counts too, unless it is excluded here.
+        """
+
+        config = getattr(container, "config", None)
+        if not isinstance(config, SandboxConfig):
+            return {}
+        settings = asdict(config)
+        # The image is compared by its digest. The others only identify the container.
+        for name in ("image", "name", "labels", "auto_remove"):
+            del settings[name]
+        # Host paths differ between runs. A command sees only the target and the mode.
+        settings["mounts"] = [[target, mode] for _, target, mode in config.mounts]
+        settings["env"].pop("CLEARWING_SESSION_ID", None)
+        return {f"sandbox_{name}": value for name, value in settings.items()}
 
     def _model_client(self, route: str) -> Any | None:
         if self.model_client_factory is None:

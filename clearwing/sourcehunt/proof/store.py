@@ -70,6 +70,12 @@ class ProofStore:
         for relative in directories:
             (self.root / relative).mkdir(parents=True, exist_ok=True)
 
+    @staticmethod
+    def collection_paths() -> list[Path]:
+        """Return every record file, relative to the session directory."""
+
+        return list(_COLLECTIONS.values())
+
     def path_for(self, model_type: type[StrictModel]) -> Path:
         for registered, relative in _COLLECTIONS.items():
             if issubclass(model_type, registered):

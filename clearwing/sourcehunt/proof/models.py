@@ -458,6 +458,14 @@ class ContextPacket(VersionedRecord):
         }
 
 
+class CarriedFrom(StrictModel):
+    """Where a reused certificate was proven."""
+
+    session_id: str
+    commit: str
+    certificate_id: str
+
+
 class Certificate(VersionedRecord):
     id_prefix: ClassVar[str] = "certificate"
 
@@ -481,6 +489,8 @@ class Certificate(VersionedRecord):
     validity: Literal["current", "stale"] = "current"
     invalidated_by: list[str] = Field(default_factory=list)
     stale_reason: str | None = None
+    # Set when an earlier session proved this for exactly the same files.
+    carried_from: CarriedFrom | None = None
 
     def identity_payload(self) -> Any:
         return {

@@ -105,24 +105,101 @@ def _dirty_tree_digest(root: Path) -> str | None:
     return digest.hexdigest()
 
 
+def disk_digest(root: Path) -> str:
+    """Hash the files on disk, whatever Git reports about them.
+
+    Git calls a file unchanged when it only looks unchanged after line ending
+    conversion or a filter, and it can be told to ignore submodules. A command that
+    runs in the repository sees the bytes on disk. So this covers every file, link,
+    and folder with its permissions, also inside submodules, except `.git` and the
+    paths that Git ignores. If anything cannot be read there is no digest, only an
+    error.
+    """
+
+    ignored = _ignored_paths(root)
+    digest = hashlib.sha256()
+    folders = [b""]
+    try:
+        while folders:
+            folder = folders.pop()
+            location = os.path.join(os.fsencode(root), folder)
+            digest.update(folder + b"\0folder %o\0" % (os.stat(location).st_mode & 0o7777))
+            for entry in sorted(os.scandir(location), key=lambda entry: entry.name):
+                path = folder + entry.name
+                if entry.name == b".git" or path in ignored:
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    folders.append(path + b"/")
+                else:
+                    digest.update(path + b"\0" + _file_record(entry))
+    except OSError as exc:
+        raise SnapshotError(str(exc)) from exc
+    return digest.hexdigest()
+
+
+def _ignored_paths(root: Path) -> set[bytes]:
+    listed = _git(
+        root,
+        *("ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"),
+        required=True,
+        text=False,
+    )
+    assert isinstance(listed, bytes)
+    paths = set(listed.split(b"\0"))
+    # Git also lists a folder that is not ignored itself, if every file in it is.
+    # It may hold a named pipe, which Git never mentions, so ask about each folder.
+    folders = {path for path in paths if path.endswith(b"/")}
+    confirmed = _git(
+        root,
+        *("check-ignore", "-z", "--stdin"),
+        required=True,
+        text=False,
+        # Without "./", a name that starts with a colon has a special meaning.
+        stdin=b"".join(b"./" + path + b"\0" for path in folders),
+        # Git exits with 1 if none of them is ignored.
+        success=(0, 1),
+    )
+    assert isinstance(confirmed, bytes)
+    ignored_folders = {path[2:].rstrip(b"/") for path in confirmed.split(b"\0")}
+    return (paths - folders) | ignored_folders
+
+
+def _file_record(entry: os.DirEntry[bytes]) -> bytes:
+    if entry.is_symlink():
+        return b"link\0" + hashlib.sha256(os.readlink(entry.path)).digest()
+    if not entry.is_file():
+        # Reading a named pipe would wait forever.
+        # `!r` escapes the bytes of a name that is not UTF-8. Reports cannot hold them.
+        raise SnapshotError(f"{os.fsdecode(entry.path)!r} is not a regular file")
+    content = hashlib.sha256()
+    with open(entry.path, "rb") as stream:
+        permissions = os.fstat(stream.fileno()).st_mode & 0o7777
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            content.update(block)
+    return b"file %o\0" % permissions + content.digest()
+
+
 def _git(
     root: Path,
     *arguments: str,
     required: bool,
     text: bool = True,
+    stdin: bytes | None = None,
+    success: tuple[int, ...] = (0,),
 ) -> str | bytes:
     try:
         result = subprocess.run(
             ["git", "-C", os.fspath(root), *arguments],
             check=False,
             capture_output=True,
+            input=stdin,
             timeout=30,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         if required:
             raise SnapshotError(f"Unable to run git: {exc}") from exc
         return "" if text else b""
-    if result.returncode != 0:
+    if result.returncode not in success:
         if required:
             error = result.stderr.decode("utf-8", errors="replace").strip()
             raise SnapshotError(error or "git command failed")

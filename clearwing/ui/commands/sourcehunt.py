@@ -133,6 +133,23 @@ def add_parser(subparsers):
         help="Explicitly promoted Phase-5 mechanism registry (not for strict blind baselines)",
     )
     parser.add_argument(
+        "--previous-session",
+        default=None,
+        metavar="DIR",
+        help=(
+            "With --flow proof: a finished session of the same repository; its findings are "
+            "reused if no file has changed since"
+        ),
+    )
+    parser.add_argument(
+        "--reuse-rejections",
+        action="store_true",
+        help=(
+            "With --previous-session: also reuse rejections. A wrongly kept rejection hides a "
+            "bug, so by default they are investigated again"
+        ),
+    )
+    parser.add_argument(
         "--build-configuration",
         default="default",
         metavar="NAME",
@@ -1357,6 +1374,8 @@ def handle(cli, args):
             proof_validation_manifest=args.validation_manifest,
             proof_scheduler_calibration=args.scheduler_calibration,
             proof_learning_registry=args.proof_learning_registry,
+            proof_previous_session=args.previous_session,
+            proof_reuse_rejections=args.reuse_rejections,
             proof_build_configuration=args.build_configuration,
             proof_clang_binary=args.clang_binary,
             proof_max_actions=args.proof_max_actions,
@@ -1399,6 +1418,8 @@ def handle(cli, args):
         f"  Findings: {len(result.findings)} ({len(result.verified_findings)} verified)"
     )
     cli.console.print(f"  Critical: {result.critical_count}, High: {result.high_count}")
+    if result.reuse_summary:
+        cli.console.print(f"  {result.reuse_summary}")
     cli.console.print(f"  Spend: ${result.cost_usd:.4f}")
     spt = result.spent_per_tier
     cli.console.print(

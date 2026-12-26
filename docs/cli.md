@@ -286,6 +286,121 @@ ledger, so the dollar budget stays a lifetime cap across the resume. The repo
 and hunt options must match the original run; the model, endpoint, and
 credentials may change.
 
+### Reusing an earlier proof session
+
+```bash
+clearwing sourcehunt <repo_url_or_path> --flow proof \
+  --previous-session <output-dir>/<session> [--reuse-rejections]
+```
+
+`--previous-session` takes a finished proof session of the same repository. It is for
+analyzing the same commit again: to repeat a run, to continue with a larger budget
+after a run that reached its budget, or to write the reports to another directory. A
+run that was killed cannot be reused.
+
+**Certificates are carried only if the files on disk are byte-for-byte those of the
+earlier session.** Any difference re-investigates everything, even one line of
+documentation. Reuse across changes (incremental reuse) is not implemented: text
+does not show every way in which one file can affect another, so no certificate can
+be shown to be unaffected. A different commit with exactly the same files, for
+example after the commit message was amended, counts as the same commit.
+
+Each session records one digest of its files and directories: paths, bytes, permission
+bits, and link targets, including everything in checked-out submodules. It leaves out
+`.git` and the paths that Git ignores. A directory that only contains ignored files is
+not ignored itself, so adding or removing it is a change. Two clones made with a
+different umask have different permission bits. The digest does not depend on what
+Git reports, so it also covers converted line endings, filters, file modes that Git
+was told to disregard, and submodules with an `ignore` setting.
+
+The digest is taken at the start and again at the end of every proof run. If the two
+differ, files changed while the run was in progress, and the session cannot be reused.
+The run summary then says so, and `not_reusable_because` in `manifest.json` has the
+reason. The results of the run itself are kept.
+
+| Certificate | `--previous-session` | with `--reuse-rejections` |
+|---|---|---|
+| FINDING | carried forward | carried forward |
+| REJECTION | always investigated again | carried forward |
+| INCOMPLETE | never carried | never carried |
+
+A certificate is carried forward without any action or model call. Rejections need
+the second flag because a wrongly kept REJECTION hides a bug, and the limits below
+apply to it.
+
+INCOMPLETE candidates are investigated again in every run, so reuse saves only the
+work for the settled certificates. In a repository where most candidates are
+INCOMPLETE that is little, and a run that reaches its budget spends what was saved on
+those candidates.
+
+Nothing is carried forward if one of these is true:
+
+- A file was changed, added, or deleted, committed or not. Untracked files count,
+  unless Git ignores them. Ignored source files that the analysis reads count too.
+- A file or directory could not be read in one of the two runs, or is something else
+  than a file, link, or directory, such as a named pipe.
+- A source file could not be analyzed and Git ignores it, so nothing shows whether
+  it changed.
+- Git cannot list the changes.
+- The run is configured differently: the source of the proof engine and of the code it
+  uses for analysis, harnesses, model calls, and sandbox commands; parsers, tool
+  versions, models and their settings, validation manifest, compile commands,
+  calibration, learning registry, evaluation hints, falsification, or exploration on
+  or off. Budgets may differ.
+- The sandbox differs: image, memory limit (`--sandbox-memory-mb`), CPU limit
+  (`--sandbox-cpus`), runtime (`--gvisor`), process limit, time limit, network mode,
+  user and groups, capabilities, security options, mounts, or environment. Without
+  `--sandbox-cpus` the CPU limit depends on the machine. Only the Docker sandbox
+  reports its image, so nothing is carried between runs in another one.
+- The source analysis covered something else than before, or reported errors.
+
+A single certificate is also investigated again if its candidate, facts, threat
+model, assumptions, or proof plan differ from the earlier ones, or if a record
+behind it is missing.
+
+The run stops before the first model call if the previous session did not
+finish, was modified afterwards, has a missing or altered artifact, analyzed
+uncommitted or untracked files or files that changed during that run, or belongs to
+a commit that is missing from this repository. A shallow checkout can lack that
+commit. It also stops if the target is not the top directory of its Git repository,
+or if `git update-index --assume-unchanged` or `--skip-worktree` is set for a file,
+because Git then hides its changes. A sparse checkout sets `--skip-worktree`.
+Keep `--output-dir` outside the repository or ignored by Git.
+
+The run summary and `report.md` say how many certificates were carried forward,
+how many of those are rejections, and how many rejections were investigated
+again because `--reuse-rejections` was not given. If nothing could be carried
+forward, they give the reason. If Git reports the change, that includes the first
+changed file and the number of such files. Carried certificates name the session and
+commit that proved them in `report.md`, `findings.json` (`carried_from`), and the
+SARIF properties. The `reuse` section of `manifest.json` lists each invalidated
+certificate with the reason.
+
+Known limits. These differences are **not** noticed, so a certificate carried
+across one of them can be wrong:
+
+- Environment variables outside the sandbox.
+- Files that Git ignores, such as local configuration or a rebuilt binary, the content
+  of `.git`, and files outside the repository, even if a link in the repository points
+  to them.
+- Time stamps and owners of files. A validation command that runs `make` can depend on
+  time stamps.
+- Versions of libraries that are installed outside the repository and the sandbox
+  image, and Clearwing code other than the parts named above. For example, the source
+  of a sandbox mount on the host is not compared, so a change in `hunter_sandbox.py`
+  that mounts a different host directory at the same place is not noticed.
+- A file that was edited while the earlier run was in progress, if the edit was undone
+  byte for byte before that run finished. The digest is taken only at the start and at
+  the end of a run.
+
+Validation commands are not run again for a carried FINDING.
+
+The session digests detect accidental or partial edits. They are not a
+signature: someone who can write to the directory can also recompute them.
+
+The exploration share of the budget still makes its own model call. Pass
+`--exploration-budget 0` to skip it.
+
 ### `sourcehunt --nday` — N-day exploit pipeline
 
 ```bash
