@@ -11,6 +11,7 @@ symbol in it a second time, and the link would fail.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import PurePosixPath
 
 _LINKABLE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx"}
@@ -25,14 +26,21 @@ def harness_suffix(target_path: str) -> str:
     return ".cc" if PurePosixPath(target_path).suffix in _CXX_SUFFIXES else ".c"
 
 
-def fuzz_compile_command(harness_path: str, target_paths: list[str], binary_path: str) -> list[str]:
+def fuzz_compile_command(
+    harness_path: str,
+    target_paths: list[str],
+    binary_path: str,
+    extra_include_dirs: Sequence[str] = (),
+) -> list[str]:
     """Return the argv that builds a libFuzzer binary inside the sandbox.
 
     All paths are container paths. The result is an argv list, not a shell
     string, because target file names come from the repository under test.
+    ``extra_include_dirs`` is for a target that was copied out of its folder:
+    its quoted includes still have to be found where the original lives.
     """
     sources = [harness_path]
-    include_dirs = ["/workspace", "/workspace/include"]
+    include_dirs = ["/workspace", "/workspace/include", *extra_include_dirs]
     for target in target_paths:
         include_dirs.append(str(PurePosixPath(target).parent))
         # A header has nothing to link; the harness includes it instead.

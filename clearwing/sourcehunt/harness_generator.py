@@ -38,6 +38,7 @@ from clearwing.llm import AsyncLLMClient, BudgetExceeded
 from clearwing.sandbox.hunter_sandbox import HunterSandbox
 
 from .fuzz_build import fuzz_compile_command, harness_suffix
+from .reproducer import read_crash_input
 from .state import FileTarget
 
 logger = logging.getLogger(__name__)
@@ -292,7 +293,7 @@ class HarnessGenerator:
             if crashed:
                 output = run_result.stdout or run_result.stderr
                 report = _parse_sanitizer_report(output)
-                crash_input = _read_crash_input(sandbox, output, artifact_prefix)
+                crash_input = read_crash_input(sandbox, output, artifact_prefix)
 
             return SeededCrash(
                 file=file_target.get("path", ""),
@@ -376,26 +377,6 @@ def _guess_target_function(source: str) -> str | None:
         if not is_static and name not in _NOT_A_TARGET:
             candidates.append(name)
     return candidates[-1] if candidates else None
-
-
-def _read_crash_input(sandbox: Any, fuzzer_output: str, artifact_prefix: str) -> bytes:
-    """Read back the crashing input that libFuzzer says it saved."""
-    # Imported here because clearwing.bench.replay imports this package.
-    from clearwing.bench.replay import read_input_file
-
-    # libFuzzer names the file after the kind of failure and the input's SHA-1.
-    saved = re.findall(
-        re.escape(artifact_prefix) + r"(?:crash|leak|oom|timeout)-[0-9a-f]{40}", fuzzer_output
-    )
-    if not saved:
-        logger.warning("libFuzzer reported a crash but saved no input")
-        return b""
-    try:
-        return read_input_file(sandbox, saved[-1])
-    except Exception as e:
-        # The report is still worth keeping without the input.
-        logger.warning("Could not read crash input %s: %s", saved[-1], e)
-        return b""
 
 
 def _strip_markdown_fences(content: str) -> str:
