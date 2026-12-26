@@ -388,13 +388,19 @@ def build_rerun_poc_callback(
     # candidate_diff is the exact proposed patch to replay.
     runner = PocRunner(sandbox, repo_path_in_sandbox, config)
 
-    baseline_checked = False
+    # One baseline replay per finding, not per callback: a callback that is
+    # reused for a second finding must not trust the first finding's baseline.
+    baselines_checked: set[tuple[str, str, str]] = set()
 
     def rerun(_sandbox: Any, finding: Finding, candidate_diff: str = "") -> bool:
-        nonlocal baseline_checked
-        if not baseline_checked:
+        key = (
+            str(finding.get("id") or ""),
+            str(finding.get("file") or ""),
+            str(finding.get("poc") or ""),
+        )
+        if key not in baselines_checked:
             require_reproducing_baseline(runner, finding)
-            baseline_checked = True
+            baselines_checked.add(key)
         report = runner.replay(finding, candidate_diff)
         return bool(report.get("still_crashes", True))
 
