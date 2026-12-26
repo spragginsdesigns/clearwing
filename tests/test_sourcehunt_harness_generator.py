@@ -8,13 +8,16 @@ mocked sandbox so they run fast and don't need docker or gcc.
 
 from __future__ import annotations
 
+import base64
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from genai_pyo3 import ChatResponse
 
 from clearwing.sandbox.container import ExecResult
 from clearwing.sourcehunt.harness_generator import (
+    HarnessCompileError,
     HarnessGenerator,
     HarnessGeneratorConfig,
     HarnessGeneratorResult,
@@ -67,12 +70,14 @@ class _FakeSandbox:
     def __init__(self, exec_results: list[ExecResult]):
         self._exec_results = list(exec_results)
         self._writes: list[tuple[str, bytes]] = []
+        self.commands: list[list[str]] = []
         self.stopped = False
 
     def write_file(self, container_path: str, content: bytes) -> None:
         self._writes.append((container_path, content))
 
     def exec(self, cmd, timeout=None, env=None, workdir=None) -> ExecResult:
+        self.commands.append(cmd)
         if not self._exec_results:
             return ExecResult(exit_code=0, stdout="", stderr="", duration_seconds=0)
         return self._exec_results.pop(0)
@@ -155,6 +160,27 @@ int second(int b) { return b; }
 int third(int c) { return c; }
 """
         assert _guess_target_function(src) == "third"
+
+    def test_static_function_skipped(self):
+        """The harness is linked separately, so it cannot call a static function."""
+        src = """
+int parse(int a) { return a; }
+static int helper(int b) { return b; }
+"""
+        assert _guess_target_function(src) == "parse"
+
+    def test_control_flow_is_not_a_function(self):
+        src = """
+int parse(int a) {
+    if (a) {
+        return 1;
+    }
+    while (a) {
+    }
+    return 0;
+}
+"""
+        assert _guess_target_function(src) == "parse"
 
 
 # --- Helpers: markdown-fence stripping -------------------------------------
@@ -270,7 +296,7 @@ int decode(const uint8_t *d, size_t n) {
         assert crash.crashed is True
         assert "heap-buffer-overflow" in crash.report
 
-    def test_compile_failure_returns_none(self, tmp_path):
+    def test_compile_failure_raises_with_compiler_output(self, tmp_path):
         src_file = tmp_path / "parser.c"
         src_file.write_text("int decode(unsigned char *d, int n) { return *d; }\n")
         harness_llm = _mock_llm(
@@ -279,14 +305,60 @@ int decode(const uint8_t *d, size_t n) {
         fake = _FakeSandbox(
             [
                 # Compile fails
-                ExecResult(exit_code=1, stdout="syntax error", stderr="", duration_seconds=0.1),
+                ExecResult(exit_code=1, stdout="", stderr="syntax error", duration_seconds=0.1),
             ]
         )
         gen = HarnessGenerator(harness_llm, sandbox_factory=lambda: fake)
         ft = _ft("parser.c", str(src_file), tags=["parser"], surface=5)
-        crash = gen._fuzz_one(ft, str(tmp_path))
-        assert crash is None  # no crash to seed
+        with pytest.raises(HarnessCompileError, match="syntax error"):
+            gen._fuzz_one(ft, str(tmp_path))
         assert fake.stopped is True
+
+    def test_target_file_is_linked_and_crash_input_kept(self, tmp_path):
+        src_file = tmp_path / "parser.c"
+        src_file.write_text("int decode(const unsigned char *d, unsigned n) { return 0; }\n")
+        crash_name = "crash-" + "a" * 40
+
+        class CrashingSandbox(_FakeSandbox):
+            def exec(self, cmd, timeout=None, env=None, workdir=None) -> ExecResult:
+                self.commands.append(cmd)
+                if cmd[0] == "clang":
+                    return ExecResult(0, "", "", 0.1)
+                if "-artifact_prefix=" in cmd[2]:
+                    prefix = cmd[2].split("-artifact_prefix=")[1].split()[0]
+                    self.saved_input = prefix + crash_name
+                    return ExecResult(77, f"Test unit written to {self.saved_input}\n", "", 1.0)
+                assert self.saved_input in cmd
+                return ExecResult(0, base64.b64encode(b"\x00boom").decode(), "", 0.1)
+
+        fake = CrashingSandbox([])
+        gen = HarnessGenerator(_mock_llm("int x;"), sandbox_factory=lambda: fake)
+        crash = gen._fuzz_one(_ft("src/parser.c", str(src_file), tags=["parser"]), str(tmp_path))
+
+        assert "/workspace/src/parser.c" in fake.commands[0]
+        assert fake.saved_input.startswith("/scratch/")
+        assert crash is not None
+        assert crash.minimized_input == b"\x00boom"
+
+    def test_unreadable_crash_input_keeps_the_report(self, tmp_path):
+        src_file = tmp_path / "parser.c"
+        src_file.write_text("int decode(const unsigned char *d, unsigned n) { return 0; }\n")
+
+        class UnreadableSandbox(_FakeSandbox):
+            def exec(self, cmd, timeout=None, env=None, workdir=None) -> ExecResult:
+                if cmd[0] == "clang":
+                    return ExecResult(0, "", "", 0.1)
+                if "-artifact_prefix=" in cmd[2]:
+                    prefix = cmd[2].split("-artifact_prefix=")[1].split()[0]
+                    report = "==1==ERROR: AddressSanitizer: heap-buffer-overflow\n"
+                    return ExecResult(77, f"{report}{prefix}crash-{'a' * 40}\n", "", 1.0)
+                return ExecResult(1, "", "head: cannot open", 0.1)
+
+        gen = HarnessGenerator(_mock_llm("int x;"), sandbox_factory=lambda: UnreadableSandbox([]))
+        crash = gen._fuzz_one(_ft("parser.c", str(src_file), tags=["parser"]), str(tmp_path))
+        assert crash is not None
+        assert "heap-buffer-overflow" in crash.report
+        assert crash.minimized_input == b""
 
     def test_no_target_function_returns_none(self, tmp_path):
         """If the file has no guessable function, skip it."""
@@ -352,6 +424,19 @@ class TestRunTopLevel:
         assert result.harnesses_generated == 2
         assert result.harnesses_crashed == 1
         assert len(result.seeded_crashes) == 1
+
+    def test_run_counts_and_logs_compile_failures(self, tmp_path, caplog):
+        src_file = tmp_path / "parser.c"
+        src_file.write_text("int decode(const unsigned char *d, unsigned n) { return 0; }\n")
+        gen = HarnessGenerator(
+            _mock_llm("int x;"),
+            sandbox_factory=lambda: _FakeSandbox([ExecResult(1, "", "h.c:3: bad type\n", 0.1)]),
+        )
+        with caplog.at_level("WARNING"):
+            result = gen.run([_ft("parser.c", str(src_file), tags=["parser"])], str(tmp_path))
+        assert result.harnesses_generated == 0
+        assert result.harnesses_failed_to_compile == 1
+        assert "h.c:3: bad type" in caplog.text
 
 
 # --- HuntPoolConfig plumbing -----------------------------------------------

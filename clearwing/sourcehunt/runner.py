@@ -2122,6 +2122,14 @@ class SourceHuntRunner:
                             len(seeded_crashes),
                             hg_result.harnesses_generated,
                         )
+                        if hg_result.harnesses_failed_to_compile and not (
+                            hg_result.harnesses_generated
+                        ):
+                            pipeline_status.record_degraded(
+                                "harness_generator",
+                                f"None of {hg_result.harnesses_failed_to_compile} harnesses "
+                                "compiled; hunting without crash context",
+                            )
                     except BudgetExceeded:
                         logger.info("Harness generation stopped at the run budget")
                         pipeline_status.record(
@@ -4289,6 +4297,11 @@ class SourceHuntRunner:
             manager = HunterSandbox(
                 repo_path=repo_path,
                 languages=languages,
+                # libFuzzer harnesses need clang. Only C/C++ files are fuzzed, so
+                # other projects do not pay for the larger image.
+                extra_features=(
+                    ["toolchain.clang"] if {"c", "cpp"}.intersection(languages) else []
+                ),
                 deep_agent_mode=use_deep,
                 default_cpus=self._sandbox_cpus,
                 default_memory_mb=self._sandbox_memory_mb or 4096,
