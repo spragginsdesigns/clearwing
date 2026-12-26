@@ -95,6 +95,12 @@ input for the next:
    ASan + UBSan), run for a per-file budget, capture any crashes and
    the inputs that caused them. Hunters for fuzzed files then get
    the easier "explain this crash" prompt instead of cold-reading.
+   A crash found by fuzzing (here or by a hunter's `fuzz_harness` tool)
+   is saved on the finding as a `reproducer`: the harness source, the
+   target file and the crashing input. The stability check and the
+   patch gates rebuild that harness and rerun that input, so a crash
+   in a library function can be replayed even though the file has no
+   `main()` of its own.
 4. **Tiered hunt** (`clearwing.sourcehunt.pool.HunterPool`) — files
    split into Tier A/B/C by priority. Budget allocated 70/25/5 with
    rollover. Tier C files get a narrower `build_propagation_auditor_tools(ctx)`

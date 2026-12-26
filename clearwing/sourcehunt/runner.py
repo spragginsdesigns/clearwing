@@ -81,6 +81,7 @@ from .preprocessor import (
 )
 from .project_tests import ProjectTestResult, run_project_tests
 from .ranker import Ranker, RankerConfig
+from .reproducer import REPRODUCER_KEY, make_reproducer, reproducer_for
 from .state import (
     EvidenceLevel,
     FileTarget,
@@ -2170,6 +2171,7 @@ class SourceHuntRunner:
                     "report": c.report,
                     "target_function": c.target_function,
                     "harness_source": c.harness_source,
+                    REPRODUCER_KEY: make_reproducer(c.harness_source, c.file, c.minimized_input),
                 }
 
             # Build a per-file Semgrep hint lookup so hunters get their file's hits
@@ -2532,7 +2534,7 @@ class SourceHuntRunner:
                 stability_eligible = [
                     f
                     for f in verified
-                    if f.get("poc")
+                    if (f.get("poc") or reproducer_for(f))
                     and f.get("crash_evidence")
                     and evidence_at_or_above(
                         f.get("evidence_level", "suspicion"),
