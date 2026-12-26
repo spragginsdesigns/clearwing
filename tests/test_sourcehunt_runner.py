@@ -14,13 +14,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from genai_pyo3 import ChatResponse, ToolCall
 
 from clearwing.sandbox.container import ExecResult
 from clearwing.sourcehunt.checkpoints import HuntResult
+from clearwing.sourcehunt.harness_generator import HarnessGeneratorResult
 from clearwing.sourcehunt.pool import assign_tier
 from clearwing.sourcehunt.preprocessor import Preprocessor
 from clearwing.sourcehunt.ranker import Ranker
@@ -214,6 +215,30 @@ class TestStandardDepth:
         # Output paths exist
         for fmt, path in result.output_paths.items():
             assert Path(path).exists(), f"{fmt} not written"
+
+    def test_harness_stage_is_degraded_when_nothing_compiled(self, tmp_path):
+        runner = SourceHuntRunner(
+            repo_url=str(FIXTURE_C_PROPAGATION),
+            local_path=str(FIXTURE_C_PROPAGATION),
+            depth="standard",
+            seed_harness_crashes=True,
+            budget_usd=1.0,
+            output_dir=str(tmp_path),
+            ranker_llm=_make_ranker_llm(["src/codec_a.c"]),
+            hunter_llm=_make_hunter_llm(),
+            verifier_llm=_make_verifier_llm(),
+            sandbox_factory=MagicMock(),
+            no_exploit=True,
+        )
+        with patch("clearwing.sourcehunt.runner.HarnessGenerator") as generator:
+            generator.return_value.run.return_value = HarnessGeneratorResult(
+                harnesses_failed_to_compile=3
+            )
+            result = runner.run()
+
+        stage = result.pipeline_status.stages["harness_generator"]
+        assert stage.outcome is StageOutcome.DEGRADED
+        assert "None of 3 harnesses compiled" in stage.fallback_description
 
     def test_codec_limits_h_lands_in_tier_b_not_c(self, tmp_path):
         ranker_llm = _make_ranker_llm(
