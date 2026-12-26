@@ -65,7 +65,7 @@ Two root modules (`clearwing/__init__.py` and `clearwing/capabilities.py`, `120`
 | `clearwing/safety/` | 13 | 1,298 | Prompt-injection and shell guardrails, per-session JSONL audit, target auth, CVSS 3.1 dedup |
 | `clearwing/runners/` | 8 | 1,125 | Headless CI/CD runner + SARIF v2.1.0, flat/tiered `ParallelExecutor`, DAG `WorkflowEngine` |
 | `clearwing/exploitation/` | 13 | 1,032 | Metasploit JSON-RPC bridge, async credential crackers, RCE/privesc runners, 90 payloads, beacons |
-| `clearwing/core/` | 11 | 1,018 | `Config`, `CoreEngine`, 22-event singleton `EventBus`, dynamic module loader, 20 markdown skills |
+| `clearwing/core/` | 11 | 1,018 | `Config`, `CoreEngine`, 23-event singleton `EventBus`, dynamic module loader, 20 markdown skills |
 | `clearwing/asm/` | 10 | 1,002 | Passive-first asset discovery, SQLite delta inventory, monitor, CISA KEV/EPSS, webhooks |
 | `clearwing/analysis/` | 3 | 972 | 8-language static regex + Python AST scanner and intra-procedural Python AST taint tracker |
 | `clearwing/observability/` | 6 | 795 | OpenTelemetry + OpenInference LLM spans, Prometheus metrics, `CostTracker` |
@@ -92,7 +92,7 @@ Two root modules (`clearwing/__init__.py` and `clearwing/capabilities.py`, `120`
 ### Core abstractions (`clearwing/core/` and `clearwing/capabilities.py`)
 
 - **Configuration (`clearwing/core/config.py`):** Merges `DEFAULT_CONFIG` -> `clearwing_home()/config.yaml` -> `~/.clearwing/config.yaml` (when `CLEARWING_HOME` overrides home) -> explicit config path. Also defines `ScanConfig` and `SourceHuntLimits`.
-- **Event bus (`clearwing/core/events.py`, `event_payloads.py`):** Thread-safe singleton `EventBus` with 22 `EventType` values, 8 frozen typed payload dataclasses, and subscriber exception isolation.
+- **Event bus (`clearwing/core/events.py`, `event_payloads.py`):** Thread-safe singleton `EventBus` with 23 `EventType` values, 9 frozen typed payload dataclasses, and subscriber exception isolation.
 - **Capabilities (`clearwing/capabilities.py`):** Import-time probes for 6 optional subsystems (`guardrails`, `memory`, `telemetry`, `events`, `audit`, `knowledge`) exposed via `capabilities.has(name)`.
 - **Skills (`clearwing/core/skills/loader.py`):** `SkillLoader` discovers 20 built-in markdown guides (13 under `vulnerabilities/`, 7 under `crypto/`) plus user files in `~/.clearwing/skills/custom`.
 
