@@ -136,6 +136,9 @@ class SourceHuntResult:
     pipeline_status: PipelineStatus = field(default_factory=PipelineStatus)
     status: str = "completed"
     budget_usd: float = 0.0
+    # What a proof run took over from `--previous-session`, and why a later run
+    # cannot reuse it, if so. In one line.
+    reuse_summary: str = ""
 
     @property
     def critical_count(self) -> int:
@@ -429,6 +432,8 @@ class SourceHuntRunner:
         proof_validation_manifest: str | None = None,
         proof_scheduler_calibration: str | None = None,
         proof_learning_registry: str | None = None,
+        proof_previous_session: str | None = None,
+        proof_reuse_rejections: bool = False,
         proof_build_configuration: str = "default",
         proof_clang_binary: str = "clang",
         proof_max_actions: int = 200,
@@ -586,6 +591,10 @@ class SourceHuntRunner:
                 if proof_learning_registry is not None
                 else p.learning_registry
             )
+            proof_previous_session = (
+                proof_previous_session if proof_previous_session is not None else p.previous_session
+            )
+            proof_reuse_rejections = proof_reuse_rejections or p.reuse_rejections
             proof_build_configuration = (
                 proof_build_configuration
                 if proof_build_configuration != "default"
@@ -671,6 +680,10 @@ class SourceHuntRunner:
             raise ValueError("stop_after is currently supported only for legacy flow")
         if enable_semgrep and flow != "legacy":
             raise ValueError("Semgrep is currently supported only for legacy flow")
+        if proof_previous_session is not None and flow != "proof":
+            raise ValueError("a previous session is supported only by the proof flow")
+        if proof_reuse_rejections and proof_previous_session is None:
+            raise ValueError("reusing rejections needs a previous session")
         if proof_max_actions < 1:
             raise ValueError("proof_max_actions must be positive")
         if proof_max_model_calls < 0 or proof_max_dynamic_actions < 0:
@@ -816,6 +829,8 @@ class SourceHuntRunner:
         self._proof_validation_manifest = proof_validation_manifest
         self._proof_scheduler_calibration = proof_scheduler_calibration
         self._proof_learning_registry = proof_learning_registry
+        self._proof_previous_session = proof_previous_session
+        self._proof_reuse_rejections = proof_reuse_rejections
         self._proof_build_configuration = proof_build_configuration
         self._proof_clang_binary = proof_clang_binary
         self._proof_max_actions = proof_max_actions
@@ -1317,6 +1332,8 @@ class SourceHuntRunner:
                 validation_manifest=self._proof_validation_manifest,
                 scheduler_calibration=self._proof_scheduler_calibration,
                 learning_registry=self._proof_learning_registry,
+                previous_session=self._proof_previous_session,
+                reuse_rejections=self._proof_reuse_rejections,
                 build_configuration=self._proof_build_configuration,
                 clang_binary=self._proof_clang_binary,
                 max_actions=self._proof_max_actions,
@@ -1427,6 +1444,7 @@ class SourceHuntRunner:
             exploited_findings=[],
             files_ranked=proof_result.files_analyzed,
             files_hunted=len(proof_result.candidates),
+            reuse_summary=proof_result.reuse_summary,
             duration_seconds=proof_result.duration_seconds,
             cost_usd=total_spent,
             spent_per_tier={"A": total_spent, "B": 0.0, "C": 0.0},

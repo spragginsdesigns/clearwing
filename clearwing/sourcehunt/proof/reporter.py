@@ -21,6 +21,8 @@ class ProofReporter:
         certificates: list[Certificate],
         candidates: list[Candidate],
         facts: list[Fact],
+        *,
+        note: str = "",
     ) -> dict[str, Path]:
         candidate_by_id = {candidate.logical_id: candidate for candidate in candidates}
         finding_payloads = [
@@ -39,7 +41,7 @@ class ProofReporter:
         )
         report_path = self.store.root / "report.md"
         report_path.write_text(
-            redact_text(self._markdown(certificates, candidate_by_id)),
+            redact_text(self._markdown(certificates, candidate_by_id, note)),
             encoding="utf-8",
         )
         sarif_path = self.store.root / "findings.sarif"
@@ -94,12 +96,18 @@ class ProofReporter:
             "unresolved_obligation_ids": certificate.unresolved_obligation_ids,
             "assumption_ids": certificate.assumption_ids,
             "certificate_validity": certificate.validity,
+            "carried_from": (
+                certificate.carried_from.model_dump(mode="json")
+                if certificate.carried_from is not None
+                else None
+            ),
         }
 
     def _markdown(
         self,
         certificates: list[Certificate],
         candidates: dict[str, Candidate],
+        note: str = "",
     ) -> str:
         lines = [
             "# Clearwing Sourcehunt Proof Report",
@@ -108,6 +116,8 @@ class ProofReporter:
             "blocked obligations are preserved rather than inferred away.",
             "",
         ]
+        if note:
+            lines.extend([markdown_inline(note), ""])
         for certificate in certificates:
             candidate = candidates.get(certificate.candidate_id)
             lines.extend(
@@ -119,9 +129,15 @@ class ProofReporter:
                     f"- Validity: §{markdown_inline(certificate.validity)}§",
                     f"- Reason: {markdown_inline(certificate.reason)}",
                     f"- Proof plans: {markdown_inline(', '.join(certificate.proof_plan_ids) or 'none')}",
-                    "",
                 ]
             )
+            if certificate.carried_from is not None:
+                lines.append(
+                    "- Carried forward: proven in session "
+                    f"`{markdown_inline(certificate.carried_from.session_id)}` at commit "
+                    f"`{markdown_inline(certificate.carried_from.commit)}`, not re-run here"
+                )
+            lines.append("")
             assumptions = [
                 assumption
                 for assumption_id in certificate.assumption_ids
@@ -228,6 +244,7 @@ class ProofReporter:
                             "properties": {
                                 "certificate_id": finding["certificate_id"],
                                 "evidence_ids": finding["evidence_ids"],
+                                "carried_from": finding["carried_from"],
                             },
                         }
                         for finding in findings

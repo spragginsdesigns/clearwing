@@ -120,6 +120,8 @@ class ProofConfig:
     validation_manifest: str | None = None
     scheduler_calibration: str | None = None
     learning_registry: str | None = None
+    previous_session: str | None = None
+    reuse_rejections: bool = False
     build_configuration: str = "default"
     clang_binary: str = "clang"
     max_actions: int = 200

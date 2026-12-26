@@ -1066,6 +1066,12 @@ possible. A removed guard or new caller reopens relevant obligations; a
 comment or unrelated function change should not invalidate the
 certificate.
 
+This is **not implemented**. `--previous-session` carries certificates only when
+the same commit is analyzed again. Any change to the repository re-investigates
+every candidate, because the recorded dependencies do not contain everything that
+can affect a conclusion.
+See [Reusing an earlier proof session](cli.md#reusing-an-earlier-proof-session).
+
 ## Evidence-constrained reporting
 
 The report compiler must enforce a no-unsupported-claims policy.
@@ -1478,6 +1484,9 @@ proof-flow scenario should produce:
     <candidate-id>.json
   metrics/
     run-metrics.json
+  reuse/
+    identity.json
+    seal.json
   spend-ledger.jsonl
   spend-summary.json
   report.md

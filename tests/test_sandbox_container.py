@@ -59,6 +59,14 @@ class TestSandboxContainerLifecycle:
         assert kwargs["mem_limit"] == "2048m"
         assert kwargs["working_dir"] == "/workspace"
 
+    def test_image_id_is_the_digest_of_the_running_image(self, mock_docker):
+        _, container = mock_docker
+        container.attrs = {"Image": "sha256:abc"}
+        sb = SandboxContainer(SandboxConfig(image="alpine:latest"))
+        assert sb.image_id is None
+        sb.start()
+        assert sb.image_id == "sha256:abc"
+
     def test_missing_runtime_raises_instead_of_using_a_weaker_one(self, mock_docker):
         client, _ = mock_docker
         client.containers.run.side_effect = Exception("unknown or invalid runtime name: runsc")

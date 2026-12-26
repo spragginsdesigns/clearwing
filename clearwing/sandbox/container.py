@@ -435,6 +435,12 @@ class SandboxContainer:
         return self._container.short_id if self._container else None
 
     @property
+    def image_id(self) -> str | None:
+        """Digest of the image that runs. A tag such as `latest` can move; this cannot."""
+
+        return self._container.attrs.get("Image") if self._container else None
+
+    @property
     def is_running(self) -> bool:
         return self._container is not None
 
