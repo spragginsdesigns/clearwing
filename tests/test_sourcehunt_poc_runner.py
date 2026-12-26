@@ -15,6 +15,7 @@ import pytest
 from clearwing.sandbox.container import ExecResult
 from clearwing.sourcehunt.poc_runner import (
     PocRunner,
+    ReplayUnavailable,
     build_rerun_poc_callback,
 )
 
@@ -49,6 +50,12 @@ def _finding(**kwargs) -> dict:
     base.update(kwargs)
     return base
 
+
+_BUILD_OK = ExecResult(0, "", "", 1.0)
+_RUN_CRASH = ExecResult(
+    0, "==1==ERROR: AddressSanitizer: heap-buffer-overflow\n__EXITCODE__1", "", 0.2
+)
+_RUN_CLEAN = ExecResult(0, "__EXITCODE__0", "", 0.2)
 
 PATCH = "--- a/src/codec.c\n+++ b/src/codec.c\n@@ -1 +1 @@\n-bug\n+fix\n"
 
@@ -174,6 +181,32 @@ class TestReplayFailsClosed:
         assert report["still_crashes"] is True
         assert "compile failed" in report["notes"]
 
+    def test_compile_failure_is_not_a_reproduction(self):
+        """still_crashes fails closed; reproduced must not, or a broken build
+        would count as having seen the crash."""
+        fake = _FakeSandbox([ExecResult(1, "undefined reference to `main'", "", 0.1)])
+        report = PocRunner(fake).replay(_finding(), candidate_diff="")
+        assert report["still_crashes"] is True
+        assert report["reproduced"] is False
+        assert report["ran"] is False
+
+    def test_compile_error_on_stderr_reaches_the_notes(self):
+        fake = _FakeSandbox([ExecResult(1, "", "ld: undefined reference to `main'", 0.1)])
+        report = PocRunner(fake).replay(_finding(), candidate_diff="")
+        assert "undefined reference to `main'" in report["notes"]
+
+    def test_observed_crash_is_a_reproduction(self):
+        fake = _FakeSandbox([_BUILD_OK, _RUN_CRASH])
+        report = PocRunner(fake).replay(_finding(), candidate_diff="")
+        assert report["reproduced"] is True
+        assert report["still_crashes"] is True
+
+    def test_clean_run_is_not_a_reproduction(self):
+        fake = _FakeSandbox([_BUILD_OK, _RUN_CLEAN])
+        report = PocRunner(fake).replay(_finding(), candidate_diff="")
+        assert report["reproduced"] is False
+        assert report["still_crashes"] is False
+
     def test_no_file_path_returns_crash(self):
         runner = PocRunner(_FakeSandbox([]))
         report = runner.replay({"id": "f"}, "anything")
@@ -278,25 +311,61 @@ class TestBuildRerunPocCallback:
     def test_callback_returns_bool(self):
         fake = _FakeSandbox(
             [
+                _BUILD_OK,  # baseline: cc
+                _RUN_CRASH,  # baseline: the PoC crashes the unpatched source
                 ExecResult(0, "", "", 0.1),  # mkdir && cp
                 ExecResult(0, "", "", 0.1),  # patch
-                ExecResult(0, "", "", 1.0),  # cc
-                ExecResult(0, "__EXITCODE__0", "", 0.2),  # run ok
+                _BUILD_OK,  # cc
+                _RUN_CLEAN,  # run ok
             ]
         )
         cb = build_rerun_poc_callback(fake)
         result = cb(fake, _finding(), candidate_diff="--- a/x\n+++ b/x\n@@ @@")
         assert result is False  # crash is gone
 
-    def test_callback_signature_accepts_original_two_args(self):
-        """Backwards-compat: the verifier passes (sandbox, finding) — no diff."""
+    def test_baseline_is_replayed_once_per_callback(self):
         fake = _FakeSandbox(
             [
-                ExecResult(0, "", "", 1.0),  # cc
-                ExecResult(0, "__EXITCODE__0", "", 0.2),  # run ok
+                _BUILD_OK,  # baseline: cc
+                _RUN_CRASH,  # baseline: run
+                _BUILD_OK,  # first candidate: cc (empty diff, so no apply step)
+                _RUN_CRASH,  # first candidate: run
+                _BUILD_OK,  # second candidate: cc
+                _RUN_CLEAN,  # second candidate: run
             ]
         )
         cb = build_rerun_poc_callback(fake)
+        assert cb(fake, _finding(), "") is True
+        assert cb(fake, _finding(), "") is False
+        assert fake._results == []  # six commands: one baseline, two candidates
+
+    def test_unbuildable_baseline_raises_instead_of_reporting_a_crash(self):
+        """A target that does not build must not look like "the patch failed"."""
+        fake = _FakeSandbox([ExecResult(1, "undefined reference to `main'", "", 0.1)])
+        cb = build_rerun_poc_callback(fake)
+        with pytest.raises(ReplayUnavailable, match="compile failed"):
+            cb(fake, _finding(), candidate_diff=PATCH)
+
+    def test_baseline_that_does_not_crash_raises_instead_of_validating(self):
+        """If the PoC never crashed, any patch would "remove" the crash."""
+        fake = _FakeSandbox(
+            [
+                _BUILD_OK,  # baseline: cc
+                _RUN_CLEAN,  # baseline: no crash
+                ExecResult(0, "", "", 0.1),  # mkdir && cp
+                ExecResult(0, "", "", 0.1),  # patch
+                _BUILD_OK,  # cc
+                _RUN_CLEAN,  # run ok
+            ]
+        )
+        cb = build_rerun_poc_callback(fake)
+        with pytest.raises(ReplayUnavailable, match="ran without the crash"):
+            cb(fake, _finding(), candidate_diff=PATCH)
+
+    def test_callback_signature_accepts_original_two_args(self):
+        """Backwards-compat: the verifier passes (sandbox, finding) — no diff."""
+        fake = _FakeSandbox([_BUILD_OK, _RUN_CRASH, _BUILD_OK, _RUN_CRASH])
+        cb = build_rerun_poc_callback(fake)
         # Called without candidate_diff
         result = cb(fake, _finding())
-        assert result is False
+        assert result is True

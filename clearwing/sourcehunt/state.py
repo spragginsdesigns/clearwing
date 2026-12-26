@@ -285,7 +285,7 @@ class StabilityResult:
     successes: int
     success_rate: float  # 0.0-1.0
     per_container_rates: list[float]
-    classification: str  # "stable" | "flaky" | "unreliable"
+    classification: str  # "stable" | "flaky" | "unreliable" | "not_replayed"
     hardened: bool = False
     hardening_improved: bool = False
     failure_analysis: str = ""

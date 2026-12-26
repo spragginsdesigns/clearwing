@@ -400,23 +400,37 @@ def test_sandbox_dynamic_validator_replays_exact_diff(monkeypatch, tmp_path: Pat
 
         def replay(self, finding, diff):
             observed.append((finding["id"], diff))
+            crashes = diff == "" and baseline_crashes
             return {
                 "applied": True,
                 "compiled": True,
                 "ran": True,
-                "still_crashes": False,
-                "notes": "fixed",
+                "still_crashes": crashes,
+                "reproduced": crashes,
+                "notes": "crash reproduced" if crashes else "fixed",
             }
 
     monkeypatch.setattr("clearwing.remediation.dynamic.PocRunner", Runner)
     manager = Manager()
     validator = SandboxPatchValidator(tmp_path, sandbox_manager=manager)
+
+    baseline_crashes = True
     result = validator({**_finding(), "poc": "input"}, GOOD_DIFF)
 
     assert result.passed is True
-    assert observed == [("finding-1", GOOD_DIFF)]
+    # The unpatched source is replayed first, then the exact candidate diff.
+    assert observed == [("finding-1", ""), ("finding-1", GOOD_DIFF)]
     assert manager.builds == 1
     assert manager.spawns == 1
+
+    # A PoC that never crashed the unpatched source cannot validate a patch.
+    baseline_crashes = False
+    observed.clear()
+    result = validator({**_finding(), "poc": "input"}, GOOD_DIFF)
+
+    assert result.passed is False
+    assert "did not reproduce on the unpatched source" in result.notes
+    assert observed == [("finding-1", "")]
 
 
 def test_store_redacts_dto_but_restores_encrypted_exact_diff(tmp_path: Path) -> None:

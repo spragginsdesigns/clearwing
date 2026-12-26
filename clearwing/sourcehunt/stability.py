@@ -7,6 +7,10 @@ reputation.
 Procedure: spin up N fresh containers, run the PoC M times per
 container, classify as stable/flaky/unreliable. Unreliable PoCs
 get one hardening attempt via LLM before archival.
+
+A PoC that could not be replayed at all (the target did not build) is
+classified "not_replayed". That says nothing about the PoC, so it is
+neither counted as a reproduction nor sent to hardening.
 """
 
 from __future__ import annotations
@@ -98,13 +102,15 @@ class StabilityVerifier:
         threshold = self._threshold_for_finding(finding)
         container_results: list[tuple[int, int]] = []
         all_failures: list[str] = []
+        replay_blocker = ""
 
         for i in range(self.config.num_containers):
-            successes, total, failures = self._run_in_container(
+            successes, total, failures, blocker = self._run_in_container(
                 finding, i, runs_per,
             )
             container_results.append((successes, total))
             all_failures.extend(failures)
+            replay_blocker = replay_blocker or blocker
 
         total_successes = sum(s for s, _ in container_results)
         total_runs = sum(t for _, t in container_results)
@@ -112,8 +118,13 @@ class StabilityVerifier:
         per_container = [
             s / t if t > 0 else 0.0 for s, t in container_results
         ]
-        classification = self._classify(rate, threshold)
-        failure_analysis = self._analyze_failures(all_failures)
+        if total_runs == 0:
+            # Nothing executed, so a 0% rate would wrongly read as "unreliable".
+            classification = "not_replayed"
+            failure_analysis = replay_blocker or "no sandbox container could be started"
+        else:
+            classification = self._classify(rate, threshold)
+            failure_analysis = self._analyze_failures(all_failures)
 
         result = StabilityResult(
             finding_id=finding.get("id", "unknown"),
@@ -140,11 +151,13 @@ class StabilityVerifier:
         finding: Finding,
         container_idx: int,
         runs: int,
-    ) -> tuple[int, int, list[str]]:
+    ) -> tuple[int, int, list[str], str]:
         """Spawn a fresh container, run PoC `runs` times.
 
-        Returns (successes, total, failure_stderrs).
-        Success = crash reproduces (still_crashes == True).
+        Returns (successes, executed, failure_stderrs, replay_blocker).
+        Success = the PoC ran and the original crash was seen. `executed`
+        counts only replays that ran; when one cannot (the target does not
+        build), the loop stops and `replay_blocker` says why.
         """
         container = None
         try:
@@ -156,7 +169,7 @@ class StabilityVerifier:
                 "Stability container spawn failed for container %d",
                 container_idx, exc_info=True,
             )
-            return 0, 0, []
+            return 0, 0, [], ""
 
         try:
             if container_idx == self.config.disable_aslr_container:
@@ -170,17 +183,24 @@ class StabilityVerifier:
 
             runner = PocRunner(container)
             successes = 0
+            executed = 0
             failures: list[str] = []
             for _ in range(runs):
                 try:
                     report = runner.replay(finding, candidate_diff="")
-                    if report.get("still_crashes", False):
-                        successes += 1
-                    else:
-                        failures.append(report.get("stderr", ""))
                 except Exception:
+                    executed += 1
                     failures.append("replay exception")
-            return successes, runs, failures
+                    continue
+                if not report.get("ran", False):
+                    # The same build fails the same way every time.
+                    return successes, executed, failures, str(report.get("notes", ""))
+                executed += 1
+                if report.get("reproduced", False):
+                    successes += 1
+                else:
+                    failures.append(report.get("stderr", ""))
+            return successes, executed, failures, ""
         finally:
             try:
                 container.stop()
