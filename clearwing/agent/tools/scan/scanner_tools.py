@@ -48,7 +48,9 @@ async def scan_vulnerabilities(target: str, services: list[dict]) -> list[dict]:
         services: List of service dicts from detect_services.
 
     Returns:
-        List of vulnerability dicts with keys: cve, description, cvss, port, service.
+        List of vulnerability dicts with keys: cve, description, cvss, port, service,
+        version_matched, confidence. confidence 'unconfirmed' means only the service
+        name matched, so treat the row as a lead to check, not as a finding.
     """
     scanner = scanning.VulnerabilityScanner()
     try:
