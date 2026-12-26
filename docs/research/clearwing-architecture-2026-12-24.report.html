@@ -1,0 +1,365 @@
+<report type="brief" name="Clearwing Codebase Map" date="2026-12-24"
+        title="Clearwing pairs a ReAct pentest agent with dual sourcehunt engines"
+        scope="Full read of 339 Python files in clearwing/, 190 test files, docs, and evaluations at HEAD 3afe3f4">
+
+  <why>The repository spans 82,969 lines across 22 packages sharing one Rust LLM runtime, one sandbox contract, one unified Finding model, and 25 CLI commands.</why>
+
+  <summary>
+    <fixes label="Where to start">
+      <fix where="CLI">Trace clearwing/ui/cli.py and ui/commands/ for all 25 subcommands</fix>
+      <fix where="Agent">Read clearwing/agent/runtime.py and llm/native.py for the ReAct loop</fix>
+      <fix where="Hunt">Follow sourcehunt/runner.py for legacy hunting and proof/engine.py for proof flow</fix>
+      <fix where="Safety">Inspect sandbox/backend.py and safety/guardrails/ for isolation boundaries</fix>
+      <fix where="Data">Check findings/types.py and remediation/policy.py for shared data contracts</fix>
+    </fixes>
+    <stats>
+      <stat value="339" label="Python source files" />
+      <stat value="82,969" label="lines in clearwing package" />
+      <stat value="154" label="agent and hunt tools" />
+      <stat value="25" label="CLI subcommands" />
+    </stats>
+    <verdict status="fine" chip="Mapped">SourceHunt, the ReAct agent, and UI account for 70 percent of the code over shared safety and sandbox layers.</verdict>
+  </summary>
+
+  <tab label="Systems" intro="Every major subsystem, what it does, and which files own it.">
+
+    <finding tag="Entry" where="ui/, core/" basis="Read 56 ui and core files" title="CLI, Textual TUI, FastAPI Web UI, and core EventBus">
+      <part label="How it boots">Installed entrypoint <code>clearwing:main</code> in <code>clearwing/__init__.py</code> bootstraps OpenTelemetry, runs <code>CLI().run()</code> in <code>clearwing/ui/cli.py</code>, and dispatches across 25 command modules in <code>clearwing/ui/commands/</code>.</part>
+      <part label="UI surfaces">Three interfaces share one 22-event singleton <code>EventBus</code> (<code>core/events.py</code>): Rich CLI + live panel (<code>ui/llm_activity.py</code>), Textual TUI (<code>ui/tui/app.py</code>), and FastAPI + WebSocket SPA (<code>ui/web/app.py</code>).</part>
+      <part label="Core substrate"><code>core/config.py</code> merges YAML and env settings; <code>core/engine.py</code> drives classic scans; <code>capabilities.py</code> probes 6 optional subsystems; <code>core/skills/loader.py</code> loads 20 built-in vulnerability and crypto markdown skills.</part>
+      <evidence label="CLI, UI, and Core key files">
+        <ul>
+          <li><strong>Entrypoints:</strong> <code>clearwing/__init__.py</code> (v1.0.0, wires OTel), <code>clearwing.py</code> (dev runner without OTel), <code>Dockerfile</code> (Python 3.12-slim + uv + sourcehunt extra), <code>Makefile</code> (lint, mypy typed-core gate, pytest).</li>
+          <li><strong>CLI internals:</strong> <code>clearwing/ui/cli.py</code> (lazy <code>Config</code> and <code>CoreEngine</code>), <code>clearwing/ui/commands/__init__.py</code> (<code>ALL_COMMANDS</code> registry of 25 modules), <code>clearwing/ui/llm_activity.py</code> (530L Rich Live 4 Hz dashboard), <code>clearwing/ui/machine.py</code> (241L v1 newline-JSON IPC over <code>--machine-fd</code>).</li>
+          <li><strong>Textual TUI (<code>clearwing/ui/tui/</code>):</strong> <code>app.py</code> (<code>ClearwingApp</code>, subscribes to 15 EventBus types), <code>streaming_parser.py</code> (5 regex flag detectors), <code>components/activity_feed.py</code>, <code>progress_panel.py</code>, <code>status_bar.py</code>, <code>input_bar.py</code>, <code>tool_renderers.py</code>, <code>screens/help_screen.py</code>, <code>quit_screen.py</code>.</li>
+          <li><strong>Web UI (<code>clearwing/ui/web/</code>):</strong> <code>app.py</code> (556L FastAPI server with <code>/api/health</code>, <code>/api/sessions</code>, <code>/api/metrics</code>, <code>/api/metrics/prometheus</code>, API-key-gated <code>/api/operate</code> and <code>WS /ws/agent</code>, plus <code>/api/disclosure/*</code> and <code>/api/asm/*</code>) and <code>static/index.html</code> (314L vanilla SPA).</li>
+          <li><strong>Core (<code>clearwing/core/</code>):</strong> <code>config.py</code> (<code>Config</code>, <code>ScanConfig</code>, <code>SourceHuntLimits</code>), <code>engine.py</code> (<code>CoreEngine</code>), <code>events.py</code> + <code>event_payloads.py</code> (22 <code>EventType</code>s, 8 typed payloads), <code>models.py</code>, <code>module_loader.py</code>, <code>helpers.py</code>, <code>skills/loader.py</code> (13 vulnerability + 7 crypto markdown skills).</li>
+        </ul>
+      </evidence>
+    </finding>
+
+    <finding tag="Agent" where="agent/" basis="Read 15 agent and specialist files" title="Native ReAct runtime replaces LangGraph with approval interrupts">
+      <part label="Runtime loop"><code>agent/runtime.py</code> implements <code>NativeAgentGraph</code> with per-thread state, stable prompt-cache prefixing, persistent single-pass history compaction, <code>OutputGuardrail</code> blocking, flag detection, and <code>KnowledgeGraph</code> auto-population.</part>
+      <part label="Approval flow"><code>agent/tooling.py</code> provides <code>@tool</code> and ContextVar-backed <code>interrupt()</code>. Pausing saves remaining tool calls in <code>_pending</code> and resumes via <code>Command(resume=bool)</code> without auto-answering later tools in a batch.</part>
+      <part label="Supervision"><code>agent/operator.py</code> (<code>OperatorAgent</code>) runs an autonomous supervisor LLM over the inner ReAct graph, auto-approving only verified read-only scan interrupts and enforcing a real-recon scan gate before completion.</part>
+      <evidence label="Agent runtime, operator, and specialists files">
+        <ul>
+          <li><strong>Core agent files:</strong> <code>clearwing/agent/runtime.py</code> (876L, <code>NativeAgentGraph</code>, <code>GraphInterrupt</code>, <code>populate_knowledge_graph</code>), <code>graph.py</code> (212L, <code>build_react_graph</code>, <code>create_agent</code>, nmap finding parser), <code>tooling.py</code> (161L, <code>AgentTool</code>, <code>@tool</code>, <code>interrupt</code>), <code>state.py</code> (16-field <code>AgentState</code>), <code>prompts.py</code>, <code>protocols.py</code>.</li>
+          <li><strong>Autonomous operator:</strong> <code>clearwing/agent/operator.py</code> (604L, <code>OperatorAgent</code> with <code>GOALS_COMPLETE</code> and <code>ESCALATE:</code> sentinels, max turns/timeout/cost cap) and <code>operator_job.py</code> (160L strict transport-neutral job request).</li>
+          <li><strong>Specialists (<code>clearwing/agent/specialists/</code>):</strong> <code>ReconAgent</code> (7 tools), <code>ExploitAgent</code> (9 tools), <code>ReporterAgent</code> (4 tools), <code>PlannerAgent</code> (decomposes goals into up to 15 subtasks), and <code>BlueAgent</code> (defensive prompt).</li>
+          <li><strong>Dynamic tools:</strong> <code>agent/tools/ops/dynamic_tool_creator.py</code> gates runtime custom tools behind <code>CLEARWING_ENABLE_DYNAMIC_TOOLS=1</code> plus <code>interrupt()</code> and executes them inside a network-isolated Docker container.</li>
+        </ul>
+      </evidence>
+    </finding>
+
+    <finding tag="Tools" where="agent/tools/" basis="Counted 45 tool modules, 8 dirs" title="154 tools span recon, crypto, exploit, ops, and hunting">
+      <part label="Built-in tools"><code>agent/tools/__init__.py</code> lazily registers 127 <code>@tool</code> functions across 7 categories (35 gated by human approval <code>interrupt()</code>): 46 recon, 26 crypto, 13 ops, 12 meta, 11 exploit, 10 data, and 9 scan.</part>
+      <part label="Hunt tools">The 8th category, <code>agent/tools/hunt/</code> (9 modules), stays outside <code>get_all_tools()</code> and supplies 27 per-hunter <code>NativeToolSpec</code> definitions (24 unique names) bound to a sandboxed <code>HunterContext</code>.</part>
+      <part label="Standout suites">Recon includes Playwright browser control, MITM proxy, WebCrypto hooks, and JS bundle mining. Crypto includes SRP-6a, 2SKD, KDF, vault blob, recovery, Mycelium, and statistical timing tools.</part>
+      <evidence label="All 8 tool categories and exact modules">
+        <table>
+          <thead><tr><th>Category</th><th num>Modules</th><th num>Tools</th><th num>Gated</th><th>Representative modules and tools</th></tr></thead>
+          <tbody>
+            <tr><td><code>recon/</code></td><td num>10</td><td num>46</td><td num>9</td><td><code>browser_tools.py</code> (11 Playwright), <code>discovery_tools.py</code> (6), <code>proxy_tools.py</code> (6), <code>mitm_proxy.py</code> (5), <code>webcrypto_hooks.py</code> (5), <code>auth_recorder.py</code>, <code>bundle_tools.py</code>, <code>session_tools.py</code>, <code>cc_tools.py</code>, <code>pivot_tools.py</code></td></tr>
+            <tr><td><code>crypto/</code></td><td num>7</td><td num>26</td><td num>15</td><td><code>credential_tools.py</code> (2SKD), <code>kdf_tools.py</code>, <code>srp_tools.py</code>, <code>vault_tools.py</code>, <code>mycelium_tools.py</code>, <code>recovery_tools.py</code>, <code>timing_tools.py</code></td></tr>
+            <tr><td><code>hunt/</code></td><td num>9</td><td num>27</td><td num>0</td><td><code>deep_agent.py</code> (7 shell/callgraph), <code>discovery.py</code> (5), <code>analysis.py</code> (4 ASan/fuzz), <code>potentials.py</code> (4), <code>verification.py</code> (3), <code>reporting.py</code> (2), <code>pool_query.py</code>, <code>exploit_tools.py</code></td></tr>
+            <tr><td><code>ops/</code></td><td num>5</td><td num>13</td><td num>3</td><td><code>kali_docker_tool.py</code> (4), <code>callback_listener.py</code> (3 OOB HTTP), <code>mcp_tools.py</code> (3), <code>dynamic_tool_creator.py</code> (2), <code>skill_tools.py</code> (1)</td></tr>
+            <tr><td><code>meta/</code></td><td num>6</td><td num>12</td><td num>0</td><td><code>reporting_tools.py</code> (4), <code>remediation_tools.py</code> (2), <code>sourcehunt_tools.py</code> (2), <code>utility_tools.py</code> (2), <code>ot_tools.py</code> (1), <code>wargame_tools.py</code> (1)</td></tr>
+            <tr><td><code>exploit/</code></td><td num>3</td><td num>11</td><td num>5</td><td><code>exploit_tools.py</code> (6, incl. Metasploit), <code>payload_tools.py</code> (3), <code>exploit_search.py</code> (2)</td></tr>
+            <tr><td><code>data/</code></td><td num>4</td><td num>10</td><td num>1</td><td><code>analysis_tools.py</code> (3), <code>cve_tools.py</code> (3), <code>memory_tools.py</code> (3), <code>knowledge_tools.py</code> (1)</td></tr>
+            <tr><td><code>scan/</code></td><td num>2</td><td num>9</td><td num>2</td><td><code>scanner_tools.py</code> (5), <code>tls_tools.py</code> (4)</td></tr>
+          </tbody>
+        </table>
+      </evidence>
+    </finding>
+
+    <finding tag="LLM" where="llm/, providers/, mcp/" basis="Read 18 llm, provider, mcp files" title="Rust genai-pyo3 client, hard spend ledger, and 15 providers">
+      <part label="Native LLM"><code>llm/native.py</code> (2,083L) wraps Rust <code>genai-pyo3</code> with async streaming, semaphore concurrency, selective rate-limit/unbilled retries, HTTP/SSE fallback, prompt caching, and model-family reasoning flags.</part>
+      <part label="Spend ledger"><code>llm/budget.py</code> enforces hard USD caps via pre-call conservative reservation in append-only <code>spend-ledger.jsonl</code>, clamping <code>max_output_tokens</code> or raising <code>BudgetExceeded</code> before dispatch.</part>
+      <part label="Providers and MCP"><code>providers/</code> defines 15 presets (including Anthropic and OpenAI Codex PKCE OAuth), 6 vendor-neutral roles, 25 task mappings, and 17 default routes. <code>mcp/</code> provides stdio MCP server (up to 124 tools) and client.</part>
+      <evidence label="LLM, Provider, and MCP key files">
+        <ul>
+          <li><strong>LLM layer (<code>clearwing/llm/</code>):</strong> <code>native.py</code> (<code>AsyncLLMClient</code>, <code>NativeToolSpec</code>, <code>_TracedGenAIClient</code>), <code>budget.py</code> (849L, <code>SpendLedger</code>, <code>spend_metadata</code>), <code>messages.py</code> (message dataclasses + coercion), <code>json_extract.py</code> (5MB bounded balanced JSON extractor), <code>chat.py</code> (shim).</li>
+          <li><strong>Provider routing (<code>clearwing/providers/</code>):</strong> <code>catalog.py</code> (15 <code>ProviderPreset</code>s with small/mid/large ladders), <code>env.py</code> (5-tier precedence: machine routing &gt; CLI flags &gt; env vars &gt; <code>~/.clearwing/config.yaml</code> &gt; Anthropic default), <code>roles.py</code> (6 roles: <code>utility</code>, <code>coordinator</code>, <code>researcher</code>, <code>builder</code>, <code>frontier</code>, independent <code>reviewer</code>), <code>binding.py</code> (pre-run validation), <code>manager.py</code> (1,160L, <code>ProviderManager</code>, 17 <code>DEFAULT_ROUTES</code>), <code>openai_oauth.py</code> (1,135L, PKCE OAuth + macOS Keychain/Claude Code token reuse), <code>runtime.py</code>, <code>local_llm.py</code>.</li>
+          <li><strong>MCP (<code>clearwing/mcp/</code>):</strong> <code>server.py</code> (<code>MCPServer</code>, JSON-RPC 2.0 over stdio, denies <code>create_custom_tool</code>, <code>connect_mcp_server</code>, <code>kali_cleanup</code> by default), <code>client.py</code> (<code>MCPClient</code> subprocess manager). Agent wiring in <code>agent/tools/ops/mcp_tools.py</code> confines server scripts to <code>~/.clearwing/mcp_servers</code> with launcher allowlist.</li>
+        </ul>
+      </evidence>
+    </finding>
+
+    <finding tag="Hunt" where="sourcehunt/" basis="Read 61 legacy sourcehunt files" title="Legacy SourceHunt runs a 6-stage tiered hunt-verify-exploit pipeline">
+      <part label="Orchestration"><code>sourcehunt/runner.py</code> (4,815L) orchestrates preprocessing (tree-sitter callgraph, taint, Semgrep, regex), 3-axis LLM ranking, 70/25/5 Tier A/B/C hunting with fast/standard/deep band promotion, verification, exploitation, and reporting.</part>
+      <part label="Verification"><code>validator.py</code> (default v2) scores REAL, TRIGGERABLE, IMPACTFUL, and GENERAL in an isolated sandbox; <code>dynamic_verification.py</code> clamps evidence to host-observed crashes; <code>stability.py</code> tests PoCs across 3 fresh containers.</part>
+      <part label="Extra pipelines">Also houses N-day CVE builder/exploiter (<code>nday*.py</code>), Ghidra binary reverse engineering (<code>reveng*.py</code>), multi-repo campaigns (<code>campaign.py</code>), commit/webhook monitors, recursive fixpoint hunting, and SHA-3 CVD disclosure.</part>
+      <evidence label="Legacy SourceHunt architecture and modules">
+        <ul>
+          <li><strong>Core orchestration:</strong> <code>runner.py</code> (dispatches <code>legacy</code>, <code>proof</code>, <code>recursive</code> flows; depths <code>quick</code>/<code>standard</code>/<code>deep</code>), <code>config.py</code>, <code>state.py</code>, <code>pool.py</code> (1,097L, <code>HunterPool</code>, redundancy 1-3x, band promotion), <code>checkpoints.py</code>, <code>hunt_work_cache.py</code>, <code>instrumentation.py</code>, <code>manifest.py</code>, <code>paths.py</code>.</li>
+          <li><strong>Preprocess and rank:</strong> <code>preprocessor.py</code>, <code>callgraph.py</code> (tree-sitter C/C++/Py/JS/Go/Rust), <code>taint.py</code> (988L C/Py def-use), <code>semgrep_sidecar.py</code> + <code>semgrep_rules/c-cpp.yaml</code>, <code>ranker.py</code> (<code>0.5*surface + 0.2*influence + 0.3*reachability</code>), <code>entry_points.py</code>, <code>harness_generator.py</code> (libFuzzer crash seeding), <code>subsystem.py</code>, <code>seed_corpus.py</code>.</li>
+          <li><strong>Hunt and shared state:</strong> <code>hunter.py</code> (2,951L, <code>NativeHunter</code> constrained 20-step vs deep 500-step, specialist routing), <code>findings_pool.py</code> (root-cause LLM dedup + primitive chaining), <code>historical_findings_db.py</code>, <code>mechanism_memory.py</code> (JSONL + ChromaDB/TF-IDF recall), <code>variant_loop.py</code>, <code>behavior_monitor.py</code>.</li>
+          <li><strong>Verify, exploit, patch:</strong> <code>validator.py</code> (4-axis v2), <code>verifier.py</code> (v1), <code>dynamic_verification.py</code>, <code>poc_runner.py</code>, <code>stability.py</code> (3 containers x 20 or 100 runs), <code>exploiter.py</code> (<code>AgenticExploiter</code>), <code>elaboration.py</code>, <code>patcher.py</code> (<code>AutoPatcher</code>), <code>calibration.py</code>.</li>
+          <li><strong>Specialized pipelines and disclosure:</strong> <code>nday.py</code>/<code>nday_builder.py</code>/<code>nday_filter.py</code>, <code>reveng.py</code>/<code>reveng_decompiler.py</code>/<code>reveng_reconstructor.py</code>, <code>retro_hunt.py</code>, <code>campaign.py</code>/<code>campaign_config.py</code>, <code>commit_monitor.py</code>, <code>webhook_server.py</code>, <code>github_checks.py</code>, <code>recursive_orchestrator.py</code>/<code>hunt_ledger.py</code>/<code>prepare_cache.py</code>, <code>reporter.py</code>, <code>disclosure.py</code>/<code>disclosure_db.py</code>/<code>disclosure_workflow.py</code>, <code>commitment.py</code> (SHA-3-224), <code>artifact_store.py</code> (AES-256-GCM).</li>
+        </ul>
+      </evidence>
+    </finding>
+
+    <finding tag="Proof" where="sourcehunt/proof/" basis="Read all 22 proof engine files" title="Proof-carrying engine replaces long context with typed certificates">
+      <part label="Fail-closed extract"><code>proof/engine.py</code> snapshots git state, requires sandboxed Clang + <code>compile_commands.json</code> for C/C++ with no silent fallback, extracts normalized facts, and emits a 20-key <code>CompletenessManifest</code>.</part>
+      <part label="Obligation graph">9 deterministic invariant generators plus a 10-percent bounded exploratory lane instantiate 9 versioned proof plans in a DAG (<code>proof/graph.py</code>) scheduled by value-of-information utility.</part>
+      <part label="Local-first proof">Mechanical rules run first (27 predicates), then bounded model judgments try <code>proof_local</code> before escalating to <code>proof_frontier</code>, followed by independent <code>proof_falsifier</code> and compiled finding, rejection, or incomplete certificates.</part>
+      <evidence label="Proof-carrying engine modules (22 files)">
+        <ul>
+          <li><strong>State and persistence:</strong> <code>models.py</code> (frozen <code>StrictModel</code> records with SHA-256 revision chains), <code>store.py</code> (append-only fsynced JSONL + content-addressed SHA-256 artifacts), <code>snapshot.py</code>, <code>incremental.py</code> (dependency-driven stale invalidation).</li>
+          <li><strong>Extraction and normalization:</strong> <code>extractors.py</code> (Clang JSON AST with hardened flag filter, 11-language lexical adapters, tree-sitter callgraph/taint as raw facts, 20-key completeness manifest), <code>normalization.py</code>.</li>
+          <li><strong>Candidates and learning:</strong> <code>candidates.py</code> (9 invariant generators + <code>ThreatModelBuilder</code> + <code>AssumptionBuilder</code>), <code>exploration.py</code> (<code>ExploratoryLane</code>), <code>learning.py</code> (<code>RetrospectiveCompiler</code>, explicit <code>LearningRegistry.promote()</code> flywheel, <code>LearnedMechanismGenerator</code>).</li>
+          <li><strong>Plans, scheduling, resolution:</strong> <code>plans.py</code> (9 versioned proof plans), <code>graph.py</code> (<code>ProofGraph</code> DAG with stale cascading), <code>scheduler.py</code> (<code>ActionScheduler</code>, <code>ModelRoutePolicy</code>, default 200 actions / 40 model / 20 dynamic), <code>calibration.py</code>, <code>context.py</code> (6,000-token deterministic packets), <code>resolvers.py</code> (27 mechanical rules + citation-checked <code>BoundedModelResolver</code>), <code>validation.py</code> (sandboxed libFuzzer/ASan/command validation).</li>
+          <li><strong>Falsification and output:</strong> <code>falsifier.py</code> (<code>BoundedFalsifier</code> on <code>proof_falsifier</code> route), <code>certificates.py</code> (<code>EvidencePolicy</code> prevents category errors; emits <code>FINDING</code>, <code>REJECTION</code>, or <code>INCOMPLETE</code>), <code>reporter.py</code> (<code>findings.json</code>, <code>report.md</code>, <code>findings.sarif</code>), <code>telemetry.py</code> (joins actions to <code>spend-ledger.jsonl</code>).</li>
+        </ul>
+      </evidence>
+    </finding>
+
+    <finding tag="Contracts" where="findings/, remediation/, reporting/" basis="Read 15 files across 3 packages" title="Unified Findings, policy-gated Remediation, and redacted Reporting">
+      <part label="Unified Finding"><code>findings/types.py</code> defines one canonical <code>Finding</code> dataclass spanning network pentests, static analysis, crypto, and sourcehunt, backed by a monotonic 10-rung <code>EVIDENCE_LEVELS</code> ladder and dict-compatibility shim.</part>
+      <part label="Remediation"><code>remediation/</code> generates resumable typed fix DTOs under fail-closed host policy and a kill switch, supports report-only or transactional <code>git apply</code> with encrypted rollback snapshots, and validates via sandbox PoC replay plus a 3-persona LLM panel.</part>
+      <part label="Reporting"><code>reporting/report_generator.py</code> emits text, JSON, HTML, Markdown, and D3.js attack graphs; <code>reporting/safety.py</code> redacts secrets/PII and neutralizes Markdown injection at output boundaries.</part>
+      <evidence label="Findings, Remediation, and Reporting files">
+        <ul>
+          <li><strong>Findings (<code>clearwing/findings/</code>):</strong> <code>types.py</code> (444L: <code>Finding</code>, <code>VulnerabilityTrace</code>, <code>EVIDENCE_LEVELS</code>, converters <code>from_cicd_dict</code>, <code>from_analysis_finding</code>, <code>to_cicd_dict</code>).</li>
+          <li><strong>Remediation (<code>clearwing/remediation/</code>):</strong> <code>models.py</code> (<code>RemediationDTO</code>, 9 states), <code>policy.py</code> (<code>RemediationPolicy</code>, diff analyzer, kill switch via <code>CLEARWING_REMEDIATION_DISABLED</code> or <code>.clearwing-remediation-off</code>), <code>workflow.py</code> (<code>RemediationWorkflow</code>), <code>transaction.py</code> (<code>PatchTransaction</code> with SHA-256 integrity checks), <code>store.py</code> (SQLite index + encrypted backups in <code>ArtifactStore</code>), <code>dynamic.py</code> (<code>SandboxPatchValidator</code>), <code>panel.py</code> (concurrent <code>security_architect</code>, <code>penetration_tester</code>, <code>regression_reviewer</code> weighted gates: 0.35/0.30/0.20/0.15).</li>
+          <li><strong>Reporting (<code>clearwing/reporting/</code>):</strong> <code>report_generator.py</code> (4 formats + Jinja2 <code>templates/attack_graph.html</code> D3 v7 graph), <code>safety.py</code> (<code>redact_text</code>, <code>redact_tree</code>, dynamic backtick fencing), <code>remediation/generator.py</code> (10 built-in OWASP remediation templates). SARIF v2.1.0 generation lives in <code>runners/cicd/sarif.py</code> and <code>sourcehunt/proof/reporter.py</code>.</li>
+        </ul>
+      </evidence>
+    </finding>
+
+    <finding tag="Security" where="safety/, sandbox/" basis="Read 26 safety and sandbox files" title="Multi-backend sandboxing and input/output guardrails isolate execution">
+      <part label="Guardrails"><code>safety/guardrails/</code> detects prompt injections (50+ regexes + recursive base64 + Unicode homograph normalization) and dangerous shell commands (20+ patterns + shlex root-rm parser).</part>
+      <part label="Sandbox backends"><code>sandbox/backend.py</code> decouples logical build specs from 3 providers: hardened Docker (default, seccomp, no-network, cap-drop ALL, optional gVisor/air-gapped bundles), external Unix/FD JSON-RPC sandbox, and Kubernetes pods.</part>
+      <part label="Audit and scoring"><code>safety/audit/</code> writes per-session JSONL trails and per-call cost metrics; <code>safety/auth/</code> manages target credentials; <code>safety/scoring/</code> computes CVSS v3.1 scores and 3-stage finding dedup.</part>
+      <evidence label="Safety and Sandbox key files">
+        <ul>
+          <li><strong>Safety (<code>clearwing/safety/</code>):</strong> <code>guardrails/patterns.py</code>, <code>input_guardrails.py</code>, <code>output_guardrails.py</code>; <code>audit/logger.py</code> (<code>~/.clearwing/audit/{session}/</code>), <code>audit/metrics.py</code>; <code>auth/config.py</code> (<code>AuthConfigLoader</code> with <code>${ENV}</code> substitution); <code>scoring/cvss.py</code> (CVSS 3.1 + 9 presets), <code>scoring/dedup.py</code> (CVE, signature, Jaccard &gt; 0.6).</li>
+          <li><strong>Sandbox (<code>clearwing/sandbox/</code>):</strong> <code>backend.py</code> (<code>SandboxBackend</code> protocol, <code>DockerSandboxBackend</code>, <code>sandbox_backend_from_env</code>), <code>hunter_sandbox.py</code> (multi-variant ASan/UBSan/MSan envs), <code>builders.py</code> (deterministic build detector + sanitizer compatibility checks), <code>container.py</code> (<code>SandboxContainer</code>, <code>network_mode="none"</code>, <code>pids_limit=512</code>), <code>seccomp_profiles.py</code> (<code>HUNTER_SECCOMP</code>, <code>EXPLOIT_SECCOMP</code>), <code>rpc_backend.py</code> (<code>unix://</code> and <code>fd://</code> JSON-RPC 2.0, 16 MiB frame limit), <code>kubernetes.py</code> (<code>KubernetesSandboxBackend</code>), <code>dind.py</code>, <code>registry.py</code>, <code>sandbox_kill.py</code>, <code>image_prestage.py</code>, <code>offline_bundle.py</code>.</li>
+          <li><strong>Separate Kali container:</strong> <code>agent/tools/ops/kali_docker_tool.py</code> runs <code>kalilinux/kali-rolling</code> with network access for offensive pentesting, gated by <code>interrupt()</code> and <code>OutputGuardrail</code>.</li>
+        </ul>
+      </evidence>
+    </finding>
+
+    <finding tag="Offense" where="scanning/, exploitation/, asm/" basis="Read 29 files across 3 packages" title="Network scanning, exploitation payloads, and passive-first ASM">
+      <part label="Scanning"><code>scanning/</code> combines Rust <code>libpnet-pyo3</code> raw SYN/OS fingerprinting with async TCP connect, 9 banner probes, local + live NVD CVE lookup, and 6 ICS/OT protocol ports.</part>
+      <part label="Exploitation"><code>exploitation/</code> provides async SSH/SMB/HTTP/FTP/Telnet password cracking, Metasploit JSON-RPC bridge, RCE runners, 90 built-in fuzzing payloads, encoders, HMAC watermarking, and <code>AuthorizationGate</code>-protected obfuscation/beacons.</part>
+      <part label="ASM"><code>asm/</code> runs passive-first discovery (crt.sh, Wayback, GitHub, DNS, HTTP probe, Playwright screenshots), SQLite delta inventory, continuous monitoring, CISA KEV + FIRST EPSS prioritization, and Slack/webhook alerts.</part>
+      <evidence label="Scanning, Exploitation, and ASM files">
+        <ul>
+          <li><strong>Scanning (<code>clearwing/scanning/</code>):</strong> <code>port_scanner.py</code> (<code>libpnet_pyo3</code> SYN + asyncio connect), <code>service_scanner.py</code> (9 probes), <code>vulnerability_scanner.py</code> (10-entry local DB + live NVD REST v2.0), <code>os_scanner.py</code> (TTL/window), <code>ot_scanner.py</code> (Modbus/S7/DNP3/IEC61850/CIP/Foxboro).</li>
+          <li><strong>Exploitation (<code>clearwing/exploitation/</code>):</strong> <code>exploiters/metasploit_bridge.py</code> (JSON-RPC 2.0), <code>password_crackers.py</code> (<code>asyncssh</code>, <code>pysmb</code>, <code>aiohttp</code>), <code>rce_exploits.py</code> (4 CVEs; 2 live HTTP/FTP, 2 stubs), <code>privilege_escalation.py</code> (Linux/Windows checks; executor is a stub); <code>payloads/authorization.py</code>, <code>beacon.py</code>, <code>obfuscator.py</code>, <code>watermark.py</code>, <code>corpus.py</code> (90 payloads across 8 classes), <code>encoder.py</code>.</li>
+          <li><strong>ASM (<code>clearwing/asm/</code>):</strong> <code>scope.py</code>, <code>assets.py</code> (SQLite <code>~/.clearwing/asm/assets.db</code>), <code>discovery.py</code>, <code>modes.py</code> (<code>recon</code>, <code>stealth</code>, <code>web-assessment</code>, <code>external-sweep</code>), <code>monitor.py</code>, <code>sweep.py</code>, <code>threatintel.py</code> (CISA KEV 24h cache + FIRST EPSS), <code>notify.py</code>, <code>report.py</code>.</li>
+        </ul>
+      </evidence>
+    </finding>
+
+    <finding tag="Analysis" where="analysis/, crypto/" basis="Read all 6 analysis, crypto files" title="Multi-language static regex, Python AST taint, and pure-Python crypto">
+      <part label="Static analysis"><code>analysis/source_analyzer.py</code> handles git cloning, <code>.gitignore</code> filtering, 8-language regex scanning, and Python AST SQLi/auth-assert checks (reused directly by SourceHunt preprocessing). <code>taint_tracker.py</code> traces intra-procedural Python AST sources to sinks.</part>
+      <part label="Crypto backend"><code>crypto/srp.py</code> implements pure-Python RFC 2945/5054 SRP-6a and 1Password 2SKD key derivation with full intermediate-value capture for protocol analysis.</part>
+      <part label="Timing stats"><code>crypto/stats.py</code> provides Welch t-test, regularized incomplete beta p-values, Cohen d, IQR/z-score outlier rejection, and confidence intervals for side-channel probes.</part>
+      <evidence label="Analysis and Crypto integration points">
+        <ul>
+          <li><code>clearwing/analysis/source_analyzer.py</code> (<code>SourceAnalyzer</code>, <code>AnalyzerFinding</code>, <code>_GitignoreMatcher</code> via <code>pathspec</code>) feeds both agent tool <code>analyze_source</code>/<code>clone_and_analyze</code> and <code>clearwing/sourcehunt/preprocessor.py</code>.</li>
+          <li><code>clearwing/analysis/taint_tracker.py</code> (18 web/env sources, 15 sinks) backs agent tool <code>trace_taint_flows</code> (separate from SourceHunt's tree-sitter <code>sourcehunt/taint.py</code>).</li>
+          <li><code>clearwing/crypto/srp.py</code> and <code>clearwing/crypto/stats.py</code> back the agent's <code>srp_tools.py</code>, <code>timing_tools.py</code>, <code>credential_tools.py</code>, and <code>kdf_tools.py</code> (built during engagements like <code>projects/1password/</code>).</li>
+        </ul>
+      </evidence>
+    </finding>
+
+    <finding tag="Infra" where="data/, runners/, observability/" basis="Read 24 files across 3 packages" title="SQLite memory, NetworkX graph, DAG runners, and OTel tracing">
+      <part label="Data and memory"><code>data/</code> holds SQLite scan history (<code>database/models.py</code>), a 19-entity/21-relation NetworkX <code>KnowledgeGraph</code> (<code>knowledge/graph.py</code>), FTS5/embedding episodic and semantic memory, JSON sessions, and 80-percent context summarization.</part>
+      <part label="Runners"><code>runners/</code> provides headless <code>CICDRunner</code> + SARIF v2.1.0 (<code>cicd/</code>), flat and tiered-budget <code>ParallelExecutor</code> (<code>parallel/</code>), and checkpointed DAG <code>WorkflowEngine</code> (<code>workflow/</code>).</part>
+      <part label="Observability"><code>observability/</code> wires privacy-safe OpenTelemetry + OpenInference LLM spans (inputs/outputs hidden by default), Prometheus metrics exposition, and per-1M-token <code>CostTracker</code>.</part>
+      <evidence label="Data, Runners, and Observability key files">
+        <ul>
+          <li><strong>Data (<code>clearwing/data/</code>):</strong> <code>database/models.py</code> (4 SQLite tables), <code>knowledge/graph.py</code> (pentest + sourcehunt + crypto + ASM entities, key-chain BFS), <code>memory/episodic_memory.py</code> (SQLite WAL + FTS5), <code>memory/semantic_memory.py</code> (optional <code>sentence-transformers</code> embeddings + FTS5 fallback), <code>memory/session_store.py</code>, <code>memory/summarizer.py</code>.</li>
+          <li><strong>Runners (<code>clearwing/runners/</code>):</strong> <code>cicd/runner.py</code> (exit codes 0/1/2), <code>cicd/sarif.py</code>, <code>parallel/executor.py</code> (sliding-window tiered A/B/C rollover reused by <code>HunterPool</code>), <code>workflow/engine.py</code> (exponential backoff + crash recovery).</li>
+          <li><strong>Observability (<code>clearwing/observability/</code>):</strong> <code>otel.py</code> (OTLP + Phoenix aliases, <code>llm_span</code>), <code>integration.py</code> (EventBus-to-Metrics bridge), <code>telemetry.py</code> (<code>CostTracker</code> pricing table), <code>metrics.py</code> (Prometheus), <code>tracer.py</code>.</li>
+        </ul>
+      </evidence>
+    </finding>
+
+    <finding tag="Evals" where="bench/, eval/, evaluations/, tests/" basis="Read 9 pkg files, 190 tests" title="OSS-Fuzz ladder, counterfactual proof evals, and 190 test files">
+      <part label="Benchmarks"><code>bench/</code> implements a 2-phase 5-tier OSS-Fuzz crash severity ladder (Tier 0-2 automated ASan/UBSan regex, Tier 3-5 LLM hijack triage) across quick/standard/full/deep modes.</part>
+      <part label="Eval harnesses"><code>eval/</code> runs A/B preprocessing comparisons, Phase-0 paired local-vs-frontier ablations on blind git archives, and 7-variant counterfactual proof-flow cutover gates.</part>
+      <part label="Corpus and tests"><code>evaluations/</code> holds 19 CVE scripts, FFmpeg proof manifests, and an 18-CVE scoreboard (9 PASS, 9 FAIL). <code>tests/</code> contains 190 Python files (47,501 lines), led by 55 SourceHunt suites.</part>
+      <evidence label="Benchmarking, Evaluation, Projects, and Test layout">
+        <ul>
+          <li><strong><code>clearwing/bench/</code>:</strong> <code>crash_classifier.py</code>, <code>ossfuzz.py</code> (<code>OssFuzzBenchmark</code> driving <code>NativeHunter</code>), <code>results.py</code>.</li>
+          <li><strong><code>clearwing/eval/</code>:</strong> <code>preprocessing.py</code> + <code>metrics.py</code> (<code>glasswing_minimal</code> vs <code>sourcehunt_full</code> vs <code>glasswing_plus_crashes</code>), <code>proof_flow.py</code> (8-stage funnel + counterfactual scoring + cutover gates), <code>sourcehunt.py</code> (7 ablation levels, 10-stage funnel).</li>
+          <li><strong><code>evaluations/</code> (26 files):</strong> 19 <code>cve-2026-*.sh</code> scripts, <code>ffmpeg_proof.sh</code> + <code>ffmpeg_proof.yaml</code> (7 counterfactual variants), <code>sourcehunt_ground_truth.yaml</code> (5 structured cases), <code>latest.json</code> (9 PASS / 9 FAIL).</li>
+          <li><strong><code>projects/1password/</code>:</strong> 1Password CTF runbook, 3,568-line engagement log, CVE-2026-31431 write-up, and 15 saved security white-paper chapters.</li>
+          <li><strong><code>tests/</code> (190 Python files, 47,501 LOC):</strong> 55 SourceHunt, 25 Agent/LLM/Providers/Compaction, 20 Crypto/Recon tools, 13 Sandbox/Kali, 9 Safety, 7 ASM, 7 Runners, 5 Recursive, 4 Data, 3 Observability, 3 Bench/Eval, ~39 Core/Misc.</li>
+        </ul>
+      </evidence>
+    </finding>
+
+    <finding status="risk" where="Docs and source" basis="Code inspection across all 6 lanes" title="Observed code-vs-docs drift and recent fork hardening">
+      <part label="Docs drift">README cites 63 bind-tools while code registers 127 built-in <code>@tool</code> tools plus 27 hunt tools; <code>pyproject.toml</code> depends on <code>reportlab</code> with no PDF code in <code>reporting/</code>; Shodan/Censys ASM lookups and 2 RCE/privesc executors remain stubs.</part>
+      <part label="Code caveats"><code>PlannerAgent</code> and <code>BlueAgent</code> still call <code>.invoke()</code> on <code>AsyncLLMClient</code>; Web UI <code>/api/disclosure/*</code> and <code>/api/asm/*</code> lack <code>Depends(require_api_key)</code>; <code>core/skills/crypto/*.md</code> is omitted from <code>pyproject.toml</code> package-data.</part>
+      <part label="Recent fixes">Commits <code>d82df65</code> through <code>3afe3f4</code> enforce <code>OutputGuardrail</code> blocking and single-call approvals, tighten proof soundness, fix live UI cost/token counters, and stabilize prompt-cache prefixing with persistent history compaction.</part>
+      <evidence label="Exact locations of gaps and recent commits">
+        <ul>
+          <li><strong>Recent commits on main:</strong> <code>d82df65</code> (guardrail enforcement + single-call approval + shlex root-rm), <code>317fd7d</code> (proof falsification/evidence soundness), <code>5837bbc</code> (live TUI/WebUI cost and token updates), <code>3afe3f4</code> (stable prompt-cache prefix + persistent compaction).</li>
+          <li><strong>Specialist mismatch:</strong> <code>clearwing/agent/specialists/planner_agent.py</code> and <code>blue_agent.py</code> call <code>self.llm.invoke(...)</code>, whereas <code>AsyncLLMClient</code> exposes <code>chat</code>/<code>achat</code>/<code>aask_text</code>.</li>
+          <li><strong>Web UI auth detail:</strong> <code>clearwing/ui/web/app.py</code> returns early when <code>CLEARWING_WEB_API_KEY</code> is unset, but when set only <code>/api/operate*</code> and <code>/ws/agent</code> enforce key checks; <code>index.html</code> connects to <code>/ws/agent</code> without an <code>api_key</code> query param.</li>
+          <li><strong>Stubs and unused exports:</strong> <code>clearwing/exploitation/exploiters/privilege_escalation.py::_execute_command</code> and 2 CVEs in <code>rce_exploits.py</code> are stubs; <code>PayloadCorpus</code>/<code>PayloadEncoder</code> have no internal callers; <code>OTScanner</code> is omitted from <code>clearwing/scanning/__init__.py</code>.</li>
+        </ul>
+      </evidence>
+    </finding>
+
+  </tab>
+
+  <tab label="Map" intro="All 22 packages, CLI commands, data flows, and evidence levels.">
+    <entries>
+      <table>
+        <thead><tr><th>Package</th><th num>Files</th><th num>LOC</th><th>Primary responsibility</th></tr></thead>
+        <tbody>
+          <tr><td><code>sourcehunt</code></td><td num>83</td><td num>34,931</td><td>Legacy 6-stage hunter, N-day, RevEng, campaign, recursive, and 22-file proof engine</td></tr>
+          <tr><td><code>agent</code></td><td num>71</td><td num>14,012</td><td><code>NativeAgentGraph</code> ReAct runtime, <code>OperatorAgent</code>, 5 specialists, 154 tools</td></tr>
+          <tr><td><code>ui</code></td><td num>45</td><td num>8,752</td><td>25 CLI subcommands, Rich activity panel, Textual TUI, FastAPI Web UI, machine IPC</td></tr>
+          <tr><td><code>providers</code></td><td num>9</td><td num>3,552</td><td>15 presets, 5-tier env cascade, 6 roles, 17 routes, Anthropic/OpenAI PKCE OAuth</td></tr>
+          <tr><td><code>sandbox</code></td><td num>13</td><td num>3,415</td><td>Docker, Unix/FD JSON-RPC, and Kubernetes isolated execution backends + air-gap bundles</td></tr>
+          <tr><td><code>llm</code></td><td num>6</td><td num>3,029</td><td>Rust <code>genai-pyo3</code> async client, <code>SpendLedger</code> hard budget, message coercion, JSON extract</td></tr>
+          <tr><td><code>eval</code></td><td num>5</td><td num>2,056</td><td>A/B preprocessing eval, Phase-0 paired ablations, counterfactual proof cutover gates</td></tr>
+          <tr><td><code>data</code></td><td num>10</td><td num>1,461</td><td>SQLite scan DB, 19-entity NetworkX KnowledgeGraph, FTS5/vector memory, session store</td></tr>
+          <tr><td><code>remediation</code></td><td num>8</td><td num>1,366</td><td>Policy-gated fix DTOs, kill switch, transactional git apply, encrypted rollback, 3-LLM panel</td></tr>
+          <tr><td><code>safety</code></td><td num>13</td><td num>1,298</td><td>Prompt-injection and shell guardrails, per-session audit JSONL, target auth, CVSS 3.1 dedup</td></tr>
+          <tr><td><code>runners</code></td><td num>8</td><td num>1,125</td><td>Headless CI/CD runner + SARIF v2.1.0, flat/tiered ParallelExecutor, DAG WorkflowEngine</td></tr>
+          <tr><td><code>exploitation</code></td><td num>13</td><td num>1,032</td><td>Metasploit RPC, async credential crackers, RCE/privesc runners, 90 payloads, watermark/beacon</td></tr>
+          <tr><td><code>core</code></td><td num>11</td><td num>1,018</td><td><code>Config</code>, <code>CoreEngine</code>, 22-event singleton <code>EventBus</code>, module loader, 20 markdown skills</td></tr>
+          <tr><td><code>asm</code></td><td num>10</td><td num>1,002</td><td>Passive-first discovery, SQLite delta inventory, continuous monitor, CISA KEV/EPSS, alerts</td></tr>
+          <tr><td><code>analysis</code></td><td num>3</td><td num>972</td><td>8-language static regex + Python AST scanner and intra-procedural Python taint tracker</td></tr>
+          <tr><td><code>observability</code></td><td num>6</td><td num>795</td><td>OpenTelemetry + OpenInference LLM spans, Prometheus metrics, <code>CostTracker</code></td></tr>
+          <tr><td><code>reporting</code></td><td num>5</td><td num>714</td><td>Text/JSON/HTML/MD scan reports, D3 attack graph, secret/PII redaction, OWASP templates</td></tr>
+          <tr><td><code>bench</code></td><td num>4</td><td num>625</td><td>OSS-Fuzz 5-tier crash severity benchmark and run comparison</td></tr>
+          <tr><td><code>scanning</code></td><td num>6</td><td num>579</td><td><code>libpnet-pyo3</code> SYN/OS fingerprinting, banner grabs, NVD lookup, 6 ICS/OT ports</td></tr>
+          <tr><td><code>findings</code></td><td num>2</td><td num>444</td><td>Canonical cross-pipeline <code>Finding</code> dataclass and 10-rung <code>EVIDENCE_LEVELS</code> ladder</td></tr>
+          <tr><td><code>crypto</code></td><td num>3</td><td num>403</td><td>Pure-Python SRP-6a + 1Password 2SKD derivation and Welch t-test timing statistics</td></tr>
+          <tr><td><code>mcp</code></td><td num>3</td><td num>303</td><td>JSON-RPC 2.0 stdio MCP server (up to 124 tools) and subprocess MCP client</td></tr>
+        </tbody>
+      </table>
+    </entries>
+    <note>Two root files (<code>clearwing/__init__.py</code> and <code>clearwing/capabilities.py</code>, 120 LOC) complete the 339-file, 82,969-line package.</note>
+
+    <fold label="All 25 CLI subcommands in clearwing/ui/commands/">
+      <table>
+        <thead><tr><th>Command</th><th>Aliases / Modes</th><th>Purpose</th></tr></thead>
+        <tbody>
+          <tr><td><code>setup</code></td><td><code>init</code></td><td>Interactive provider wizard (API keys, OAuth, local LLMs, model roles) to <code>~/.clearwing/config.yaml</code></td></tr>
+          <tr><td><code>doctor</code></td><td><code>--json</code></td><td>Probes Python, LLM credentials + live PONG, Docker daemon, CLI tools, extras, and network</td></tr>
+          <tr><td><code>scan</code></td><td><code>-p</code>, <code>-s</code>, <code>-e</code></td><td>Runs classic <code>CoreEngine</code> port, service, OS, vuln scan, and optional exploit</td></tr>
+          <tr><td><code>asm</code></td><td>scan, monitor, sweep, report, list</td><td>Passive-first external asset discovery, delta monitoring, host sweeps, KEV/EPSS triage</td></tr>
+          <tr><td><code>interactive</code></td><td>TUI, <code>--no-tui</code></td><td>Interactive ReAct pentest chat in Textual TUI or Rich REPL with session resume</td></tr>
+          <tr><td><code>operate</code></td><td><code>--mission</code>, <code>--machine-fd</code></td><td>Autonomous goal-driven <code>OperatorAgent</code> loop with escalation prompts</td></tr>
+          <tr><td><code>sourcehunt</code></td><td>legacy, proof, recursive</td><td>Source hunting plus <code>--nday</code>, <code>--reveng</code>, <code>--retro-hunt</code>, <code>--elaborate</code>, <code>--watch</code>, <code>--webhook</code></td></tr>
+          <tr><td><code>campaign</code></td><td>run, status, pause, resume, report</td><td>Multi-repo SourceHunt orchestration from YAML with shared pool and budget</td></tr>
+          <tr><td><code>remediate</code></td><td>run, validate, status, policy-init</td><td>Policy-gated fix DTOs, report-only or transactional apply, 3-persona validation</td></tr>
+          <tr><td><code>disclose</code></td><td>queue, review, validate, send, verify</td><td>Human 90-day CVD workflow, MITRE/HackerOne templates, SHA-3 commitments</td></tr>
+          <tr><td><code>ci</code></td><td><code>--output json, sarif</code></td><td>Headless CI/CD pentest runner with cost/time caps and severity exit codes</td></tr>
+          <tr><td><code>parallel</code></td><td><code>--targets</code></td><td>Concurrent multi-target scans via <code>ParallelExecutor</code></td></tr>
+          <tr><td><code>webui</code></td><td>default port 8899</td><td>Launches FastAPI + WebSocket single-page web console</td></tr>
+          <tr><td><code>mcp</code></td><td>stdio</td><td>Starts JSON-RPC 2.0 MCP server exposing Clearwing tools to external clients</td></tr>
+          <tr><td><code>tool</code></td><td>catalog, call</td><td>Lists tool JSON schemas or invokes any registered tool directly</td></tr>
+          <tr><td><code>prestage</code></td><td><code>preload-images</code></td><td>Digest-pins sandbox base images and exports/imports air-gapped bundles</td></tr>
+          <tr><td><code>models</code></td><td><code>--list-providers</code></td><td>Previews vendor-neutral model role resolution, failover, and inference checks</td></tr>
+          <tr><td><code>config</code></td><td><code>--set</code>, <code>--show-provider</code></td><td>Inspects or updates YAML config and resolved LLM endpoint</td></tr>
+          <tr><td><code>bench</code></td><td>ossfuzz, compare</td><td>Runs OSS-Fuzz 5-tier crash severity benchmark and diffs result JSONs</td></tr>
+          <tr><td><code>eval</code></td><td>preprocessing, sourcehunt-*</td><td>A/B preprocessing eval, Phase-0 ablations, calibration, counterfactuals, promotion</td></tr>
+          <tr><td><code>visualize</code></td><td><code>vis-network</code></td><td>Renders interactive dark-mode callgraph HTML from a repo or checkpoint</td></tr>
+          <tr><td><code>graph</code></td><td>D3.js v7</td><td>Renders interactive HTML attack graph from <code>KnowledgeGraph</code></td></tr>
+          <tr><td><code>sessions</code></td><td><code>--target</code></td><td>Lists past interactive sessions, costs, and captured flags from <code>SessionStore</code></td></tr>
+          <tr><td><code>history</code></td><td>target filter</td><td>Queries SQLite scan history from <code>clearwing.db</code></td></tr>
+          <tr><td><code>report</code></td><td><code>-f</code>, <code>-o</code></td><td>Displays stored scan target summary from SQLite</td></tr>
+        </tbody>
+      </table>
+    </fold>
+
+    <fold label="End-to-end data flows for Agent, Legacy SourceHunt, and Proof Engine">
+      <p><strong>1. Interactive / Operator ReAct Agent Turn (<code>agent/runtime.py</code>):</strong></p>
+      <pre><code>User / Operator prompt
+  -&gt; NativeAgentGraph._arun_loop (check max_steps / max_tool_calls)
+  -&gt; ContextSummarizer (&gt;80% budget) -&gt; build_system_prompt (state + skills + memory)
+  -&gt; AsyncLLMClient.achat_stream (SpendLedger -&gt; genai-pyo3 -&gt; OTel span -&gt; settle)
+  -&gt; For each ToolCall:
+       OutputGuardrail (blocks critical/high on kali_execute)
+       -&gt; AgentTool.ainvoke (may raise InterruptRequest for human approval)
+       -&gt; Truncate convo copy to 24k chars -&gt; InputGuardrail (injection scan)
+       -&gt; Update EpisodicMemory, CostTracker, AuditLogger, KnowledgeGraph, flags</code></pre>
+      <p><strong>2. Legacy SourceHunt Pipeline (<code>sourcehunt/runner.py</code>):</strong></p>
+      <pre><code>Repo URL / Path
+  -&gt; [1] Preprocess: SourceAnalyzer + tree-sitter CallGraph + Taint + Semgrep
+  -&gt; [2] Rank: chunked LLM surface/influence + callgraph reachability -&gt; priority
+  -&gt; [2.5] Pre-Hunt: HarnessGenerator (deep) + MechanismStore + EntryPoints + Pool
+  -&gt; [3] Tiered Hunt: Tier A/B/C (70/25/5 rollover) -&gt; NativeHunter (fast/std/deep)
+  -&gt; [4] Verify: 4-axis Validator (sandbox + crash clamp + Patch Oracle)
+         + VariantLoop + StabilityVerifier (3 containers x 20/100 runs)
+  -&gt; [5] Exploit / Patch: AgenticExploiter -&gt; optional ElaborationAgent
+         -&gt; optional AutoPatcher (mandatory PocRunner recompile + replay gate)
+  -&gt; [6] Output: Redacted SARIF + report.md + findings.json + manifest + SHA-3</code></pre>
+      <p><strong>3. Proof-Carrying SourceHunt (<code>sourcehunt/proof/engine.py</code>):</strong></p>
+      <pre><code>RepositorySnapshot (+ fail-closed Clang/compile_commands preflight for C/C++)
+  -&gt; FactExtractor + FactNormalizer -&gt; 20-key CompletenessManifest
+  -&gt; 9 CandidateGenerators + 10% ExploratoryLane + ThreatModels + Assumptions
+  -&gt; 9 versioned ProofPlans -&gt; ProofGraph DAG -&gt; ActionScheduler (VOI utility)
+  -&gt; MechanicalResolver (27 rules) -&gt; BoundedModelResolver (local -&gt; frontier)
+     -&gt; Sandboxed Dynamic Validation (libFuzzer / ASan / command)
+  -&gt; BoundedFalsifier (proof_falsifier) -&gt; EvidencePolicy audit
+  -&gt; Finding / Rejection / Incomplete Certificates
+     -&gt; SARIF + report.md + findings.json + run-metrics.json</code></pre>
+    </fold>
+
+    <fold label="Canonical 10-rung Evidence Ladder (clearwing/findings/types.py)">
+      <table>
+        <thead><tr><th num>Rank</th><th>EvidenceLevel</th><th>Pipeline meaning and gates</th></tr></thead>
+        <tbody>
+          <tr><td num>0</td><td><code>suspicion</code></td><td>Initial uncorroborated finding or <code>VariantLoop</code> sibling match</td></tr>
+          <tr><td num>1</td><td><code>static_corroboration</code></td><td>Default adversarial verification threshold; verifier ceiling without a host-observed crash</td></tr>
+          <tr><td num>2</td><td><code>parameter_anomaly</code></td><td>Cryptographic parameter weakness observed</td></tr>
+          <tr><td num>3</td><td><code>timing_confirmed</code></td><td>Statistical timing side-channel confirmed</td></tr>
+          <tr><td num>4</td><td><code>crash_reproduced</code></td><td>Host-observed sanitizer/SEGV crash; gate for <code>AgenticExploiter</code> and <code>StabilityVerifier</code></td></tr>
+          <tr><td num>5</td><td><code>root_cause_explained</code></td><td>Gate for <code>AutoPatcher</code> (critical/high), <code>DisclosureGenerator</code>, and SHA-3 auto-commitments</td></tr>
+          <tr><td num>6</td><td><code>assumption_broken</code></td><td>Cryptographic or protocol invariant disproven</td></tr>
+          <tr><td num>7</td><td><code>exploit_demonstrated</code></td><td>Working exploit proven by <code>Exploiter</code> or <code>ElaborationAgent</code></td></tr>
+          <tr><td num>8</td><td><code>key_material_recovered</code></td><td>Secret or key material extracted in crypto assessment</td></tr>
+          <tr><td num>9</td><td><code>patch_validated</code></td><td><code>AutoPatcher</code> diff applied, recompiled, and PoC replayed clean via <code>PocRunner</code></td></tr>
+        </tbody>
+      </table>
+    </fold>
+  </tab>
+
+  <tab label="Scale" intro="Where the 82,969 lines of code and 154 tools live.">
+    <bars unit=" LOC" max="36000">
+      <bar label="sourcehunt/ (83 files)" value="34931" />
+      <bar label="agent/ (71 files)" value="14012" />
+      <bar label="ui/ (45 files)" value="8752" />
+      <bar label="providers/ (9 files)" value="3552" />
+      <bar label="sandbox/ (13 files)" value="3415" />
+      <bar label="llm/ (6 files)" value="3029" />
+      <bar label="eval/ (5 files)" value="2056" />
+      <bar label="data/ (10 files)" value="1461" />
+    </bars>
+    <note>Static source read only: unit tests, Docker sandboxes, and live LLM provider calls were not executed during this architecture survey.</note>
+
+    <fold label="Tool count breakdown by category (154 total)">
+      <p>Built-in <code>@tool</code> definitions in <code>get_all_tools()</code> total 127 across 7 subdirectories (35 require <code>interrupt()</code> human approval). <code>clearwing/agent/tools/hunt/</code> adds 27 <code>NativeToolSpec</code> definitions (24 unique names) built per hunter session.</p>
+      <ul>
+        <li><strong>recon/</strong>: 46 tools (9 approval-gated) across 10 modules</li>
+        <li><strong>hunt/</strong>: 27 tools (sandboxed per-hunter) across 9 modules</li>
+        <li><strong>crypto/</strong>: 26 tools (15 approval-gated) across 7 modules</li>
+        <li><strong>ops/</strong>: 13 tools (3 approval-gated) across 5 modules</li>
+        <li><strong>meta/</strong>: 12 tools (0 approval-gated) across 6 modules</li>
+        <li><strong>exploit/</strong>: 11 tools (5 approval-gated) across 3 modules</li>
+        <li><strong>data/</strong>: 10 tools (1 approval-gated) across 4 modules</li>
+        <li><strong>scan/</strong>: 9 tools (2 approval-gated) across 2 modules</li>
+      </ul>
+    </fold>
+
+    <fold label="Survey method and verification basis">
+      <p>Six parallel read-only research lanes inspected all 22 packages under <code>clearwing/</code>, root build files, <code>docs/</code>, <code>evaluations/</code>, <code>projects/</code>, and <code>tests/</code>, updated to commit <code>3afe3f4</code>. Every file count, line count, tool count, class name, and gap in this brief was directly observed in source files.</p>
+    </fold>
+  </tab>
+
+</report>
