@@ -14,6 +14,9 @@ Design constraints:
     - Fail closed: any error during apply/build/run counts as "crash still
       happens" (conservative — don't falsely validate a broken patch).
     - Bounded: every step has a timeout.
+    - "still_crashes" is the fail-closed answer for the patch gate. It is not
+      evidence of a crash: a target that never built also reports it. Callers
+      that need to know the crash was observed read "reproduced" instead.
 """
 
 from __future__ import annotations
@@ -36,6 +39,10 @@ logger = logging.getLogger(__name__)
 # LeakSanitizer is left out on purpose: leaks are only reported when the program
 # runs to its end, so a good fix can reveal leaks the original crash was hiding.
 _SANITIZER_CRASH = re.compile(r"ERROR: (?:Address|UndefinedBehavior|Memory)Sanitizer")
+
+
+class ReplayUnavailable(RuntimeError):
+    """The PoC could not be replayed, so a patch cannot be judged against it."""
 
 
 # --- Config -----------------------------------------------------------------
@@ -92,7 +99,10 @@ class PocRunner:
             compiled (bool): rebuild succeeded
             ran (bool): the PoC replay actually executed
             still_crashes (bool): the original crash still reproduced, or
-                the patch replaced it with a different crash
+                the patch replaced it with a different crash. Also True when
+                any step failed (fail closed), so it never proves a crash.
+            reproduced (bool): the PoC ran and the original crash was seen.
+                False when the build failed or the PoC never executed.
             exit_code (int): of the final PoC run
             stderr (str): captured stderr (capped)
             notes (str): short explanation of what happened
@@ -102,6 +112,7 @@ class PocRunner:
             "compiled": False,
             "ran": False,
             "still_crashes": True,  # conservative default
+            "reproduced": False,
             "exit_code": -1,
             "stderr": "",
             "notes": "",
@@ -140,6 +151,7 @@ class PocRunner:
             return report
 
         if self._still_crashed(finding, exit_code, stderr):
+            report["reproduced"] = True
             report["notes"] = "crash reproduced after patch"
         elif candidate_diff.strip() and self._new_crash(finding, exit_code, stderr):
             report["notes"] = "patch replaced the original crash with a different crash"
@@ -234,7 +246,8 @@ class PocRunner:
             timeout=self.config.compile_timeout_seconds,
         )
         if result.exit_code != 0:
-            return False, "", result.stdout
+            # The compiler writes its errors to stderr.
+            return False, "", (result.stdout + result.stderr).strip()
         return True, binary_path, ""
 
     # --- Step 3: run the PoC ------------------------------------------------
@@ -339,6 +352,20 @@ class PocRunner:
         return "runtime error:" in stderr.lower() and "runtime error" not in original
 
 
+# --- Baseline check ---------------------------------------------------------
+
+
+def require_reproducing_baseline(runner: PocRunner, finding: Finding) -> None:
+    """Raise ReplayUnavailable unless the PoC crashes the unpatched source."""
+    baseline = runner.replay(finding, "")
+    if baseline["reproduced"]:
+        return
+    # A run that finished without the crash has the note "no longer crashes
+    # after patch", which would be wrong here: no patch was applied.
+    reason = "it ran without the crash" if baseline["ran"] else baseline["notes"]
+    raise ReplayUnavailable(f"the PoC did not reproduce on the unpatched source: {reason}")
+
+
 # --- Convenience factory ----------------------------------------------------
 
 
@@ -352,11 +379,22 @@ def build_rerun_poc_callback(
 
     The closure captures the PocRunner — each call is a fresh replay.
     """
+    # Before the first patch is judged, the PoC is replayed against the
+    # unpatched source. If that does not show the crash, the callback raises
+    # ReplayUnavailable: "the crash is gone" would be true of any patch, and
+    # "the crash is still there" would only mean the target did not build.
+    #
     # The sandbox argument is ignored because construction captured one;
     # candidate_diff is the exact proposed patch to replay.
     runner = PocRunner(sandbox, repo_path_in_sandbox, config)
 
+    baseline_checked = False
+
     def rerun(_sandbox: Any, finding: Finding, candidate_diff: str = "") -> bool:
+        nonlocal baseline_checked
+        if not baseline_checked:
+            require_reproducing_baseline(runner, finding)
+            baseline_checked = True
         report = runner.replay(finding, candidate_diff)
         return bool(report.get("still_crashes", True))
 
