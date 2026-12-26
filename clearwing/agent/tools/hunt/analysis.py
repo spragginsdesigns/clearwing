@@ -19,6 +19,7 @@ import re
 import uuid
 
 from clearwing.llm import NativeToolSpec, ToolInputModel
+from clearwing.sourcehunt.fuzz_build import fuzz_compile_command, harness_suffix
 
 from .discovery import _container_path, _normalize_path
 from .sandbox import HunterContext, _parse_variant_arg
@@ -52,6 +53,7 @@ class FuzzHarnessInput(ToolInputModel):
     harness_source: str = ""
     duration_seconds: int = 30
     sanitizer_variant: str = ""
+    target_file: str = ""
 
 
 # --- Sanitizer parsing + libFuzzer template helpers ------------------------
@@ -335,6 +337,7 @@ def build_analysis_tools(ctx: HunterContext) -> list:
         harness_source: str = "",
         duration_seconds: int = 30,
         sanitizer_variant: str = "",
+        target_file: str = "",
     ) -> dict:
         """Generate and run a libFuzzer harness for a C/C++ function.
 
@@ -345,9 +348,10 @@ def build_analysis_tools(ctx: HunterContext) -> list:
                and the tool generates a default harness that forwards the
                fuzzer buffer into the function.
 
-        The harness is written into /scratch, compiled in the sandbox with
-        ASan + libFuzzer, and run for `duration_seconds`. Crashes are parsed
-        from libFuzzer output and returned as crash_evidence.
+        The harness is written into /scratch, compiled and linked with the
+        target file in the sandbox with ASan + UBSan + libFuzzer, and run for
+        `duration_seconds`. Crashes are parsed from libFuzzer output and
+        returned as crash_evidence.
 
         Args:
             target_function: Name of the function to fuzz (used to build the
@@ -359,6 +363,8 @@ def build_analysis_tools(ctx: HunterContext) -> list:
                 template when non-empty.
             duration_seconds: Max fuzz duration (default 30s).
             sanitizer_variant: Which sanitizer sandbox to use (default primary).
+            target_file: Repo-relative source file to link with the harness
+                (default: the file this hunter is scoped to).
 
         Returns:
             Dict with keys: status, crashes_found, crash_evidence,
@@ -386,9 +392,18 @@ def build_analysis_tools(ctx: HunterContext) -> list:
             source_to_use = _default_libfuzzer_template(target_function, signature)
             source_kind = "template"
 
+        target_file = target_file or ctx.file_path or ""
+        try:
+            target_paths = (
+                [_container_path(_normalize_path(ctx.repo_path, target_file))]
+                if target_file
+                else []
+            )
+        except ValueError as e:
+            return {"status": "error", "message": str(e)}
+
         # Write the harness into /scratch
-        harness_filename = f"fuzz_{uuid.uuid4().hex[:8]}.c"
-        harness_path = f"/scratch/{harness_filename}"
+        harness_path = f"/scratch/fuzz_{uuid.uuid4().hex[:8]}{harness_suffix(target_file)}"
         try:
             target_sandbox.write_file(harness_path, source_to_use.encode("utf-8"))
         except Exception as e:
@@ -397,20 +412,10 @@ def build_analysis_tools(ctx: HunterContext) -> list:
                 "message": f"could not write harness: {e}",
             }
 
-        # Compile with ASan + libFuzzer. The workspace is read-only; we
-        # point `-I /workspace` so the harness can #include project headers.
         binary_path = f"/scratch/fuzz_{uuid.uuid4().hex[:6]}.bin"
-        compile_cmd = [
-            "sh",
-            "-c",
-            (
-                "gcc -fsanitize=address,undefined,fuzzer "
-                "-g -O1 -fno-omit-frame-pointer "
-                "-I /workspace -I /workspace/include "
-                f"-o {binary_path} {harness_path} 2>&1"
-            ),
-        ]
-        compile_result = target_sandbox.exec(compile_cmd, timeout=120)
+        compile_result = target_sandbox.exec(
+            fuzz_compile_command(harness_path, target_paths, binary_path), timeout=120
+        )
         if compile_result.exit_code != 0:
             return {
                 "status": "compile_failed",
@@ -422,7 +427,8 @@ def build_analysis_tools(ctx: HunterContext) -> list:
 
         # Run libFuzzer for the configured duration. -max_total_time caps
         # wall-clock; -error_exitcode=77 + -timeout=25 give libFuzzer a
-        # chance to gracefully report before we kill it.
+        # chance to gracefully report before we kill it. -artifact_prefix
+        # keeps the crashing input: the working directory is read-only.
         run_cmd = [
             "sh",
             "-c",
@@ -431,6 +437,7 @@ def build_analysis_tools(ctx: HunterContext) -> list:
                 f"-max_total_time={duration_seconds} "
                 f"-timeout={max(10, duration_seconds // 2)} "
                 f"-error_exitcode=77 "
+                f"-artifact_prefix={binary_path}- "
                 f"-print_final_stats=1 2>&1"
             ),
         ]
@@ -477,7 +484,13 @@ def build_analysis_tools(ctx: HunterContext) -> list:
         ),
         NativeToolSpec(
             name="fuzz_harness",
-            description="Generate and run a libFuzzer harness for a target function in the sandbox.",
+            description=(
+                "Generate and run a libFuzzer harness for a target function in the sandbox. "
+                "target_file (default: the file you are hunting) is compiled and linked with "
+                "the harness, so harness_source must declare the function or include its "
+                "header, never #include the .c/.cpp file itself. For a C++ target, pass "
+                'harness_source with an extern "C" LLVMFuzzerTestOneInput.'
+            ),
             schema=FuzzHarnessInput.model_json_schema(),
             handler=fuzz_harness,
         ),

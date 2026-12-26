@@ -27,9 +27,11 @@ class _FakeSandbox:
     def __init__(self, exec_results):
         self._results = list(exec_results)
         self.writes: list[tuple[str, bytes]] = []
+        self.commands: list[list[str]] = []
         self.stopped = False
 
     def exec(self, cmd, timeout=None, env=None, workdir=None) -> ExecResult:
+        self.commands.append(cmd)
         if not self._results:
             return ExecResult(0, "", "", 0.0)
         return self._results.pop(0)
@@ -193,6 +195,29 @@ class TestFuzzHarnessTemplateMode:
         assert "undefined reference" in result["stdout"]
         # Only the compile exec was called — no run
         assert len(fake._results) == 0
+
+
+class TestFuzzHarnessTargetFile:
+    def _fuzz(self, tmp_path, **arguments):
+        fake = _FakeSandbox([])
+        ctx = HunterContext(repo_path=str(tmp_path), sandbox=fake, file_path="src/decode.c")
+        fuzz = next(t for t in build_analysis_tools(ctx) if t.name == "fuzz_harness")
+        return fuzz.invoke({"target_function": "decode", **arguments}), fake
+
+    def test_links_the_hunters_own_file_by_default(self, tmp_path):
+        _, fake = self._fuzz(tmp_path)
+        assert fake.commands[0][0] == "clang"
+        assert "/workspace/src/decode.c" in fake.commands[0]
+
+    def test_target_file_overrides_the_default(self, tmp_path):
+        _, fake = self._fuzz(tmp_path, target_file="lib/other.c")
+        assert "/workspace/lib/other.c" in fake.commands[0]
+        assert "/workspace/src/decode.c" not in fake.commands[0]
+
+    def test_target_file_outside_the_repo_is_refused(self, tmp_path):
+        result, fake = self._fuzz(tmp_path, target_file="../../etc/passwd.c")
+        assert result["status"] == "error"
+        assert fake.commands == []
 
 
 # --- Tool behaviour: hunter-supplied harness mode --------------------------

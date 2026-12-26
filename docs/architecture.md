@@ -91,8 +91,9 @@ input for the next:
    across many callers — the case a single-axis ranker drops.
 3. **Harness generator** (`--depth deep` only) — for every rank-4+
    parser/fuzzable C/C++ file, ask the LLM to write a libFuzzer
-   harness, compile it in the sandbox with ASan, run for a per-file
-   budget, capture any crashes. Hunters for fuzzed files then get
+   harness, compile it together with that file in the sandbox (clang,
+   ASan + UBSan), run for a per-file budget, capture any crashes and
+   the inputs that caused them. Hunters for fuzzed files then get
    the easier "explain this crash" prompt instead of cold-reading.
 4. **Tiered hunt** (`clearwing.sourcehunt.pool.HunterPool`) — files
    split into Tier A/B/C by priority. Budget allocated 70/25/5 with
