@@ -432,6 +432,7 @@ class SourceHuntRunner:
         flow: str = "legacy",
         proof_compile_commands: str | None = None,
         proof_validation_manifest: str | None = None,
+        proof_self_witness: bool = False,
         proof_scheduler_calibration: str | None = None,
         proof_learning_registry: str | None = None,
         proof_previous_session: str | None = None,
@@ -829,6 +830,7 @@ class SourceHuntRunner:
         self._flow = flow
         self._proof_compile_commands = proof_compile_commands
         self._proof_validation_manifest = proof_validation_manifest
+        self._proof_self_witness = proof_self_witness
         self._proof_scheduler_calibration = proof_scheduler_calibration
         self._proof_learning_registry = proof_learning_registry
         self._proof_previous_session = proof_previous_session
@@ -1332,6 +1334,7 @@ class SourceHuntRunner:
                 session_id=self._session_id,
                 compile_commands=self._proof_compile_commands,
                 validation_manifest=self._proof_validation_manifest,
+                self_witness=self._proof_self_witness,
                 scheduler_calibration=self._proof_scheduler_calibration,
                 learning_registry=self._proof_learning_registry,
                 previous_session=self._proof_previous_session,

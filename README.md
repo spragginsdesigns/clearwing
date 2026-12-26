@@ -267,6 +267,12 @@ the unlimited default. The three `--proof-max-*` flags separately bound all
 proof actions, model calls, and dynamic actions. Dynamic validation is
 performed only from a typed `--validation-manifest` inside the sandbox; add
 `--gvisor` when that runtime is installed for an additional isolation layer.
+`--proof-self-witness` (off by default) covers one case without a manifest: a
+C heap-write candidate whose function takes `(bytes, length)` or a C string.
+Clearwing fuzzes that function in the sandbox, stores the crashing input, and
+resolves the trigger and runtime obligations only if the file's own `main`
+crashes at the same write on that input. A function that crashes only when
+called directly stays incomplete.
 
 Each session is written under `<output-dir>/sh-<session-id>/`. Start with
 `manifest.json`, which records the engine, snapshot, blind boundary, run

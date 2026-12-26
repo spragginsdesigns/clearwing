@@ -78,8 +78,47 @@ from .validation import (
     ValidationManifest,
     ValidationRequest,
 )
+from .witness import WITNESS_ACTIONS, WITNESS_LIMITATION, WITNESS_MECHANISM, run_witness
 
 logger = logging.getLogger(__name__)
+
+
+def _proven_by_run(
+    candidate: Candidate,
+    obligation: Any,
+    *,
+    spec_name: str,
+    rule: str,
+    statement: str,
+    limitation: str,
+    evidence_ids: list[str],
+) -> Resolution:
+    """Return a proven resolution whose only support is an observed run."""
+    claim = Claim(
+        snapshot_id=candidate.snapshot_id,
+        predicate=obligation.predicate,
+        subject=candidate.logical_id,
+        object=statement,
+        status=ObligationStatus.PROVEN,
+        scope={
+            "obligation_id": obligation.logical_id,
+            "validation_spec": spec_name,
+        },
+        supporting_evidence_ids=evidence_ids,
+    )
+    derivation = Derivation(
+        snapshot_id=candidate.snapshot_id,
+        rule=rule,
+        premise_ids=evidence_ids,
+        conclusion_claim_ids=[claim.logical_id],
+        limitations=[limitation],
+        validator="deterministic",
+    )
+    return Resolution(
+        status=ObligationStatus.PROVEN,
+        claims=[claim],
+        derivations=[derivation],
+    )
 
 
 @dataclass(frozen=True)
@@ -88,6 +127,9 @@ class ProofRunConfig:
     session_id: str = ""
     compile_commands: str | None = None
     validation_manifest: str | None = None
+    # Derive a crash witness from a memory-write candidate when no manifest
+    # entry covers it. Off by default: it compiles and runs target code.
+    self_witness: bool = False
     scheduler_calibration: str | None = None
     learning_registry: str | None = None
     previous_session: str | None = None
@@ -252,18 +294,27 @@ class ProofFlowRunner:
                         "Validation manifests require a sandboxed command runner",
                         missing=("sandboxed_validation_runner",),
                     )
+            feature_flags: dict[str, Any] = {
+                "flow": "proof",
+                "falsification": self.config.falsify,
+                "exploration_fraction": self.config.exploration_fraction,
+                "validation_manifest": bool(validation_manifest),
+                "learning_registry": bool(learning_registry),
+            }
+            if self.config.self_witness:
+                if command_runner is not None and not command_runner.sandboxed:
+                    raise ProofPreflightError(
+                        "Self-witness requires a sandboxed command runner",
+                        missing=("sandboxed_validation_runner",),
+                    )
+                # Added only when on, so the snapshot of a default run keeps its id.
+                feature_flags["self_witness"] = True
             snapshot = capture_snapshot(
                 repo_path,
                 repo_url=self.repo_url,
                 build_configuration=self.config.build_configuration,
                 compiler=self.config.clang_binary if {"c", "cpp"} & set(languages) else "",
-                feature_flags={
-                    "flow": "proof",
-                    "falsification": self.config.falsify,
-                    "exploration_fraction": self.config.exploration_fraction,
-                    "validation_manifest": bool(validation_manifest),
-                    "learning_registry": bool(learning_registry),
-                },
+                feature_flags=feature_flags,
                 tool_versions={
                     "command_runner": (
                         command_runner.identity if command_runner else "not_required"
@@ -871,6 +922,19 @@ class ProofFlowRunner:
                         validation_manifest,
                         repo_path,
                     )
+                # No manifest entry matched. With self-witness on, try to
+                # derive the experiment from the candidate instead.
+                if resolution is None and self.config.self_witness and command_runner is not None:
+                    resolution, output_evidence_ids = self._run_self_witness(
+                        store,
+                        graph,
+                        candidate,
+                        obligation,
+                        running,
+                        command_runner,
+                        facts,
+                        repo_path,
+                    )
             elif running.model_route is None:
                 resolution = mechanical.resolve(
                     candidate,
@@ -1027,39 +1091,68 @@ class ProofFlowRunner:
                 ),
                 evidence_ids,
             )
-        claim = Claim(
-            snapshot_id=candidate.snapshot_id,
-            predicate=obligation.predicate,
-            subject=candidate.logical_id,
-            object=(
-                f"Bounded validation {spec.name!r} satisfied its declared "
-                f"success condition in {result.reproductions}/{result.runs} runs."
-            ),
-            status=ObligationStatus.PROVEN,
-            scope={
-                "obligation_id": obligation.logical_id,
-                "validation_spec": spec.name,
-            },
-            supporting_evidence_ids=evidence_ids,
-        )
-        derivation = Derivation(
-            snapshot_id=candidate.snapshot_id,
-            rule=f"dynamic-validation:{spec.action_template}",
-            premise_ids=evidence_ids,
-            conclusion_claim_ids=[claim.logical_id],
-            limitations=[
-                "The command establishes only the scoped runtime predicate; "
-                "reachability and threat-model claims require separate evidence."
-            ],
-            validator="deterministic",
-        )
         return (
-            Resolution(
-                status=ObligationStatus.PROVEN,
-                claims=[claim],
-                derivations=[derivation],
+            _proven_by_run(
+                candidate,
+                obligation,
+                spec_name=spec.name,
+                rule=f"dynamic-validation:{spec.action_template}",
+                statement=(
+                    f"Bounded validation {spec.name!r} satisfied its declared "
+                    f"success condition in {result.reproductions}/{result.runs} runs."
+                ),
+                limitation=(
+                    "The command establishes only the scoped runtime predicate; "
+                    "reachability and threat-model claims require separate evidence."
+                ),
+                evidence_ids=evidence_ids,
             ),
             evidence_ids,
+        )
+
+    def _run_self_witness(
+        self,
+        store: ProofStore,
+        graph: ProofGraph,
+        candidate: Candidate,
+        obligation: Any,
+        action: Action,
+        command_runner: CommandRunner,
+        facts: list[Any],
+        repo_path: Path,
+    ) -> tuple[Resolution | None, list[str]]:
+        """Resolve a trigger or runtime obligation from a derived crash witness."""
+        # Every other candidate and action is left exactly as it was.
+        if (
+            candidate.suspected_mechanism != WITNESS_MECHANISM
+            or WITNESS_ACTIONS.get(obligation.predicate) != action.template
+        ):
+            return None, []
+        result = run_witness(
+            store,
+            command_runner,
+            candidate,
+            facts,
+            self._compile_commands_path(repo_path),
+            repo_path,
+        )
+        graph.reload()
+        if not result.proven:
+            # Blocked, never disproven: a fuzzer that found nothing in a few
+            # seconds says nothing about whether the write is safe.
+            blocked = Resolution(status=ObligationStatus.BLOCKED, blocked_reason=result.reason)
+            return blocked, result.evidence_ids
+        return (
+            _proven_by_run(
+                candidate,
+                obligation,
+                spec_name="self-witness",
+                rule="dynamic-validation:self-witness",
+                statement=result.reason,
+                limitation=WITNESS_LIMITATION,
+                evidence_ids=result.evidence_ids,
+            ),
+            result.evidence_ids,
         )
 
     def _resolve_repository(self) -> str:

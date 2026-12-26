@@ -11,11 +11,21 @@ from typing import Literal, cast
 from pydantic import Field, model_validator
 
 from clearwing.agent.tools.hunt.analysis import _default_libfuzzer_template
-from clearwing.sourcehunt.fuzz_build import fuzz_binary_flags
+from clearwing.sandbox.backend import SandboxInstance
+from clearwing.sandbox.container import ExecResult
+from clearwing.sourcehunt.fuzz_build import fuzz_binary_flags, fuzz_object_flags
+from clearwing.sourcehunt.project_link import link_with_project
 
-from .extractors import CommandRunner, ProofPreflightError
+from .extractors import CommandResult, CommandRunner, ProofPreflightError
 from .models import Candidate, Evidence, Obligation, Provenance, StrictModel
 from .store import ProofStore
+
+# A sanitizer crash seen only when a generated harness called the function
+# directly. The harness chooses the arguments, so this does not show that the
+# program can be made to crash. It has its own kind so that nothing that looks
+# for "sanitizer_crash" (certificates, the eval funnel, learning profiles)
+# reads it as a confirmed crash.
+DIRECT_CALL_CRASH = "direct_call_sanitizer_crash"
 
 DynamicAction = Literal[
     "harness",
@@ -195,6 +205,23 @@ class ValidationManifest(StrictModel):
 
 
 @dataclass(frozen=True)
+class CrashSite:
+    """Where a heap overflow must be reported to count for one candidate.
+
+    A sanitizer report only supports a candidate when it says that the
+    candidate's write overflowed the candidate's allocation. A crash anywhere
+    else, such as in the harness or in another function, is a different bug or
+    no bug at all.
+    """
+
+    function: str
+    # The source file as the sanitizer prints it, which is its sandbox path.
+    source_path: str
+    write_lines: frozenset[int]
+    allocation_lines: frozenset[int]
+
+
+@dataclass(frozen=True)
 class ValidationRequest:
     snapshot_id: str
     candidate_id: str
@@ -208,6 +235,51 @@ class ValidationRequest:
     output_regex: str | None = None
     evidence_kind: str | None = None
     required_reproductions: int = 1
+    # When set, a sanitizer report counts only if it is at this site.
+    crash_site: CrashSite | None = None
+    # The command is a harness that calls the function directly, so a crash is
+    # recorded as DIRECT_CALL_CRASH instead of "sanitizer_crash".
+    direct_call: bool = False
+
+
+class RunnerAsSandbox:
+    """Lets code written for a sandbox run its commands through a CommandRunner.
+
+    ``link_with_project`` and ``read_crash_input`` only call ``exec``.
+    """
+
+    def __init__(self, runner: CommandRunner, cwd: Path):
+        self.runner = runner
+        self.cwd = cwd
+
+    def exec(self, command: list[str], timeout: int) -> ExecResult:
+        result = self.runner.run(command, cwd=self.cwd, timeout=timeout)
+        return ExecResult(
+            exit_code=result.exit_code,
+            stdout=result.stdout,
+            stderr=result.stderr,
+            timed_out=result.timed_out,
+        )
+
+
+def link_in_sandbox(
+    runner: CommandRunner,
+    command: list[str],
+    *,
+    repo_root: Path,
+    target_file: str,
+    object_flags: list[str],
+    timeout: int,
+) -> ExecResult:
+    """Build with clang; add the project's other source files if the link needs them."""
+    return link_with_project(
+        cast(SandboxInstance, RunnerAsSandbox(runner, repo_root)),
+        command,
+        target_file=target_file,
+        c_compiler="clang",
+        object_flags=object_flags,
+        timeout=timeout,
+    )
 
 
 @dataclass(frozen=True)
@@ -250,6 +322,7 @@ class TemplateHarnessBackend:
         spec: HarnessTemplateSpec,
         repo_root: Path,
         timeout_seconds: int,
+        link_project: bool = False,
     ) -> HarnessPreparationResult:
         source = _default_libfuzzer_template(spec.target_function, spec.signature)
         digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
@@ -275,11 +348,23 @@ class TemplateHarnessBackend:
         )
         command.extend(spec.extra_compile_args)
         command.extend(["-o", binary_path])
-        result = self.runner.run(
-            command,
-            cwd=repo_root,
-            timeout=timeout_seconds,
-        )
+        result: CommandResult | ExecResult
+        if link_project and len(spec.source_files) == 1:
+            # The target file may call functions defined in other files.
+            result = link_in_sandbox(
+                self.runner,
+                command,
+                repo_root=repo_root,
+                target_file=spec.source_files[0],
+                object_flags=fuzz_object_flags(),
+                timeout=timeout_seconds,
+            )
+        else:
+            result = self.runner.run(
+                command,
+                cwd=repo_root,
+                timeout=timeout_seconds,
+            )
         compile_output = f"{result.stdout}\n{result.stderr}"
         output_uri, output_digest = self.store.store_artifact(
             compile_output,
@@ -359,17 +444,22 @@ class SanitizerValidationBackend:
             output = f"{result.stdout}\n{result.stderr}"
             combined += f"\n--- attempt {attempt} ---\n{output}"
             signature = _sanitizer_signature(output)
+            observation: dict[str, object] = {
+                "attempt": attempt,
+                "exit_code": result.exit_code,
+                "timed_out": result.timed_out,
+                "sanitizer_signature": signature,
+            }
+            if request.crash_site is not None:
+                at_site = heap_overflow_is_at_site(output, request.crash_site)
+                observation["at_crash_site"] = at_site
+                if not at_site:
+                    # Keep what was seen, but do not count it for this candidate.
+                    signature = ""
             if signature:
                 reproductions += 1
                 signatures.add(signature)
-            observations.append(
-                {
-                    "attempt": attempt,
-                    "exit_code": result.exit_code,
-                    "timed_out": result.timed_out,
-                    "sanitizer_signature": signature,
-                }
-            )
+            observations.append(observation)
         uri, digest = self.store.store_artifact(
             combined,
             media_type="text/plain",
@@ -380,6 +470,8 @@ class SanitizerValidationBackend:
             },
         )
         evidence_kind = _evidence_kind(signatures)
+        if request.direct_call and evidence_kind == "sanitizer_crash":
+            evidence_kind = DIRECT_CALL_CRASH
         evidence = Evidence(
             snapshot_id=request.snapshot_id,
             kind=evidence_kind,
@@ -510,6 +602,61 @@ def _sanitizer_signature(output: str) -> str:
         if re.search(pattern, output, re.IGNORECASE):
             return name
     return ""
+
+
+# One symbolized stack frame: "#1 0x4c3a2b in parse_packet /workspace/main.c:17:5".
+# A frame without debug info, such as ASan's own memcpy, ends in
+# "(/path/to/binary+0x1234)" instead of a file and line, and does not match.
+_SOURCE_FRAME = re.compile(
+    r"^#\d+ 0x[0-9a-f]+ in (?P<function>.+) (?P<file>/[^\s:]+):(?P<line>\d+)"
+)
+
+
+def _first_source_frame(report_lines: list[str], heading: str) -> re.Match[str] | None:
+    """Return the innermost frame with a source line in the stack under ``heading``."""
+    for index, line in enumerate(report_lines):
+        if not re.match(heading, line.strip()):
+            continue
+        for frame_line in report_lines[index + 1 :]:
+            frame_line = frame_line.strip()
+            if not frame_line.startswith("#"):
+                return None
+            frame = _SOURCE_FRAME.match(frame_line)
+            if frame is not None:
+                return frame
+        return None
+    return None
+
+
+def _frame_is_at(frame: re.Match[str] | None, site: CrashSite, lines: frozenset[int]) -> bool:
+    if frame is None:
+        return False
+    # A C++ frame is printed with its parameter list: "decode(char const*)".
+    function = frame["function"].split("(")[0]
+    return (
+        function == site.function
+        and frame["file"] == site.source_path
+        and int(frame["line"]) in lines
+    )
+
+
+def heap_overflow_is_at_site(report: str, site: CrashSite) -> bool:
+    """Return whether ASan reports the site's write overflowing the site's allocation.
+
+    Both stacks in the report are checked. The write stack shows which
+    statement went out of bounds. The allocation stack shows which object it
+    overflowed, so an overflow of the harness's own input buffer is rejected
+    even when the faulting statement is in the target function.
+    """
+    # The "ERROR:" prefix matters: the SUMMARY line at the end repeats the kind.
+    if "ERROR: AddressSanitizer: heap-buffer-overflow" not in report:
+        return False
+    report_lines = report.splitlines()
+    write = _first_source_frame(report_lines, r"WRITE of size \d+")
+    allocation = _first_source_frame(report_lines, r"allocated by thread")
+    return _frame_is_at(write, site, site.write_lines) and _frame_is_at(
+        allocation, site, site.allocation_lines
+    )
 
 
 def _evidence_kind(signatures: set[str]) -> str:

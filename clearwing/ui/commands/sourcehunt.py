@@ -121,6 +121,15 @@ def add_parser(subparsers):
         help=("JSON manifest of sandboxed commands tied to proof obligations"),
     )
     parser.add_argument(
+        "--proof-self-witness",
+        action="store_true",
+        help=(
+            "With --flow proof: when no manifest entry covers a C heap-write "
+            "candidate, fuzz its function in the sandbox and count a crash only "
+            "if the file's own main crashes at the same write (default: off)"
+        ),
+    )
+    parser.add_argument(
         "--scheduler-calibration",
         default=None,
         metavar="PATH",
@@ -1372,6 +1381,7 @@ def handle(cli, args):
             flow=args.flow,
             proof_compile_commands=args.compile_commands,
             proof_validation_manifest=args.validation_manifest,
+            proof_self_witness=args.proof_self_witness,
             proof_scheduler_calibration=args.scheduler_calibration,
             proof_learning_registry=args.proof_learning_registry,
             proof_previous_session=args.previous_session,
