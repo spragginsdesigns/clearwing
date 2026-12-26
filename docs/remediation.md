@@ -49,6 +49,13 @@ recorded PoC. Set `require_dynamic_validation: true` in policy when a patch
 must not validate without a successful recompile and replay. Add `--gvisor`
 when the `runsc` runtime is installed.
 
+The replay first runs the PoC against the unpatched source. If the target
+does not build, or the PoC does not crash it, the dynamic validation fails
+with that reason: a patch cannot be shown to remove a crash that was never
+seen. This path requires PoC text. A finding that carries only a fuzzing
+`reproducer` is not replayed here, because the remediation sandbox is built
+without clang.
+
 Re-run the independent panel or inspect the workspace:
 
 ```bash
