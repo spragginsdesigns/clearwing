@@ -17,7 +17,7 @@ import json
 import logging
 import re
 import uuid
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field
 
@@ -25,6 +25,7 @@ from clearwing.core.events import EventBus, EventType
 from clearwing.findings.types import EvidenceLevel, Severity, TraceStep, VulnerabilityTrace
 from clearwing.llm import NativeToolSpec, ToolInputModel
 from clearwing.sourcehunt.instrumentation import stable_run_id
+from clearwing.sourcehunt.reproducer import REPRODUCER_KEY, reproducer_for
 from clearwing.sourcehunt.state import Finding
 
 from .sandbox import HunterContext
@@ -203,6 +204,18 @@ def _build_capped_trace_step(step: dict, cap: int) -> TraceStep:
         data["truncated"] = True
         data["original_chars"] = orig_chars
     return TraceStep(**data)
+
+
+def _observed_reproducer(ctx: HunterContext, file: str) -> dict[str, Any]:
+    """Return the crash this hunter observed (or was seeded with) for *file*.
+
+    The result is the finding metadata to add: empty when there is no saved
+    crash, or when it belongs to another file.
+    """
+    observed = ctx.reproducer or (ctx.seeded_crash or {}).get(REPRODUCER_KEY)
+    if reproducer_for({"file": file, REPRODUCER_KEY: observed}) is None:
+        return {}
+    return {REPRODUCER_KEY: observed}
 
 
 def build_reporting_tools(ctx: HunterContext) -> list:
@@ -432,9 +445,10 @@ def build_reporting_tools(ctx: HunterContext) -> list:
                 "trace": trace_dict,
             },
         )
-        finding_metadata = {"stable_finding_id": stable_finding_id}
+        finding_metadata: dict[str, Any] = {"stable_finding_id": stable_finding_id}
         if ctx.work_item_id:
             finding_metadata["work_item_id"] = ctx.work_item_id
+        finding_metadata.update(_observed_reproducer(ctx, file))
 
         finding = Finding(
             # Keep the public legacy identifier shape stable. Evaluation and
