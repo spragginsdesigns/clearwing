@@ -58,6 +58,8 @@ clearwing sourcehunt <repo_url_or_path>
   [--no-verify]               # skip the adversarial verifier
   [--no-exploit]              # skip exploit triage
   [--auto-patch]              # opt-in validated patch generation
+                              # (validated = the PoC stops crashing AND the project's own
+                              #  tests still pass; a patch that breaks them is rejected)
   [--auto-pr]                 # open draft PRs for validated patches
   [--export-disclosures]      # write MITRE + HackerOne templates
   [--reporter-name NAME]

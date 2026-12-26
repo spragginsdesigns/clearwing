@@ -79,6 +79,7 @@ from .preprocessor import (
     PreprocessResult,
     _tag_file,
 )
+from .project_tests import run_project_tests
 from .ranker import Ranker, RankerConfig
 from .state import (
     EvidenceLevel,
@@ -2649,10 +2650,12 @@ class SourceHuntRunner:
                                 continue
                             patch_sandbox = None
                             rerun_cb = None
+                            tests_cb = None
                             if self.sandbox_factory is not None:
                                 try:
                                     patch_sandbox = self.sandbox_factory()
                                     rerun_cb = build_rerun_poc_callback(patch_sandbox)
+                                    tests_cb = self._project_tests_callback(patch_sandbox, finding)
                                 except Exception:
                                     logger.debug(
                                         "Auto-patch sandbox spawn failed",
@@ -2660,12 +2663,14 @@ class SourceHuntRunner:
                                     )
                                     patch_sandbox = None
                                     rerun_cb = None
+                                    tests_cb = None
                             try:
                                 attempt = await patcher.aattempt(
                                     finding,
                                     file_content=self._load_file_content(repo_path, finding),
                                     sandbox=patch_sandbox,
                                     rerun_poc=rerun_cb,
+                                    run_tests=tests_cb,
                                 )
                             finally:
                                 if patch_sandbox is not None:
@@ -3347,6 +3352,18 @@ class SourceHuntRunner:
             finally:
                 self._stop_verification_sandbox(verification_sandbox, verification_ctx)
         return verified, rejected
+
+    def _project_tests_callback(self, sandbox, finding):
+        """Return `(diff) -> ProjectTestResult` for the auto-patcher, or None.
+
+        None when the sandbox manager is not the one that detected the
+        project's build system, because then there is no test command to run.
+        """
+        recipe = getattr(self._sandbox_manager, "build_recipe", None)
+        if recipe is None:
+            return None
+        file_rel = str(finding.get("file") or "")
+        return lambda diff: run_project_tests(sandbox, recipe, diff, file_rel)
 
     async def _run_patch_oracle_v1(self, v, finding, repo_path, result):
         try:
