@@ -339,6 +339,23 @@ class TestBuildRerunPocCallback:
         assert cb(fake, _finding(), "") is False
         assert fake._results == []  # six commands: one baseline, two candidates
 
+    def test_second_finding_gets_its_own_baseline(self):
+        """A reused callback must not trust the first finding's baseline."""
+        fake = _FakeSandbox(
+            [
+                _BUILD_OK,  # first finding, baseline: cc
+                _RUN_CRASH,  # first finding, baseline: run
+                _BUILD_OK,  # first finding, candidate: cc
+                _RUN_CLEAN,  # first finding, candidate: run
+                ExecResult(1, "undefined reference to `main'", "", 0.1),  # second: baseline cc
+            ]
+        )
+        cb = build_rerun_poc_callback(fake)
+        assert cb(fake, _finding(), "") is False
+        other = _finding(id="f2", file="src/lib_without_main.c")
+        with pytest.raises(ReplayUnavailable, match="compile failed"):
+            cb(fake, other, "")
+
     def test_unbuildable_baseline_raises_instead_of_reporting_a_crash(self):
         """A target that does not build must not look like "the patch failed"."""
         fake = _FakeSandbox([ExecResult(1, "undefined reference to `main'", "", 0.1)])
