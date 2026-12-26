@@ -172,8 +172,11 @@ class TestReplayFromReproducer:
         assert "/workspace/src" in build
 
     def test_harness_that_no_longer_builds_is_not_a_reproduced_crash(self):
-        sandbox = _FakeSandbox([ExecResult(1, "", "undefined reference to `parse_record'", 0.1)])
+        missing = ExecResult(1, "", "undefined reference to `parse_record'", 0.1)
+        # The link fails, the rest of the project is built, and it still fails.
+        sandbox = _FakeSandbox([missing, _OK, missing])
         report = PocRunner(sandbox).replay(_finding())
+        assert sandbox._results == []
         assert report["compiled"] is False
         assert report["reproduced"] is False
         assert "undefined reference" in report["notes"]
