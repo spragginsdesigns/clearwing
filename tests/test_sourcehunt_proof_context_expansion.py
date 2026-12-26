@@ -396,22 +396,6 @@ _BRACES_BODY = (
             _SENTINEL,
             _NO_GUARD,
         ),
-        # The call graph parses neither TypeScript nor Java, so these two
-        # candidates have no known function range.
-        (
-            "decoder.ts",
-            "function decode(slice_num: number, index: number) {\n"
-            "    let slice_table = [0xFFFF];\n" + _BRACES_BODY + "}\n",
-            _SENTINEL,
-            _NO_GUARD,
-        ),
-        (
-            "Decoder.java",
-            "class Decoder {\n  void decode(int slice_num, int index) {\n"
-            "    slice_table[0] = 0xFFFF;\n" + _BRACES_BODY + "  }\n}\n",
-            _SENTINEL,
-            _NO_GUARD,
-        ),
         # Here the suspected operation is itself a call.
         (
             "evaluate.py",
@@ -423,7 +407,7 @@ _BRACES_BODY = (
             "required_structural_encoding_is_absent",
         ),
     ],
-    ids=["python", "typescript", "java", "injection_call"],
+    ids=["python", "injection_call"],
 )
 async def test_a_guard_the_generator_attached_still_refutes(
     tmp_path, file, text, mechanism, predicate
@@ -441,6 +425,32 @@ async def test_a_guard_the_generator_attached_still_refutes(
     # The scripted model made this decision, not one of the mechanical rules.
     judgments = [item for item in store.read_all(Evidence) if item.kind == "bounded_model_judgment"]
     assert any(item.contradicts for item in judgments)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("file", "text"),
+    [
+        (
+            "decoder.ts",
+            "function decode(slice_num: number, index: number) {\n"
+            "    let slice_table = [0xFFFF];\n" + _BRACES_BODY + "}\n",
+        ),
+        (
+            "Decoder.java",
+            "class Decoder {\n  void decode(int slice_num, int index) {\n"
+            "    slice_table[0] = 0xFFFF;\n" + _BRACES_BODY + "  }\n}\n",
+        ),
+    ],
+    ids=["typescript", "java"],
+)
+async def test_a_guard_in_a_language_without_a_grammar_cannot_refute(tmp_path, file, text) -> None:
+    # This guard is correct. Without a syntax tree nothing shows that it is.
+    result, _store_, _calls = await _investigate(
+        tmp_path, {file: text}, _refute_with_every_guard(_NO_GUARD)
+    )
+
+    assert {item.kind for item in result.certificates} == {CertificateKind.INCOMPLETE}
 
 
 @pytest.mark.asyncio
@@ -721,13 +731,14 @@ async def test_a_guard_in_a_function_expression_still_refutes(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_merging_two_calls_in_one_function_keeps_their_guard(tmp_path) -> None:
+async def test_a_call_that_is_given_the_input_ends_its_guard(tmp_path) -> None:
+    # Nothing here shows that the first `eval` leaves `user_input` as it was.
     evaluate = _EVALUATE.format(name="evaluate", guard=_DIGITS_ONLY + "    eval(user_input)\n")
     result, _store_, _calls = await _investigate(
         tmp_path, {"evaluate.py": evaluate}, _refute_with_every_guard(_NO_ENCODING)
     )
 
-    assert {item.kind for item in result.certificates} == {CertificateKind.REJECTION}
+    assert {item.kind for item in result.certificates} == {CertificateKind.INCOMPLETE}
 
 
 @pytest.mark.asyncio

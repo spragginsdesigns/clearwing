@@ -63,12 +63,20 @@ def test_sentinel_generator_builds_composed_ffmpeg_style_candidate() -> None:
             subject="h->slice_table[mb_xy]",
             lhs="h->slice_table[mb_xy]",
             rhs="sl->slice_num",
+            stored_value="sl.slice_num",
             excerpt="h->slice_table[mb_xy] = sl->slice_num;",
         ),
         _fact(
             "guard",
             35,
             expression="if (sl->slice_num >= 0xFFFF) return AVERROR_INVALIDDATA;",
+            structure={
+                "names": ["sl.slice_num"],
+                "tests": [["sl.slice_num", ">=", "0xFFFF"]],
+                "first_line": 36,
+                "last_line": 60,
+                "nested_functions": [],
+            },
         ),
         _fact(
             "call",

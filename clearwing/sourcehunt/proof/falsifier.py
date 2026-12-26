@@ -11,7 +11,7 @@ from pydantic import Field
 
 from clearwing.llm.native import response_text
 
-from .guards import stores_left_open
+from .guards import refutation_gap
 from .models import (
     Action,
     ActionStatus,
@@ -28,7 +28,7 @@ from .models import (
     StrictModel,
     ThreatModel,
 )
-from .resolvers import Resolution, fact_place
+from .resolvers import Resolution
 from .store import ProofStore
 
 
@@ -412,15 +412,15 @@ is absent."""
                     "counterexample must name an included obligation and cite at least one fact"
                 ),
             )
-        open_stores = stores_left_open(candidate, facts, set(judgment.cited_fact_ids))
-        if open_stores:
+        # Only a decisive obligation can reject the candidate by itself.
+        gap = (
+            refutation_gap(candidate, facts, set(judgment.cited_fact_ids))
+            if contradicted.decisive_rejection
+            else ""
+        )
+        if gap:
             return FalsificationExecution(
-                completed=False,
-                evidence=[],
-                error=(
-                    "counterexample cites no effective guard for the store at "
-                    f"{fact_place(open_stores[0])}"
-                ),
+                completed=False, evidence=[], error=f"counterexample {gap}"
             )
         claim = Claim(
             snapshot_id=candidate.snapshot_id,

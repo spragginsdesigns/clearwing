@@ -24,6 +24,7 @@ from .models import (
 )
 from .normalization import FactNormalizer
 from .store import ProofStore
+from .stores import read_syntax, table_of
 
 SUPPORTED_LANGUAGES = frozenset(
     {
@@ -361,6 +362,8 @@ class FactExtractor:
                 )
 
         facts.extend(clang_facts)
+        paths = [*(path for path, _language in files), *self._other_source_files()]
+        facts = self._with_guard_structure(facts, paths, errors)
         structural_facts, structural_analysis, structural_errors = self._structural_facts(files)
         facts.extend(structural_facts)
         errors.extend(structural_errors)
@@ -397,6 +400,53 @@ class FactExtractor:
                 },
             )
         return result
+
+    def _with_guard_structure(
+        self, facts: list[Fact], paths: list[Path], errors: list[dict[str, Any]]
+    ) -> list[Fact]:
+        """Add what the syntax tree shows about each guard, assignment, call and sentinel."""
+
+        syntax = read_syntax(self.root, paths, errors)
+        written = {
+            (fact.location.file, fact.location.line, table_of(str(fact.properties["lhs"])))
+            for fact in facts
+            if fact.kind == "assignment" and fact.location and "lhs" in fact.properties
+        }
+        # A live value written by a line that has no fact cannot be checked.
+        open_tables = syntax.open_tables | {
+            store.table
+            for (file, line), store in syntax.stores.items()
+            if not store.constant and (file, line, store.table) not in written
+        }
+        parsed: list[Fact] = []
+        for fact in facts:
+            place = (fact.location.file, fact.location.line) if fact.location else ("", 0)
+            added: dict[str, Any] = {}
+            if fact.kind == "guard" and place in syntax.guards:
+                structure = syntax.guards[place]
+                limits = {
+                    side for left, _operator, right in structure["tests"] for side in (left, right)
+                }
+                added = {"structure": {**structure, "constants": syntax.values_of(limits)}}
+            elif fact.kind == "assignment" and place in syntax.stores:
+                store = syntax.stores[place]
+                if store.table not in open_tables:
+                    added = {
+                        "stored_value": store.value,
+                        "stores_constant": store.constant,
+                        **syntax.types_at(place),
+                    }
+            elif fact.kind == "call" and place in syntax.arguments:
+                added = {"argument_names": sorted(syntax.arguments[place])}
+            elif fact.kind == "sentinel_use":
+                added = {"constants": syntax.values_of(fact.properties.get("values", []))}
+            if added:
+                payload = fact.model_dump(mode="python")
+                payload["properties"].update(added)
+                payload["id"] = ""
+                fact = Fact.model_validate(payload)
+            parsed.append(fact)
+        return parsed
 
     def _structural_facts(
         self,
@@ -1237,13 +1287,31 @@ class FactExtractor:
         )
 
     def _source_files(self) -> Iterator[tuple[Path, str]]:
+        for path in self._files():
+            language = LANGUAGE_BY_EXTENSION.get(path.suffix.lower())
+            if language is not None:
+                yield path, language
+
+    def _other_source_files(self) -> Iterator[Path]:
+        """Return the text files that no analyzer here reads, such as `.vue` or `.inc`."""
+
+        for path in self._files():
+            if path.suffix.lower() in LANGUAGE_BY_EXTENSION or not path.is_file():
+                continue
+            try:
+                with path.open("rb") as file:
+                    start = file.read(8192)
+            except OSError:
+                start = b""  # Reading the whole file fails too, and that is reported.
+            # Only binary files have a zero byte, except for UTF-16 text.
+            if b"\0" not in start or start.startswith((b"\xff\xfe", b"\xfe\xff")):
+                yield path
+
+    def _files(self) -> Iterator[Path]:
         for directory, directories, filenames in os.walk(self.root):
             directories[:] = sorted(item for item in directories if item not in _SKIP_DIRECTORIES)
             for filename in sorted(filenames):
-                path = Path(directory) / filename
-                language = LANGUAGE_BY_EXTENSION.get(path.suffix.lower())
-                if language is not None:
-                    yield path, language
+                yield Path(directory) / filename
 
     def _relative(self, path: Path) -> str:
         try:

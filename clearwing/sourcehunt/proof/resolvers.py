@@ -13,11 +13,10 @@ from clearwing.llm.native import response_text
 
 from .graph import ProofGraph
 from .guards import (
-    GuardScopes,
     guards_by_store,
+    refutation_gap,
     reserved_values,
     sentinel_stores,
-    stores_left_open,
 )
 from .models import (
     Candidate,
@@ -106,7 +105,7 @@ class MechanicalResolver:
             "attacker_influences_schedule_or_resource_consumption": self._taint_path,
         }
         if obligation.predicate == "no_effective_upper_bound_guard":
-            return self._guard(candidate, obligation, relevant, completeness, GuardScopes(facts))
+            return self._guard(candidate, obligation, relevant, completeness)
         handler = handlers.get(obligation.predicate)
         if handler is None:
             return None
@@ -207,7 +206,6 @@ class MechanicalResolver:
         obligation: Obligation,
         facts: list[Fact],
         completeness: CompletenessManifest,
-        scopes: GuardScopes,
     ) -> Resolution | None:
         assignments = sentinel_stores(candidate, facts)
         guards = [
@@ -216,19 +214,16 @@ class MechanicalResolver:
             if fact.kind == "guard"
             and re.search(r"(?:0x[fF]{4}|65535|UINT16_MAX)", _fact_text(fact))
         ]
-        pairs = guards_by_store(
-            assignments, guards, reserved_values(facts), scopes, trust_names=False
-        )
-        earlier = [
-            [guard for guard in found if _line(guard) < _line(store)] for store, found in pairs
-        ]
+        reserved = reserved_values(facts, assume_width=False)
+        pairs = guards_by_store(assignments, guards, reserved, by_model=False)
+        found = [effective for _store, effective in pairs]
         # Every store needs its own guard: one open store reaches the sentinel.
-        if earlier and all(earlier):
-            effective = list({guard.id: guard for found in earlier for guard in found}.values())
+        if found and all(found):
+            cited = list({guard.id: guard for effective in found for guard in effective}.values())
             return self._contradicted(
                 candidate,
                 obligation,
-                effective,
+                cited,
                 conclusion=(
                     "An earlier same-function rejecting guard prevents the "
                     "reserved value before the state-table assignment."
@@ -240,7 +235,7 @@ class MechanicalResolver:
                 status=ObligationStatus.BLOCKED,
                 blocked_reason=(
                     "A guard names the reserved value, but not every store has an "
-                    "effective guard before it in its own function."
+                    "effective guard that is shown to hold there."
                 ),
             )
         dominators = completeness.items.get("control_dominators")
@@ -368,34 +363,21 @@ class MechanicalResolver:
         facts: list[Fact],
         completeness: CompletenessManifest,
     ) -> Resolution | None:
+        """Find one write that is too long. Never conclude that all writes fit.
+
+        That would need every write of the object, an allocated size that did not
+        change since, and the size of an element, and the facts give none of them.
+        """
+
         del completeness
         allocations = [fact for fact in facts if fact.kind == "allocation"]
         accesses = [fact for fact in facts if fact.kind == "memory_write"]
-        guards = [fact for fact in facts if fact.kind == "guard"]
         if not allocations or not accesses:
             return None
         for allocation in allocations:
             for access in accesses:
                 if not _same_target(allocation, access) or not _same_function(allocation, access):
                     continue
-                preventing = [
-                    guard
-                    for guard in guards
-                    if _same_function(guard, access)
-                    and _line(guard) < _line(access)
-                    and _guard_prevents_extent(guard, allocation, access)
-                ]
-                if preventing:
-                    return self._contradicted(
-                        candidate,
-                        obligation,
-                        preventing,
-                        conclusion=(
-                            "A preceding rejecting guard constrains the access extent to the "
-                            "allocation extent."
-                        ),
-                        evidence_kind="dominating_spatial_guard",
-                    )
                 allocation_extent = _constant_extent(str(allocation.properties.get("extent") or ""))
                 access_extent = _constant_extent(str(access.properties.get("extent") or ""))
                 access_offset = _constant_extent(str(access.properties.get("offset") or "0"))
@@ -415,15 +397,12 @@ class MechanicalResolver:
                             ),
                             evidence_kind="static_extent_violation",
                         )
-                    return self._contradicted(
-                        candidate,
-                        obligation,
-                        [allocation, access],
-                        conclusion=(
-                            "The normalized constant access interval is contained in the "
-                            "allocation extent."
+                    return Resolution(
+                        status=ObligationStatus.BLOCKED,
+                        blocked_reason=(
+                            "One constant access fits its allocation, but that does not "
+                            "show that every access of the object fits."
                         ),
-                        evidence_kind="static_extent_containment",
                     )
         return Resolution(
             status=ObligationStatus.BLOCKED,
@@ -1178,14 +1157,16 @@ context is required, and §conflicting_evidence§ when supplied facts conflict."
                         f"({named}); expanded context can support a proof but cannot refute."
                     ),
                 )
-            open_stores = stores_left_open(candidate, facts or [], cited)
-            if open_stores:
+            # Only a decisive obligation can reject the candidate by itself.
+            gap = (
+                refutation_gap(candidate, facts or [], cited)
+                if obligation.decisive_rejection
+                else ""
+            )
+            if gap:
                 return Resolution(
                     status=ObligationStatus.BLOCKED,
-                    blocked_reason=(
-                        "Refutation cites no effective guard for the store at "
-                        f"{fact_place(open_stores[0])}."
-                    ),
+                    blocked_reason=f"Refutation {gap}.",
                 )
         supports = status == ObligationStatus.PROVEN
         claim = Claim(
@@ -1348,10 +1329,6 @@ def _same_function(left: Fact, right: Fact) -> bool:
     )
 
 
-def fact_place(fact: Fact) -> str:
-    return f"{fact.location.file}:{fact.location.line}" if fact.location else fact.id
-
-
 def _line(fact: Fact) -> int:
     return fact.location.line if fact.location else 0
 
@@ -1360,29 +1337,6 @@ def _same_target(allocation: Fact, access: Fact) -> bool:
     allocated = re.sub(r"\s+", "", str(allocation.properties.get("target") or ""))
     accessed = re.sub(r"\s+", "", str(access.properties.get("target") or ""))
     return bool(allocated and accessed and allocated.lstrip("&") == accessed.lstrip("&"))
-
-
-def _guard_prevents_extent(guard: Fact, allocation: Fact, access: Fact) -> bool:
-    if not bool(guard.properties.get("rejecting")):
-        return False
-    allocation_symbols = set(allocation.properties.get("extent_symbols") or [])
-    access_symbols = set(access.properties.get("extent_symbols") or [])
-    if not allocation_symbols or not access_symbols:
-        return False
-    comparisons = guard.properties.get("comparisons")
-    if not isinstance(comparisons, list):
-        return False
-    for raw in comparisons:
-        if not isinstance(raw, dict):
-            continue
-        left = str(raw.get("left") or "")
-        right = str(raw.get("right") or "")
-        operator = str(raw.get("operator") or "")
-        if left in access_symbols and right in allocation_symbols and operator in {">", ">="}:
-            return True
-        if right in access_symbols and left in allocation_symbols and operator in {"<", "<="}:
-            return True
-    return False
 
 
 def _constant_extent(expression: str) -> int | None:

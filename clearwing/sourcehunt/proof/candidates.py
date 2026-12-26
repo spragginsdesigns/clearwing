@@ -37,7 +37,6 @@ class ReservedSentinelGenerator:
         guards = [fact for fact in facts if fact.kind == "guard"]
         accesses = [fact for fact in facts if fact.kind in {"memory_access", "memory_write"}]
         calls = [fact for fact in facts if fact.kind == "call"]
-        scopes = GuardScopes(facts)
 
         by_storage: dict[str, list[Fact]] = defaultdict(list)
         for sentinel in sentinels:
@@ -81,7 +80,7 @@ class ReservedSentinelGenerator:
             store_guards = [
                 found
                 for _store, found in guards_by_store(
-                    writes, guards, reserved_values(sentinel_facts), scopes
+                    writes, guards, reserved_values(sentinel_facts)
                 )
             ]
             # One unguarded store is enough to reach the reserved value.
