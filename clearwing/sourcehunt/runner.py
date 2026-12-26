@@ -79,7 +79,7 @@ from .preprocessor import (
     PreprocessResult,
     _tag_file,
 )
-from .project_tests import run_project_tests
+from .project_tests import ProjectTestResult, run_project_tests
 from .ranker import Ranker, RankerConfig
 from .state import (
     EvidenceLevel,
@@ -3371,7 +3371,9 @@ class SourceHuntRunner:
                 self._stop_verification_sandbox(verification_sandbox, verification_ctx)
         return verified, rejected
 
-    def _project_tests_callback(self, sandbox, finding):
+    def _project_tests_callback(
+        self, sandbox: Any, finding: Finding
+    ) -> Callable[[str], ProjectTestResult] | None:
         """Return `(diff) -> ProjectTestResult` for the auto-patcher, or None.
 
         None when the sandbox manager is not the one that detected the

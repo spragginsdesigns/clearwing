@@ -77,6 +77,12 @@ def run_project_tests(
     if not command:
         return ProjectTestResult("not_checked", f"no test command for a {recipe.system} project")
 
+    # Checked first: a patch that cannot be applied is not worth a full run of
+    # the unpatched suite.
+    apply_step = _apply_step(diff, file_rel)
+    if apply_step is None:
+        return ProjectTestResult("not_checked", "the patch names no file inside the repository")
+
     before = _run_suite(sandbox, command, timeout, apply_step="")
     if before.timed_out:
         return ProjectTestResult(
@@ -88,9 +94,6 @@ def run_project_tests(
             f"the tests do not pass without the patch: {_tail(before.stdout)}",
         )
 
-    apply_step = _apply_step(diff, file_rel)
-    if apply_step is None:
-        return ProjectTestResult("not_checked", "the patch names no file inside the repository")
     sandbox.write_file(_DIFF, diff.encode("utf-8"))
     after = _run_suite(sandbox, command, timeout, apply_step=apply_step)
     if after.timed_out:
@@ -105,8 +108,12 @@ def _run_suite(sandbox: SandboxInstance, command: str, timeout: int, apply_step:
 
     /workspace is mounted read-only, and a build writes into its tree, so the
     work happens in a fresh copy under /scratch each time.
+
+    stderr is sent to stdout so that when the copy or the patch fails, the
+    reason is in the output the caller reports.
     """
     script = (
+        "exec 2>&1; "
         f"rm -rf {_TREE} && cp -a /workspace/. {_TREE} && cd {_TREE} || exit 1; "
         f"{apply_step}"
         f"( {command}\n) > {_LOG} 2>&1; rc=$?; tail -c 1500 {_LOG}; exit $rc"
@@ -117,7 +124,7 @@ def _run_suite(sandbox: SandboxInstance, command: str, timeout: int, apply_step:
 def _apply_step(diff: str, file_rel: str) -> str | None:
     """Shell that applies `diff` inside the copied tree, or None if it cannot."""
     if "---" in diff or "+++" in diff or "@@" in diff:
-        return f"patch -p1 --forward < {_DIFF} > /dev/null || exit 1; "
+        return f"patch -p1 --forward < {_DIFF} || exit 1; "
     # The patcher may return the whole fixed file instead of a diff.
     target = safe_repo_relative_path(file_rel)
     if target is None:

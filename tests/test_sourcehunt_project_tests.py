@@ -110,10 +110,10 @@ class TestRunProjectTests:
         assert "cp -- /scratch/project_tests.diff src/codec.c" in sandbox.scripts[1]
 
     def test_whole_file_replacement_outside_the_repo_is_refused(self):
-        sandbox = _FakeSandbox([_PASS])
+        sandbox = _FakeSandbox([])
         result = run_project_tests(sandbox, MAKE, "int fixed(void);\n", "../../etc/passwd")
         assert result.outcome == "not_checked"
-        assert len(sandbox.scripts) == 1  # only the unpatched run happened
+        assert sandbox.scripts == []  # refused before the unpatched suite is run
 
 
 # --- Real container ---------------------------------------------------------
@@ -166,6 +166,8 @@ GOOD_PATCH = """\
 BAD_PATCH = GOOD_PATCH.replace(
     "+    memcpy(out, in, n > 8 ? 8 : n);", "+    (void)in; (void)n; (void)out;"
 )
+# Written against a line that codec.c does not have, so `patch` refuses it.
+STALE_PATCH = GOOD_PATCH.replace("-    memcpy(out, in, n);", "-    strcpy(out, in);")
 
 
 @pytest.mark.integration
@@ -187,11 +189,15 @@ def test_real_project_tests_tell_a_fix_from_a_deletion(tmp_path: Path):
     try:
         good = run_project_tests(sandbox, manager.build_recipe, GOOD_PATCH)
         bad = run_project_tests(sandbox, manager.build_recipe, BAD_PATCH)
+        stale = run_project_tests(sandbox, manager.build_recipe, STALE_PATCH)
     finally:
         sandbox.stop()
         manager.cleanup()
 
     assert good == ProjectTestResult("passed")
     assert bad.outcome == "regressed"
+    # A patch that does not apply is rejected with patch's own reason.
+    assert stale.outcome == "regressed"
+    assert "FAILED" in stale.notes
     # The read-only source tree was never patched.
     assert (tmp_path / "codec.c").read_text() == CODEC
