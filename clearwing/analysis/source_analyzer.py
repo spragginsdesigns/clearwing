@@ -625,9 +625,7 @@ class SourceAnalyzer:
                 if gitignore and gitignore.matches_file(full_path):
                     continue
                 try:
-                    safe_path = resolve_repo_file(
-                        root, os.path.relpath(full_path, root)
-                    )
+                    safe_path = resolve_repo_file(root, os.path.relpath(full_path, root))
                     if safe_path is None:
                         continue
                     if safe_path.stat().st_size > self.MAX_FILE_SIZE:

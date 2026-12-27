@@ -373,10 +373,7 @@ class TestNoVerify:
         assert "- **Verified:** yes" not in markdown
 
         # Skipping trust promotion must not suppress severity signaling.
-        assert any(
-            finding.get("severity") in {"critical", "high"}
-            for finding in result.findings
-        )
+        assert any(finding.get("severity") in {"critical", "high"} for finding in result.findings)
         assert result.exit_code == 2
 
 

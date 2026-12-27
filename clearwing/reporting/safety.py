@@ -14,21 +14,20 @@ from typing import Any
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _PAN_CANDIDATE = re.compile(r"(?<![0-9A-Za-z])(?:\d[\s-]?){12,18}\d(?![0-9A-Za-z])")
 _SSN = re.compile(r"(?<!\d)(\d{3})[-.\t \u00a0](\d{2})[-.\t \u00a0](\d{4})(?!\d)")
-_PRIVATE_KEY = re.compile(
-    r"-{5}BEGIN [A-Z ]*PRIVATE KEY-{5}[\s\S]*?-{5}END [A-Z ]*PRIVATE KEY-{5}"
-)
+_PRIVATE_KEY = re.compile(r"-{5}BEGIN [A-Z ]*PRIVATE KEY-{5}[\s\S]*?-{5}END [A-Z ]*PRIVATE KEY-{5}")
 
 _TOKEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("AWS-KEY", re.compile(r"\b(?:AKIA|ASIA|AIDA|AROA)[0-9A-Z]{16}\b")),
-    ("GITHUB-TOKEN", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{40,})\b")),
+    (
+        "GITHUB-TOKEN",
+        re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{40,})\b"),
+    ),
     ("SLACK-TOKEN", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,72}\b")),
     ("STRIPE-KEY", re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,}\b")),
     ("GOOGLE-API-KEY", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")),
 )
-_AUTHORIZATION = re.compile(
-    r"(?i)\b(?P<scheme>Bearer|Basic)\s+(?P<value>[A-Za-z0-9+/=._-]{8,})"
-)
+_AUTHORIZATION = re.compile(r"(?i)\b(?P<scheme>Bearer|Basic)\s+(?P<value>[A-Za-z0-9+/=._-]{8,})")
 _URL_PASSWORD = re.compile(
     r"(?i)\b(?P<prefix>[a-z][a-z0-9+.\-]*://[^\s:/@]+:)(?P<password>[^\s/@]{1,256})@"
 )
@@ -66,7 +65,10 @@ def _known_card_network(number: str) -> bool:
         (first == 4 and 13 <= length <= 19)
         or (length == 15 and first_two in {34, 37})
         or (length == 16 and (51 <= first_two <= 55 or 2221 <= first_four <= 2720))
-        or (16 <= length <= 19 and (first_four == 6011 or first_two == 65 or 644 <= first_three <= 649))
+        or (
+            16 <= length <= 19
+            and (first_four == 6011 or first_two == 65 or 644 <= first_three <= 649)
+        )
         or (16 <= length <= 19 and 3528 <= first_four <= 3589)
     )
 

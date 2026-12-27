@@ -255,9 +255,7 @@ def _details_block(f: Finding) -> str:
         parts.append(f"verifier_counter: {f['verifier_counter_argument']}")
     if f.get("stability_classification"):
         rate = f.get("stability_success_rate", 0) * 100
-        parts.append(
-            f"stability: {f['stability_classification']} ({rate:.0f}% reproduction)"
-        )
+        parts.append(f"stability: {f['stability_classification']} ({rate:.0f}% reproduction)")
     if f.get("crypto_protocol"):
         parts.append(f"crypto_protocol: {f['crypto_protocol']}")
     if f.get("algorithm"):
@@ -310,9 +308,7 @@ def _render_markdown(
             runs = band_stats.get(f"{band}_runs", 0)
             cost = band_stats.get(f"{band}_cost", 0.0)
             avg = cost / runs if runs else 0.0
-            lines.append(
-                f"- **{band.title()}:** {runs} runs, ${cost:.2f} (avg ${avg:.2f}/run)"
-            )
+            lines.append(f"- **{band.title()}:** {runs} runs, ${cost:.2f} (avg ${avg:.2f}/run)")
         promos = band_stats.get("promotions", {})
         if promos:
             promo_parts = ", ".join(f"{k}: {v}" for k, v in promos.items() if v)
@@ -322,25 +318,15 @@ def _render_markdown(
 
     if pool_stats:
         lines.append("## Dedup Summary")
-        lines.append(
-            f"- **Total findings:** {pool_stats.get('total_findings', 0)}"
-        )
-        lines.append(
-            f"- **Unique clusters:** {pool_stats.get('total_clusters', 0)}"
-        )
-        lines.append(
-            f"- **Duplicates removed:** {pool_stats.get('duplicates', 0)}"
-        )
+        lines.append(f"- **Total findings:** {pool_stats.get('total_findings', 0)}")
+        lines.append(f"- **Unique clusters:** {pool_stats.get('total_clusters', 0)}")
+        lines.append(f"- **Duplicates removed:** {pool_stats.get('duplicates', 0)}")
         lines.append("")
 
     if subsystem_stats:
         lines.append("## Subsystem Hunts")
-        lines.append(
-            f"- **Subsystems hunted:** {subsystem_stats.get('subsystems_hunted', 0)}"
-        )
-        lines.append(
-            f"- **Subsystem spend:** ${subsystem_stats.get('subsystem_spent_usd', 0):.2f}"
-        )
+        lines.append(f"- **Subsystems hunted:** {subsystem_stats.get('subsystems_hunted', 0)}")
+        lines.append(f"- **Subsystem spend:** ${subsystem_stats.get('subsystem_spent_usd', 0):.2f}")
         lines.append("")
 
     if pipeline_status and pipeline_status.stages:
@@ -380,12 +366,8 @@ def _render_markdown(
         )
         lines.append("")
         lines.append(f"- **CWE:** {markdown_inline(f.get('cwe', 'N/A'))}")
-        lines.append(
-            f"- **Evidence:** {markdown_inline(f.get('evidence_level', 'suspicion'))}"
-        )
-        lines.append(
-            f"- **Discovered by:** {markdown_inline(f.get('discovered_by', 'unknown'))}"
-        )
+        lines.append(f"- **Evidence:** {markdown_inline(f.get('evidence_level', 'suspicion'))}")
+        lines.append(f"- **Discovered by:** {markdown_inline(f.get('discovered_by', 'unknown'))}")
         if f.get("verified") is True:
             lines.append("- **Verified:** yes")
         if f.get("crypto_protocol"):
@@ -423,8 +405,7 @@ def _render_markdown(
         if f.get("verifier_counter_argument"):
             lines.append("")
             lines.append(
-                f"_Verifier counter-argument:_ "
-                f"{markdown_inline(f['verifier_counter_argument'])}"
+                f"_Verifier counter-argument:_ {markdown_inline(f['verifier_counter_argument'])}"
             )
         if f.get("exploit_partial"):
             lines.append("")
@@ -451,13 +432,10 @@ def _render_markdown(
             lines.append(f"- **Exploit cost:** ${f['exploit_cost_usd']:.2f}")
         if f.get("discovered_by") == "elaboration_agent":
             lines.append(
-                f"- **Elaborated from:** "
-                f"{markdown_inline(f.get('related_finding_id', '?'))}"
+                f"- **Elaborated from:** {markdown_inline(f.get('related_finding_id', '?'))}"
             )
         if f.get("elaboration_upgrade_path"):
-            lines.append(
-                f"- **Upgrade path:** {markdown_inline(f['elaboration_upgrade_path'])}"
-            )
+            lines.append(f"- **Upgrade path:** {markdown_inline(f['elaboration_upgrade_path'])}")
         if f.get("stability_classification"):
             cls = f["stability_classification"]
             rate = f.get("stability_success_rate", 0) * 100
@@ -476,12 +454,9 @@ def _render_markdown(
         lines.append("")
         for f in disagreements:
             finding_id = markdown_code_span(f.get("id", "?"))
-            location = markdown_code_span(
-                f"{f.get('file', '?')}:{f.get('line_number', '?')}"
-            )
+            location = markdown_code_span(f"{f.get('file', '?')}:{f.get('line_number', '?')}")
             lines.append(
-                f"- {finding_id} at {location}: "
-                f"{markdown_inline(f['severity_disagreement'])}"
+                f"- {finding_id} at {location}: {markdown_inline(f['severity_disagreement'])}"
             )
         lines.append("")
 
@@ -493,12 +468,8 @@ def _render_markdown(
         for f in rejected:
             fid = markdown_code_span(f.get("id", "?"))
             axes = markdown_inline(", ".join(f["rejected_axes"]))
-            location = markdown_code_span(
-                f"{f.get('file', '?')}:{f.get('line_number', '?')}"
-            )
-            lines.append(
-                f"- {fid} at {location} — failed: {axes}"
-            )
+            location = markdown_code_span(f"{f.get('file', '?')}:{f.get('line_number', '?')}")
+            lines.append(f"- {fid} at {location} — failed: {axes}")
         lines.append("")
 
     return "\n".join(lines)

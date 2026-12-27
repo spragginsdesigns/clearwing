@@ -222,9 +222,7 @@ def coerce_potential_enum_args(arguments: dict[str, object]) -> dict[str, object
             coerced["priority"], _PRIORITY_ALLOWED, _PRIORITY_ALIASES
         )
     if "novelty" in coerced:
-        coerced["novelty"] = _coerce_enum(
-            coerced["novelty"], _NOVELTY_ALLOWED, _NOVELTY_ALIASES
-        )
+        coerced["novelty"] = _coerce_enum(coerced["novelty"], _NOVELTY_ALLOWED, _NOVELTY_ALIASES)
     if "action" in coerced:
         coerced["action"] = _coerce_enum(coerced["action"], _ACTION_ALLOWED, _ACTION_ALIASES)
     for field in ("attacker_control", "reachability", "guard_behavior", "impact"):
@@ -486,33 +484,45 @@ def _resolve_update_target(
     if action != "reopen":
         if active is not None:
             if action == "close" and not reason:
-                return None, _potential_error(
-                    "MISSING_TRANSITION_REASON",
-                    "Closing a potential requires a reason.",
-                    potential_id=potential_id,
-                    status=active.get("status", "open"),
-                ), False
+                return (
+                    None,
+                    _potential_error(
+                        "MISSING_TRANSITION_REASON",
+                        "Closing a potential requires a reason.",
+                        potential_id=potential_id,
+                        status=active.get("status", "open"),
+                    ),
+                    False,
+                )
             return active, None, False
         historical = next(
             (item for item in ctx.potential_history if item.get("id") == potential_id),
             None,
         )
         if historical is not None:
-            return None, _potential_error(
-                "POTENTIAL_NOT_ACTIVE",
-                "The potential is closed; reopen it before updating it.",
-                potential_id=potential_id,
-                status=historical.get("status", "unknown"),
-            ), False
+            return (
+                None,
+                _potential_error(
+                    "POTENTIAL_NOT_ACTIVE",
+                    "The potential is closed; reopen it before updating it.",
+                    potential_id=potential_id,
+                    status=historical.get("status", "unknown"),
+                ),
+                False,
+            )
         return None, f"No potential found with id={potential_id}", False
 
     if active is not None:
-        return None, _potential_error(
-            "INVALID_POTENTIAL_TRANSITION",
-            f"Potential [{potential_id}] is already active; update or close it.",
-            potential_id=potential_id,
-            status=active.get("status", "open"),
-        ), False
+        return (
+            None,
+            _potential_error(
+                "INVALID_POTENTIAL_TRANSITION",
+                f"Potential [{potential_id}] is already active; update or close it.",
+                potential_id=potential_id,
+                status=active.get("status", "open"),
+            ),
+            False,
+        )
     history_index = next(
         (
             index
@@ -525,19 +535,27 @@ def _resolve_update_target(
         return None, f"No potential found with id={potential_id}", False
     historical = ctx.potential_history[history_index]
     if historical.get("status") != "unresolved":
-        return None, _potential_error(
-            "INVALID_POTENTIAL_TRANSITION",
-            "Only an unresolved potential may be reopened.",
-            potential_id=potential_id,
-            status=historical.get("status", "unknown"),
-        ), False
+        return (
+            None,
+            _potential_error(
+                "INVALID_POTENTIAL_TRANSITION",
+                "Only an unresolved potential may be reopened.",
+                potential_id=potential_id,
+                status=historical.get("status", "unknown"),
+            ),
+            False,
+        )
     if not reason:
-        return None, _potential_error(
-            "MISSING_TRANSITION_REASON",
-            "Reopening a potential requires a reason.",
-            potential_id=potential_id,
-            status="unresolved",
-        ), False
+        return (
+            None,
+            _potential_error(
+                "MISSING_TRANSITION_REASON",
+                "Reopening a potential requires a reason.",
+                potential_id=potential_id,
+                status="unresolved",
+            ),
+            False,
+        )
     potential = ctx.potential_history.pop(history_index)
     potential.setdefault("reopen_events", []).append(
         {
@@ -711,9 +729,7 @@ def build_potential_tools(ctx: HunterContext) -> list[NativeToolSpec]:  # noqa: 
         impact: EvidenceStatus | None = None,
         **_: object,
     ) -> str | dict[str, object]:
-        potential, error, reopened = _resolve_update_target(
-            ctx, potential_id, action, reason
-        )
+        potential, error, reopened = _resolve_update_target(ctx, potential_id, action, reason)
         if error is not None:
             return error
         assert potential is not None
@@ -764,9 +780,7 @@ def build_potential_tools(ctx: HunterContext) -> list[NativeToolSpec]:  # noqa: 
     ) -> str:
         for index, potential in enumerate(ctx.potentials):
             if potential.get("id") == potential_id:
-                if error := _dismissal_validation_error(
-                    potential, disproof_condition, evidence
-                ):
+                if error := _dismissal_validation_error(potential, disproof_condition, evidence):
                     return f"Potential [{potential_id}] not dismissed: {error}"
                 resolved = ctx.potentials.pop(index)
                 resolved.update(

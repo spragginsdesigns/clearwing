@@ -85,9 +85,7 @@ class TestGetDockerClient:
             patch("docker.DockerClient", return_value=mock_client) as mock_ctor,
         ):
             client = get_docker_client(timeout=1)
-        mock_ctor.assert_called_once_with(
-            base_url="tcp://sidecar:2375", tls="configured-tls"
-        )
+        mock_ctor.assert_called_once_with(base_url="tcp://sidecar:2375", tls="configured-tls")
         assert client is mock_client
 
     @patch("clearwing.sandbox.dind.get_docker_host", return_value=None)

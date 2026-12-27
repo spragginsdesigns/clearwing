@@ -208,9 +208,7 @@ class DisclosureGenerator:
                 f"({rate:.0f}%)"
             )
         if finding.get("severity_disagreement"):
-            lines.append(
-                f"  - Severity note: {markdown_inline(finding['severity_disagreement'])}"
-            )
+            lines.append(f"  - Severity note: {markdown_inline(finding['severity_disagreement'])}")
         lines += [
             "",
             "## Code snippet",
@@ -329,7 +327,7 @@ class DisclosureGenerator:
             ]
         lines += [
             "## Impact",
-                markdown_inline(self._impact_statement(finding)),
+            markdown_inline(self._impact_statement(finding)),
             "",
         ]
         if pro_arg or counter_arg:
@@ -354,8 +352,7 @@ class DisclosureGenerator:
             ]
         lines += [
             "## Reporter",
-            f"{markdown_inline(self.reporter_name)} — "
-            f"{markdown_inline(self.reporter_affiliation)}",
+            f"{markdown_inline(self.reporter_name)} — {markdown_inline(self.reporter_affiliation)}",
             f"Contact: {markdown_inline(self.reporter_email)}",
             "",
             "---",
@@ -466,13 +463,15 @@ def write_bundle(
     manifest_path = base / "manifest.json"
     manifest_path.write_text(
         json.dumps(
-            redact_tree({
-                "repo_url": bundle.repo_url,
-                "templates_generated": len(bundle.templates),
-                "skipped": bundle.skipped,
-                "skipped_reasons": bundle.skipped_reasons,
-                "files": paths,
-            }),
+            redact_tree(
+                {
+                    "repo_url": bundle.repo_url,
+                    "templates_generated": len(bundle.templates),
+                    "skipped": bundle.skipped,
+                    "skipped_reasons": bundle.skipped_reasons,
+                    "files": paths,
+                }
+            ),
             indent=2,
         ),
         encoding="utf-8",

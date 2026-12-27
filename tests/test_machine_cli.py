@@ -177,12 +177,14 @@ def test_sourcehunt_machine_request_semgrep_is_strict_and_default_off():
 def test_sourcehunt_machine_request_normalizes_output_formats():
     request = {"repo_url": "https://example.test/repo"}
 
-    assert sourcehunt._machine_request(
-        {**request, "format": "json,sarif,markdown"}
-    )["format"] == ["json", "sarif", "markdown"]
-    assert sourcehunt._machine_request(
-        {**request, "format": ["json,sarif", "markdown", "json"]}
-    )["format"] == ["json", "sarif", "markdown"]
+    assert sourcehunt._machine_request({**request, "format": "json,sarif,markdown"})["format"] == [
+        "json",
+        "sarif",
+        "markdown",
+    ]
+    assert sourcehunt._machine_request({**request, "format": ["json,sarif", "markdown", "json"]})[
+        "format"
+    ] == ["json", "sarif", "markdown"]
 
     with pytest.raises(ValueError, match="invalid.*xml"):
         sourcehunt._machine_request({**request, "format": "json,xml"})

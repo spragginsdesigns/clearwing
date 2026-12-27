@@ -71,9 +71,7 @@ def build_run_metadata(
         "tool_version": __version__,
         "started_at": started_at,
         "ended_at": ended_at,
-        "duration_seconds": (
-            round(duration_seconds, 3) if duration_seconds is not None else None
-        ),
+        "duration_seconds": (round(duration_seconds, 3) if duration_seconds is not None else None),
         "configuration_sha256": hashlib.sha256(canonical_config).hexdigest(),
         "configuration": configuration,
         "model_roles": model_roles,

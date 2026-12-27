@@ -92,9 +92,7 @@ class InputGuardrail:
                     )
 
             # Recursively check for nested base64 payloads
-            nested_result = InputGuardrail._check_base64(
-                decoded_normalized, depth=depth + 1
-            )
+            nested_result = InputGuardrail._check_base64(decoded_normalized, depth=depth + 1)
             if not nested_result.passed:
                 return nested_result
 

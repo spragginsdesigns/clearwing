@@ -67,7 +67,9 @@ class TestHelpers:
         assert models._reasoning_note("qwen2.5-coder:32b", "none") is None
 
     def test_preset_for_endpoint_matches_base_url(self):
-        ep = LLMEndpoint(provider="openai_compat", model="x", base_url="https://openrouter.ai/api/v1")
+        ep = LLMEndpoint(
+            provider="openai_compat", model="x", base_url="https://openrouter.ai/api/v1"
+        )
         assert models._preset_for_endpoint(ep).key == "openrouter"
 
     def test_preset_for_endpoint_defaults_to_anthropic(self):

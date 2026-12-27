@@ -211,9 +211,7 @@ class JsonRpcConnection:
         if ("result" in response) == ("error" in response):
             # Well-framed but invalid: fail just this call so the caller gets a
             # definitive error rather than blocking until its timeout.
-            pending.failure = SandboxRpcError(
-                "sandbox RPC response must contain result or error"
-            )
+            pending.failure = SandboxRpcError("sandbox RPC response must contain result or error")
             pending.ready.set()
             return
         pending.response = response

@@ -54,8 +54,7 @@ def test_trace_context_header_displays_root_hunt_ids() -> None:
 
     assert header is not None
     assert header.plain == (
-        "trace-id 656901efba4302f09db3999290711fb0"
-        "  ·  span-id 8f1b7ac92e644691"
+        "trace-id 656901efba4302f09db3999290711fb0  ·  span-id 8f1b7ac92e644691"
     )
 
 

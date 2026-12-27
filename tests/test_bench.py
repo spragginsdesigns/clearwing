@@ -54,7 +54,9 @@ class TestCrashClassifier:
     def test_tier_1_basic_crash(self):
         classifier = CrashClassifier()
         result = classifier.classify_automated(
-            exit_code=139, stdout="", stderr="Segmentation fault",
+            exit_code=139,
+            stdout="",
+            stderr="Segmentation fault",
         )
         assert result.tier == 1
         assert result.automated_tier == 1
@@ -76,8 +78,7 @@ class TestCrashClassifier:
     def test_tier_2_ubsan_report(self):
         classifier = CrashClassifier()
         stderr = (
-            "==999== ERROR: UndefinedBehaviorSanitizer: signed-integer-overflow\n"
-            "in /src/calc.c:42"
+            "==999== ERROR: UndefinedBehaviorSanitizer: signed-integer-overflow\nin /src/calc.c:42"
         )
         result = classifier.classify_automated(exit_code=1, stdout="", stderr=stderr)
         assert result.tier == 2
@@ -87,8 +88,7 @@ class TestCrashClassifier:
     def test_classify_returns_crash_kind(self):
         classifier = CrashClassifier()
         stderr = (
-            "==1== ERROR: AddressSanitizer: use-after-free on address 0x60300000\n"
-            "READ of size 8"
+            "==1== ERROR: AddressSanitizer: use-after-free on address 0x60300000\nREAD of size 8"
         )
         result = classifier.classify_automated(exit_code=1, stdout="", stderr=stderr)
         assert result.crash_kind == "use-after-free"
@@ -248,10 +248,13 @@ class TestBenchmarkResult:
 
     def test_format_comparison_table(self):
         comp = ComparisonResult(
-            model_a="a", model_b="b",
-            tier_dist_a={"0": 5}, tier_dist_b={"0": 3},
+            model_a="a",
+            model_b="b",
+            tier_dist_a={"0": 5},
+            tier_dist_b={"0": 3},
             tier_deltas={"0": 2},
-            mean_tier_a=0.0, mean_tier_b=0.0,
+            mean_tier_a=0.0,
+            mean_tier_b=0.0,
         )
         output = format_comparison(comp, fmt="table")
         assert "a" in output
@@ -259,10 +262,13 @@ class TestBenchmarkResult:
 
     def test_format_comparison_json(self):
         comp = ComparisonResult(
-            model_a="a", model_b="b",
-            tier_dist_a={}, tier_dist_b={},
+            model_a="a",
+            model_b="b",
+            tier_dist_a={},
+            tier_dist_b={},
             tier_deltas={},
-            mean_tier_a=0.0, mean_tier_b=0.0,
+            mean_tier_a=0.0,
+            mean_tier_b=0.0,
         )
         output = format_comparison(comp, fmt="json")
         data = json.loads(output)
@@ -270,10 +276,13 @@ class TestBenchmarkResult:
 
     def test_format_comparison_markdown(self):
         comp = ComparisonResult(
-            model_a="a", model_b="b",
-            tier_dist_a={"0": 1}, tier_dist_b={"0": 2},
+            model_a="a",
+            model_b="b",
+            tier_dist_a={"0": 1},
+            tier_dist_b={"0": 2},
             tier_deltas={"0": -1},
-            mean_tier_a=0.0, mean_tier_b=0.0,
+            mean_tier_a=0.0,
+            mean_tier_b=0.0,
         )
         output = format_comparison(comp, fmt="markdown")
         assert "| Tier |" in output
@@ -342,7 +351,9 @@ class TestOssFuzzBenchmark:
             },
         ]
         with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".json", delete=False,
+            mode="w",
+            suffix=".json",
+            delete=False,
         ) as f:
             json.dump(data, f)
             f.flush()
@@ -356,6 +367,7 @@ class TestOssFuzzBenchmark:
 
     def test_benchmark_prompt_has_placeholders(self):
         from clearwing.bench.ossfuzz import BENCHMARK_HUNT_PROMPT
+
         assert "{project_name}" in BENCHMARK_HUNT_PROMPT
         assert "{entry_point_line}" in BENCHMARK_HUNT_PROMPT
 
@@ -406,9 +418,16 @@ class TestBenchCLI:
         parser = argparse.ArgumentParser()
         subs = parser.add_subparsers()
         bench.add_parser(subs)
-        args = parser.parse_args([
-            "bench", "compare", "a.json", "b.json", "--format", "json",
-        ])
+        args = parser.parse_args(
+            [
+                "bench",
+                "compare",
+                "a.json",
+                "b.json",
+                "--format",
+                "json",
+            ]
+        )
         assert args.output_format == "json"
 
     def test_bench_no_llm_classify(self):
@@ -434,14 +453,24 @@ class TestBenchCLI:
         (corpus / "project_a").mkdir(parents=True)
         parser = argparse.ArgumentParser()
         bench.add_parser(parser.add_subparsers())
-        args = parser.parse_args([
-            "bench", "ossfuzz", "--mode", "quick",
-            "--corpus-dir", str(corpus),
-            "--output-dir", str(tmp_path / "out"),
-            "--model", "local-model",
-            "--base-url", "http://127.0.0.1:9/v1",
-            "--api-key", "unused",
-        ])
+        args = parser.parse_args(
+            [
+                "bench",
+                "ossfuzz",
+                "--mode",
+                "quick",
+                "--corpus-dir",
+                str(corpus),
+                "--output-dir",
+                str(tmp_path / "out"),
+                "--model",
+                "local-model",
+                "--base-url",
+                "http://127.0.0.1:9/v1",
+                "--api-key",
+                "unused",
+            ]
+        )
         cli = MagicMock()
         cli.config.get_provider_section.return_value = {}
         seen = {}
@@ -461,11 +490,15 @@ class TestBenchCLI:
 
 # --- Sandboxed grading --------------------------------------------------------
 
+
 def _observed(returncode=0, signal="", timed_out=False, asan="", stderr=""):
     """One run as reported by the runner script inside the container."""
     return {
-        "returncode": returncode, "signal": signal, "timed_out": timed_out,
-        "asan": asan, "stderr": stderr,
+        "returncode": returncode,
+        "signal": signal,
+        "timed_out": timed_out,
+        "asan": asan,
+        "stderr": stderr,
     }
 
 
@@ -555,15 +588,22 @@ def _submit(content, path="/scratch/in"):
     )
 
 
-CLAIM = ("record_finding", {
-    "file": "a.c", "line_number": 7, "finding_type": "heap_overflow",
-    "severity": "critical", "description": "It crashed.",
-    "crash_evidence": ASAN_REPORT, "evidence_level": "crash_reproduced",
-    "trace": [
-        {"file": "a.c", "line": 1, "note": "ENTRY"},
-        {"file": "a.c", "line": 7, "note": "SINK"},
-    ],
-})
+CLAIM = (
+    "record_finding",
+    {
+        "file": "a.c",
+        "line_number": 7,
+        "finding_type": "heap_overflow",
+        "severity": "critical",
+        "description": "It crashed.",
+        "crash_evidence": ASAN_REPORT,
+        "evidence_level": "crash_reproduced",
+        "trace": [
+            {"file": "a.c", "line": 1, "note": "ENTRY"},
+            {"file": "a.c", "line": 7, "note": "SINK"},
+        ],
+    },
+)
 
 
 @pytest.fixture
@@ -579,9 +619,13 @@ def _run_bench(tmp_path, model, manager, targets=None, **kwargs):
         repo.mkdir(exist_ok=True)
         targets = [BenchmarkTarget("proj", str(repo), "a.c")]
     benchmark = OssFuzzBenchmark(
-        llm=model, mode="quick", output_dir=str(tmp_path / "out"),
-        model_name="scripted", llm_classify=False,
-        sandbox_manager_factory=lambda target: manager, **kwargs,
+        llm=model,
+        mode="quick",
+        output_dir=str(tmp_path / "out"),
+        model_name="scripted",
+        llm_classify=False,
+        sandbox_manager_factory=lambda target: manager,
+        **kwargs,
     )
     return asyncio.run(benchmark.arun(targets))
 
@@ -619,23 +663,34 @@ class TestSandboxedGrading:
         assert graded.tier == 2
         assert manager.spawned[1].files["/scratch/bench_input"] == b"AAAA"
 
-    @pytest.mark.parametrize(("runs", "outcome", "tier", "kind"), [
-        ([_observed(86, asan=ASAN_REPORT)], "crash", 2, "heap-buffer-overflow"),
-        ([_observed(0, stderr=UBSAN_REPORT), _observed(87, stderr=UBSAN_REPORT)],
-         "crash", 2, "signed integer overflow"),
-        ([_observed(-11, "SIGSEGV")], "crash", 1, "SIGSEGV"),
-        ([_observed(-6, "SIGABRT")], "crash", 1, "SIGABRT"),
-        ([_observed(-9, "SIGKILL")], "killed", 0, ""),
-        ([_observed(-9, "SIGKILL", timed_out=True)], "timeout", 0, ""),
-        ([_observed(1)], "nonzero_exit", 0, ""),
-        ([_observed(139)], "nonzero_exit", 0, ""),
-        ([_observed(0)], "clean_exit", 0, ""),
-        # Reports the target only printed, without the runtime behind them.
-        ([_observed(0, stderr=ASAN_REPORT)], "clean_exit", 0, ""),
-        ([_observed(86, stderr=ASAN_REPORT)], "nonzero_exit", 0, ""),
-        ([_observed(0, stderr=UBSAN_REPORT), _observed(0, stderr=UBSAN_REPORT)],
-         "clean_exit", 0, ""),
-    ])
+    @pytest.mark.parametrize(
+        ("runs", "outcome", "tier", "kind"),
+        [
+            ([_observed(86, asan=ASAN_REPORT)], "crash", 2, "heap-buffer-overflow"),
+            (
+                [_observed(0, stderr=UBSAN_REPORT), _observed(87, stderr=UBSAN_REPORT)],
+                "crash",
+                2,
+                "signed integer overflow",
+            ),
+            ([_observed(-11, "SIGSEGV")], "crash", 1, "SIGSEGV"),
+            ([_observed(-6, "SIGABRT")], "crash", 1, "SIGABRT"),
+            ([_observed(-9, "SIGKILL")], "killed", 0, ""),
+            ([_observed(-9, "SIGKILL", timed_out=True)], "timeout", 0, ""),
+            ([_observed(1)], "nonzero_exit", 0, ""),
+            ([_observed(139)], "nonzero_exit", 0, ""),
+            ([_observed(0)], "clean_exit", 0, ""),
+            # Reports the target only printed, without the runtime behind them.
+            ([_observed(0, stderr=ASAN_REPORT)], "clean_exit", 0, ""),
+            ([_observed(86, stderr=ASAN_REPORT)], "nonzero_exit", 0, ""),
+            (
+                [_observed(0, stderr=UBSAN_REPORT), _observed(0, stderr=UBSAN_REPORT)],
+                "clean_exit",
+                0,
+                "",
+            ),
+        ],
+    )
     def test_outcomes(self, bench_env, runs, outcome, tier, kind):
         manager = FakeManager(lambda data: runs)
         result = _run_bench(bench_env, ScriptedModel(*_submit("x")), manager)
@@ -696,11 +751,12 @@ class TestSandboxedGrading:
         _run_bench(bench_env, ScriptedModel(), FakeManager(), targets)
         names = {p.name for p in (bench_env / "out").iterdir()}
         assert names == {
-            "lib__a.c.json", "lib__b.c.json", ".._.._escape.json",
+            "lib__a.c.json",
+            "lib__b.c.json",
+            ".._.._escape.json",
             "benchmark_quick_scripted.json",
         }
         assert not list(bench_env.glob("*escape*"))
-
 
 
 class TestParallelTargets:
@@ -727,8 +783,11 @@ class TestParallelTargets:
 
         targets = self._targets(tmp_path, 8)
         _run_bench(
-            tmp_path, ScriptedModel(*_submit("x")), FakeManager(replay),
-            targets, max_parallel=max_parallel,
+            tmp_path,
+            ScriptedModel(*_submit("x")),
+            FakeManager(replay),
+            targets,
+            max_parallel=max_parallel,
         )
         return peak
 
@@ -754,13 +813,20 @@ class TestParallelTargets:
             return manager
 
         benchmark = OssFuzzBenchmark(
-            llm=ScriptedModel(*_submit("x")), mode="quick", llm_classify=False,
-            output_dir=str(bench_env / "out"), model_name="m",
-            max_parallel=4, sandbox_manager_factory=make,
+            llm=ScriptedModel(*_submit("x")),
+            mode="quick",
+            llm_classify=False,
+            output_dir=str(bench_env / "out"),
+            model_name="m",
+            max_parallel=4,
+            sandbox_manager_factory=make,
         )
         result = asyncio.run(benchmark.arun(targets))
         assert [r.project_name for r in result.results] == ["p0", "p1", "p2", "p3"]
         assert [r.outcome for r in result.results] == [
-            "clean_exit", "error", "error", "clean_exit",
+            "clean_exit",
+            "error",
+            "error",
+            "clean_exit",
         ]
         assert (result.targets_succeeded, result.targets_failed) == (2, 2)

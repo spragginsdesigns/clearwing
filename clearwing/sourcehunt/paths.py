@@ -51,9 +51,7 @@ def resolve_repo_path(
     """
 
     raw = normalize_repo_reference(reference)
-    relative = (
-        "." if allow_root and raw in {"", ".", "./"} else safe_repo_relative_path(raw)
-    )
+    relative = "." if allow_root and raw in {"", ".", "./"} else safe_repo_relative_path(raw)
     if relative is None:
         return None
     try:

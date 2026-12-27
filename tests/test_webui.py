@@ -285,7 +285,5 @@ class TestCorsOrigins:
         assert _cors_origins() == []
 
     def test_from_env(self, monkeypatch):
-        monkeypatch.setenv(
-            "CLEARWING_WEB_CORS_ORIGINS", "https://a.example, https://b.example "
-        )
+        monkeypatch.setenv("CLEARWING_WEB_CORS_ORIGINS", "https://a.example, https://b.example ")
         assert _cors_origins() == ["https://a.example", "https://b.example"]

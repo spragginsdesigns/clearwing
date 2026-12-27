@@ -50,9 +50,7 @@ class OSScanner:
         try:
             resp = await asyncio.get_event_loop().run_in_executor(
                 None,
-                lambda: libpnet_pyo3.tcp_sr1(
-                    dst=target, dport=80, flags="S", timeout=self.timeout
-                ),
+                lambda: libpnet_pyo3.tcp_sr1(dst=target, dport=80, flags="S", timeout=self.timeout),
             )
 
             if resp is None:
@@ -94,9 +92,7 @@ class OSScanner:
                 )
 
                 if resp is not None:
-                    results.append(
-                        {"ttl": resp.ttl, "window": resp.window, "flags": resp.flags}
-                    )
+                    results.append({"ttl": resp.ttl, "window": resp.window, "flags": resp.flags})
             except Exception:
                 logger.debug("OS probe failed for %s:%d", target, port, exc_info=True)
                 continue

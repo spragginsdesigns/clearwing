@@ -192,11 +192,5 @@ def test_certificates_get_queryable_json_views(tmp_path) -> None:
     )
     store.append(certificate)
 
-    view = (
-        tmp_path
-        / "session"
-        / "certificates"
-        / "incomplete"
-        / f"{certificate.id}.json"
-    )
+    view = tmp_path / "session" / "certificates" / "incomplete" / f"{certificate.id}.json"
     assert json.loads(view.read_text())["candidate_id"] == "candidate-1"

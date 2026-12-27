@@ -96,10 +96,7 @@ def test_language_adapters_emit_first_class_facts(
         for fact in result.facts
     )
     assert any(fact.kind == "call" for fact in result.facts)
-    assert (
-        result.completeness.items["indirect_calls"].status
-        == CompletenessStatus.UNRESOLVED
-    )
+    assert result.completeness.items["indirect_calls"].status == CompletenessStatus.UNRESOLVED
 
 
 def test_c_requires_sandbox_and_compilation_database(tmp_path) -> None:
@@ -153,13 +150,8 @@ def test_clang_facts_and_coverage_are_persisted(tmp_path) -> None:
         if fact.provenance.producer == "clang-ast" and fact.subject == "slice_num"
     )
     assert clang_variable.properties["integer_width"] == 16
-    assert (
-        result.completeness.items["types"].status
-        == CompletenessStatus.COMPLETE
-    )
-    coverage = json.loads(
-        (store.root / "facts" / "extraction-coverage.json").read_text()
-    )
+    assert result.completeness.items["types"].status == CompletenessStatus.COMPLETE
+    coverage = json.loads((store.root / "facts" / "extraction-coverage.json").read_text())
     assert coverage["files_analyzed"] == 1
     ast_command = runner.commands[-1]
     assert ast_command[0] == "clang"
@@ -263,10 +255,7 @@ def test_tree_sitter_callgraph_and_taint_are_normalized_as_facts(
     tmp_path,
 ) -> None:
     (tmp_path / "handler.py").write_text(
-        "import os\n"
-        "def handle():\n"
-        "    user_input = input()\n"
-        "    os.system(user_input)\n"
+        "import os\ndef handle():\n    user_input = input()\n    os.system(user_input)\n"
     )
 
     result = FactExtractor(tmp_path, "snapshot-1").extract()
@@ -275,14 +264,8 @@ def test_tree_sitter_callgraph_and_taint_are_normalized_as_facts(
     assert taint.properties["source_function"] == "input"
     assert taint.properties["sink_function"] == "system"
     assert taint.properties["variable"] == "user_input"
-    assert any(
-        fact.kind == "call_edge" and fact.object == "system"
-        for fact in result.facts
-    )
-    assert (
-        result.completeness.items["taint_paths"].status
-        == CompletenessStatus.PARTIAL
-    )
+    assert any(fact.kind == "call_edge" and fact.object == "system" for fact in result.facts)
+    assert result.completeness.items["taint_paths"].status == CompletenessStatus.PARTIAL
 
 
 _C_HANDLER = [

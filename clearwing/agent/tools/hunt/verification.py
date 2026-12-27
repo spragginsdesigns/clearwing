@@ -47,9 +47,7 @@ def _bounded_output(value: str, label: str) -> str:
     safe = redact_text(value)
     if len(safe) <= _MAX_OUTPUT_CHARS:
         return safe
-    return safe[:_MAX_OUTPUT_CHARS] + (
-        f"\n\n[{label} truncated at {_MAX_OUTPUT_CHARS} characters]"
-    )
+    return safe[:_MAX_OUTPUT_CHARS] + (f"\n\n[{label} truncated at {_MAX_OUTPUT_CHARS} characters]")
 
 
 def _sandbox_path(raw_path: str) -> str:
@@ -82,9 +80,7 @@ def _workspace_integrity(ctx: HunterContext) -> dict:
         "baseline_commit": baseline,
         "head_commit": head,
         "workspace_changes": changed[:1000],
-        "error": _bounded_output(result.stderr, "workspace integrity")
-        if result.stderr
-        else "",
+        "error": _bounded_output(result.stderr, "workspace integrity") if result.stderr else "",
     }
 
 
@@ -164,9 +160,7 @@ def build_verification_workspace_tools(ctx: HunterContext) -> list[NativeToolSpe
         ),
         NativeToolSpec(
             name="write_file",
-            description=(
-                "Write a bounded harness or test artifact under /workspace or /scratch."
-            ),
+            description=("Write a bounded harness or test artifact under /workspace or /scratch."),
             schema=VerificationWriteInput.model_json_schema(),
             handler=write_file,
         ),

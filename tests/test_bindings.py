@@ -96,9 +96,7 @@ class TestValidateInference:
 
     def test_output_over_ceiling(self):
         caps = ModelCapabilities(max_output_tokens=16000)
-        problems = validate_inference(
-            "r", "m", InferenceProfile(max_output_tokens=32768), caps
-        )
+        problems = validate_inference("r", "m", InferenceProfile(max_output_tokens=32768), caps)
         assert problems and "max_output_tokens" in problems[0]
 
     def test_context_over_window(self):
@@ -281,9 +279,7 @@ class TestFallback:
     def test_failover_when_primary_key_unset(self, monkeypatch):
         monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
         monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
-        block = self._block(
-            {"frontier": {"model": "pro", "fallback": [{"model": "qwen"}]}}
-        )
+        block = self._block({"frontier": {"model": "pro", "fallback": [{"model": "qwen"}]}})
         a = ProviderManager.resolve_role_assignments(block)[0]
         f = a["frontier"]
         assert f.provider == "openrouter" and f.model == "Qwen/Qwen3.8-A95B"
@@ -292,9 +288,7 @@ class TestFallback:
     def test_primary_used_when_available(self, monkeypatch):
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant")
         monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or")
-        block = self._block(
-            {"frontier": {"model": "pro", "fallback": [{"model": "qwen"}]}}
-        )
+        block = self._block({"frontier": {"model": "pro", "fallback": [{"model": "qwen"}]}})
         f = ProviderManager.resolve_role_assignments(block)[0]["frontier"]
         assert f.provider == "anthropic"
         assert "fallback_used" not in f.constraints
@@ -506,9 +500,7 @@ class TestInferenceWiring:
         cfg = {
             "model_roles": {
                 "providers": ["anthropic"],
-                "roles": {
-                    "researcher": {"inference": {"top_p": 0.9, "timeout_seconds": 120}}
-                },
+                "roles": {"researcher": {"inference": {"top_p": 0.9, "timeout_seconds": 120}}},
             }
         }
         client = ProviderManager.from_config(cfg).get_native_client("researcher")

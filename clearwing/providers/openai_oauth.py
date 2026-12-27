@@ -384,7 +384,9 @@ def load_openai_oauth_credentials() -> OpenAIOAuthCredentials | None:
 def save_openai_oauth_credentials(creds: OpenAIOAuthCredentials) -> None:
     _ensure_auth_dir()
     path = _auth_file()
-    fd, tmp = tempfile.mkstemp(dir=AUTH_DIR, suffix=".tmp", prefix=f"{OPENAI_CODEX_OAUTH_CONFIG_KEY}.")
+    fd, tmp = tempfile.mkstemp(
+        dir=AUTH_DIR, suffix=".tmp", prefix=f"{OPENAI_CODEX_OAUTH_CONFIG_KEY}."
+    )
     try:
         os.write(fd, json.dumps(credentials_to_dict(creds), indent=2).encode("utf-8"))
         os.fsync(fd)
@@ -432,7 +434,9 @@ def ensure_fresh_openai_oauth_credentials(
     with _auth_lock():
         creds = load_openai_oauth_credentials()
         if not creds:
-            raise RuntimeError("OpenAI OAuth is not configured. Run: `clearwing setup --provider openai-oauth`")
+            raise RuntimeError(
+                "OpenAI OAuth is not configured. Run: `clearwing setup --provider openai-oauth`"
+            )
 
         now_ms = int(time.time() * 1000)
         if creds.expires_ms > now_ms + skew_seconds * 1000:
@@ -787,7 +791,9 @@ def refresh_anthropic_token(refresh_token: str) -> AnthropicOAuthCredentials:
         expires_in = data.get("expires_in", 3600)
         return AnthropicOAuthCredentials(
             token=access,
-            refresh=next_refresh if isinstance(next_refresh, str) and next_refresh else refresh_token,
+            refresh=next_refresh
+            if isinstance(next_refresh, str) and next_refresh
+            else refresh_token,
             expires_ms=int(time.time() * 1000) + int(float(expires_in) * 1000),
         )
 
@@ -801,7 +807,10 @@ def validate_anthropic_setup_token(token: str) -> str | None:
         return "Token is empty."
     if token.startswith("sk-ant-api"):
         return "Token is an Anthropic API key, not an OAuth/setup token."
-    if token.startswith(ANTHROPIC_SETUP_TOKEN_PREFIX) and len(token) < ANTHROPIC_SETUP_TOKEN_MIN_LENGTH:
+    if (
+        token.startswith(ANTHROPIC_SETUP_TOKEN_PREFIX)
+        and len(token) < ANTHROPIC_SETUP_TOKEN_MIN_LENGTH
+    ):
         return f"Token is too short (min {ANTHROPIC_SETUP_TOKEN_MIN_LENGTH} chars)."
     if token.startswith("sk-ant-") or token.startswith("eyJ") or token.startswith("cc-"):
         return None
@@ -952,7 +961,9 @@ def load_anthropic_oauth_credentials() -> AnthropicOAuthCredentials | None:
 def save_anthropic_oauth_credentials(creds: AnthropicOAuthCredentials) -> None:
     _ensure_auth_dir()
     path = _auth_file(ANTHROPIC_SETUP_TOKEN_CONFIG_KEY)
-    fd, tmp = tempfile.mkstemp(dir=AUTH_DIR, suffix=".tmp", prefix=f"{ANTHROPIC_SETUP_TOKEN_CONFIG_KEY}.")
+    fd, tmp = tempfile.mkstemp(
+        dir=AUTH_DIR, suffix=".tmp", prefix=f"{ANTHROPIC_SETUP_TOKEN_CONFIG_KEY}."
+    )
     try:
         os.write(fd, json.dumps(anthropic_credentials_to_dict(creds), indent=2).encode("utf-8"))
         os.fsync(fd)

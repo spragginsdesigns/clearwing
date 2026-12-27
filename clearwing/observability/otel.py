@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 _provider_lock = threading.Lock()
 _provider: TracerProvider | None = None
 
+
 def _env_enabled(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
 

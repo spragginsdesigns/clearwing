@@ -146,7 +146,9 @@ def test_load_anthropic_oauth_credentials_uses_fresh_clearwing_over_stale_claude
 
 
 def test_parse_authorization_input_url():
-    code, state = parse_authorization_input("http://localhost:1455/auth/callback?code=abc&state=xyz")
+    code, state = parse_authorization_input(
+        "http://localhost:1455/auth/callback?code=abc&state=xyz"
+    )
     assert code == "abc"
     assert state == "xyz"
 

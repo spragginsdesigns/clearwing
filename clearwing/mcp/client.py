@@ -121,9 +121,7 @@ class MCPClient:
                         self._stderr_thread.join(timeout=0.2)
                     exit_code = self.process.poll()
                     diagnostic = self.stderr_tail[-4000:]
-                    suffix = (
-                        f"\nServer stderr tail:\n{diagnostic}" if diagnostic else ""
-                    )
+                    suffix = f"\nServer stderr tail:\n{diagnostic}" if diagnostic else ""
                     raise RuntimeError(
                         f"MCP server exited before replying to request {req_id} "
                         f"({method}); exit code {exit_code}{suffix}"

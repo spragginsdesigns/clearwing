@@ -170,9 +170,7 @@ async def test_verifier_loop_executes_tools_then_returns_verdict() -> None:
     )
 
     assert sandbox.commands == ["pwd"]
-    assert verification.response.first_text == (
-        "The command completed successfully in /workspace."
-    )
+    assert verification.response.first_text == ("The command completed successfully in /workspace.")
     assert verification.attempted_dynamic_calls == 1
     assert verification.completed_dynamic_calls == 1
     assert {tool.name for tool in llm.calls[0]["tools"]} == {
@@ -199,9 +197,7 @@ async def test_verifier_loop_forces_final_synthesis_after_tool_limit() -> None:
         max_tool_rounds=1,
     )
 
-    assert verification.response.first_text == (
-        "The command completed successfully in /workspace."
-    )
+    assert verification.response.first_text == ("The command completed successfully in /workspace.")
     assert llm.calls[0]["tools"]
     assert llm.calls[1]["tools"] is None
 
@@ -296,9 +292,7 @@ async def test_legacy_verifier_accepts_product_sanitizer_crash() -> None:
     llm = _ToolLoopLLM(
         responses=[
             _FakeResponse(
-                tool_calls=[
-                    ToolCall("asan-call", "execute", json.dumps({"command": "./repro"}))
-                ]
+                tool_calls=[ToolCall("asan-call", "execute", json.dumps({"command": "./repro"}))]
             ),
             _FakeResponse(text=json.dumps(_legacy_verdict_payload())),
         ]
@@ -428,9 +422,7 @@ async def test_verifier_records_written_harness_and_rejects_its_fake_crash_text(
                 ]
             ),
             _FakeResponse(
-                tool_calls=[
-                    ToolCall("fake-call", "execute", json.dumps({"command": "./fake"}))
-                ]
+                tool_calls=[ToolCall("fake-call", "execute", json.dumps({"command": "./fake"}))]
             ),
             _FakeResponse(text=json.dumps(_legacy_verdict_payload())),
         ]
@@ -636,9 +628,7 @@ async def test_validator_judges_sandbox_evidence_without_hunter_reasoning() -> N
         "clearwing.sourcehunt.validator.run_tool_assisted_verification",
         new=AsyncMock(
             return_value=ToolAssistedVerificationResult(
-                response=ChatResponse(
-                    content=[{"text": json.dumps(_verdict_payload())}]
-                ),
+                response=ChatResponse(content=[{"text": json.dumps(_verdict_payload())}]),
                 attempted_dynamic_calls=1,
                 completed_dynamic_calls=1,
             )
