@@ -74,7 +74,7 @@ def extract_session_tokens(  # noqa: C901
 
     seen_values: set[str] = set()
 
-    for entry in _proxy_history.entries:
+    for entry in _proxy_history.get_all(limit=10000):
         entry_dict = (
             entry
             if isinstance(entry, dict)

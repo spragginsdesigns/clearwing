@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from unittest.mock import patch
 
 import clearwing.agent.tools.recon.session_tools as sess_mod
+from clearwing.agent.tools.recon.proxy_tools import ProxyHistory
 from clearwing.agent.tools.recon.session_tools import (
     extract_session_tokens,
     get_session_tools,
@@ -14,69 +14,69 @@ from clearwing.agent.tools.recon.session_tools import (
 )
 
 
-@dataclass
-class FakeProxyEntry:
-    id: int = 1
-    url: str = ""
-    request_headers: dict = field(default_factory=dict)
-    response_headers: dict = field(default_factory=dict)
-
-
-@dataclass
-class FakeProxyHistory:
-    entries: list = field(default_factory=list)
-
-
 class TestExtractSessionTokens:
-    def _patch_history(self, fake):
-        return patch("clearwing.agent.tools.recon.proxy_tools._proxy_history", fake)
+    """These run against the real ProxyHistory, so a wrong attribute name fails."""
+
+    def _patch_history(self, history):
+        return patch("clearwing.agent.tools.recon.proxy_tools._proxy_history", history)
 
     def test_empty_history(self):
-        fake = FakeProxyHistory()
-        with self._patch_history(fake):
+        with self._patch_history(ProxyHistory()):
             result = extract_session_tokens.invoke({})
         assert result["total_tokens"] == 0
 
     def test_finds_bearer_token(self):
-        entry = FakeProxyEntry(
-            id=1,
-            url="http://example.com/api/test",
+        history = ProxyHistory()
+        history.add(
+            "GET",
+            "http://example.com/api/test",
             request_headers={"Authorization": "Bearer abc123"},
         )
-        fake = FakeProxyHistory(entries=[entry])
-        with self._patch_history(fake):
+        with self._patch_history(history):
             result = extract_session_tokens.invoke({})
         assert len(result["bearer_tokens"]) == 1
         assert result["bearer_tokens"][0]["type"] == "bearer"
 
     def test_finds_cookies(self):
-        entry = FakeProxyEntry(
-            id=1,
-            url="http://example.com/",
+        history = ProxyHistory()
+        history.add(
+            "GET",
+            "http://example.com/",
             request_headers={"Cookie": "session_id=abc; theme=dark"},
         )
-        fake = FakeProxyHistory(entries=[entry])
-        with self._patch_history(fake):
+        with self._patch_history(history):
             result = extract_session_tokens.invoke({})
         assert len(result["session_cookies"]) == 2
 
     def test_url_filter(self):
-        entries = [
-            FakeProxyEntry(
-                id=1,
-                url="http://example.com/api/auth",
-                request_headers={"Authorization": "Bearer abc"},
-            ),
-            FakeProxyEntry(
-                id=2,
-                url="http://example.com/static/js",
-                request_headers={"Authorization": "Bearer def"},
-            ),
-        ]
-        fake = FakeProxyHistory(entries=entries)
-        with self._patch_history(fake):
+        history = ProxyHistory()
+        history.add(
+            "GET",
+            "http://example.com/api/auth",
+            request_headers={"Authorization": "Bearer abc"},
+        )
+        history.add(
+            "GET",
+            "http://example.com/static/js",
+            request_headers={"Authorization": "Bearer def"},
+        )
+        with self._patch_history(history):
             result = extract_session_tokens.invoke({"url_filter": "/api/"})
         assert len(result["bearer_tokens"]) == 1
+
+    def test_reads_past_the_default_page_of_history(self):
+        # get_all() returns only the newest 50 entries unless told otherwise.
+        history = ProxyHistory()
+        history.add(
+            "POST",
+            "http://example.com/login",
+            request_headers={"Authorization": "Bearer first"},
+        )
+        for _ in range(60):
+            history.add("GET", "http://example.com/static/js")
+        with self._patch_history(history):
+            result = extract_session_tokens.invoke({})
+        assert [t["value"] for t in result["bearer_tokens"]] == ["Bearer first"]
 
 
 class TestReplayWithMutations:
