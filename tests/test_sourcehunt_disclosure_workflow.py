@@ -8,9 +8,11 @@ Covers:
 
 from __future__ import annotations
 
+import argparse
 import tempfile
 import time
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -402,6 +404,35 @@ class TestTimelineAlerts:
             assert len(alerts) == 0
         finally:
             db.close()
+
+    def test_timeline_command_colours_rows_by_urgency(self):
+        from clearwing.ui.commands import disclose
+
+        db = _tmp_db()
+        now = time.time()
+        # Half a day extra keeps the whole-day rounding away from the edges.
+        days_remaining = {"overdue": -4.5, "due-soon": 10.5, "later": 25.5}
+        db.queue_findings([_make_finding(id=fid) for fid in days_remaining], "https://repo", "s")
+        for fid, remaining in days_remaining.items():
+            db.transition(fid, DisclosureState.IN_REVIEW)
+            db.transition(fid, DisclosureState.VALIDATED)
+            db.transition(fid, DisclosureState.PENDING_DISCLOSURE)
+            db.transition(fid, DisclosureState.DISCLOSED)
+            db.start_timeline(fid)
+            deadline = now + remaining * 86400
+            db._conn.execute(
+                "UPDATE timelines SET disclosed_at = ?, deadline_90 = ? WHERE finding_id = ?",
+                (deadline - 90 * 86400, deadline, fid),
+            )
+        db._conn.commit()
+
+        cli = MagicMock()
+        with patch("clearwing.sourcehunt.disclosure_db.DisclosureDB", return_value=db):
+            disclose.handle(cli, argparse.Namespace(disclose_action="timeline", days=30))
+
+        table = cli.console.print.call_args.args[0]
+        styles = dict(zip(table.columns[0].cells, (row.style for row in table.rows), strict=True))
+        assert styles == {"overdue": "bold red", "due-soon": "yellow", "later": ""}
 
 
 # --- CLI registration tests ---------------------------------------------------
