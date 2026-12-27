@@ -23,11 +23,14 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from clearwing.core.events import EventBus
 from clearwing.sourcehunt.paths import resolve_repo_file
 from clearwing.sourcehunt.source_lines import lone_cr_to_lf
+
+if TYPE_CHECKING:
+    from tree_sitter import Node
 
 logger = logging.getLogger(__name__)
 
@@ -145,7 +148,7 @@ class CallGraph:
     )
     _file_callers: dict[str, set[str]] | None = field(default=None, repr=False)
 
-    def _build_file_callers(self) -> None:
+    def _build_file_callers(self) -> dict[str, set[str]]:
         """Precompute reverse file adjacency: target_file → set of caller files."""
         index: dict[str, set[str]] = defaultdict(set)
         for caller_file, called_names in self.calls_out.items():
@@ -154,6 +157,7 @@ class CallGraph:
                     if callee_file != caller_file:
                         index[callee_file].add(caller_file)
         self._file_callers = index
+        return index
 
     def callees_of(self, func_name: str) -> dict[str, set[str]]:
         """Return {file: set[callee_names]} for every definition of func_name."""
@@ -172,9 +176,10 @@ class CallGraph:
 
     def callers_of_file(self, target_file: str) -> set[str]:
         """Return the set of files that call any function defined in target_file."""
-        if self._file_callers is None:
-            self._build_file_callers()
-        return set(self._file_callers.get(target_file, set()))
+        index = self._file_callers
+        if index is None:
+            index = self._build_file_callers()
+        return set(index.get(target_file, set()))
 
     def transitive_callers_of_file(self, target_file: str) -> set[str]:
         """Return every file that can reach target_file through the callgraph.
@@ -395,7 +400,7 @@ class CallGraphBuilder:
 
         # Walk the AST iteratively; each stack entry carries the enclosing
         # function name so call expressions can be attributed to their caller.
-        stack: list[tuple[object, str | None]] = [(tree.root_node, None)]
+        stack: list[tuple[Node, str | None]] = [(tree.root_node, None)]
         while stack:
             node, scope = stack.pop()
 

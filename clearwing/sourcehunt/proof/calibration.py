@@ -7,7 +7,7 @@ import os
 import tempfile
 from collections import defaultdict
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, TypedDict
 
 from pydantic import Field
 
@@ -77,11 +77,24 @@ class SchedulerCalibration(StrictModel):
         )
 
 
+class _ActionTotals(TypedDict):
+    """Running totals for one action template and model route."""
+
+    template: str
+    model_route: str | None
+    attempts: int
+    completed: int
+    informative: int
+    information: float
+    cost: float
+    seconds: float
+
+
 class SchedulerCalibrationCompiler:
     """Compile action-level information yield without using model confidence."""
 
     def compile(self, session_dirs: list[str | Path]) -> SchedulerCalibration:
-        aggregates: dict[str, dict[str, object]] = defaultdict(
+        aggregates: dict[str, _ActionTotals] = defaultdict(
             lambda: {
                 "template": "",
                 "model_route": None,
@@ -164,8 +177,8 @@ def _observed_information(action: Action) -> float:
     return 0.0
 
 
-def _calls_by_action(path: Path) -> dict[str, list[dict[str, object]]]:
-    result: dict[str, list[dict[str, object]]] = defaultdict(list)
+def _calls_by_action(path: Path) -> dict[str, list[dict[str, Any]]]:
+    result: dict[str, list[dict[str, Any]]] = defaultdict(list)
     if not path.is_file():
         return result
     lines = path.read_text(encoding="utf-8").splitlines()

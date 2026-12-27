@@ -348,7 +348,8 @@ class ProofFlowRunner:
                     "digest": validation_digest,
                     "command_count": len(validation_manifest.commands),
                 }
-            if self.config.scheduler_calibration:
+            # Loaded above exactly when the path is set; the second test tells mypy so.
+            if self.config.scheduler_calibration and scheduler_calibration is not None:
                 calibration_source = Path(self.config.scheduler_calibration).expanduser().resolve()
                 calibration_uri, calibration_digest = store.store_artifact(
                     calibration_source.read_bytes(),
@@ -1199,7 +1200,7 @@ class ProofFlowRunner:
                 gvisor_runtime=self.config.gvisor_runtime,
             )
             self._sandbox.prepare_environment()
-            spawn_kwargs = {
+            spawn_kwargs: dict[str, Any] = {
                 "session_id": self.config.session_id or None,
                 "runtime": self.config.gvisor_runtime,
             }
