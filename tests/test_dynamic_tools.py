@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 
 import clearwing.agent.tools.ops.dynamic_tool_creator as dtc_mod
+from clearwing.agent.tooling import as_native_tool_spec
 from clearwing.agent.tools.ops.dynamic_tool_creator import (
     _CUSTOM_TOOL_REGISTRY,
     CUSTOM_TOOLS_DIR,
@@ -151,6 +152,59 @@ class TestDynamicToolCreator:
         tools = get_custom_tools()
         assert len(tools) == 1
         assert tools[0].name == "test_greeting"
+
+    def _create(self, parameters):
+        result = create_custom_tool.invoke(
+            {
+                "tool_name": "test_greeting",
+                "description": "Returns a greeting.",
+                "parameters": parameters,
+                "python_code": "return 'hi'",
+            }
+        )
+        assert result["success"] is True
+        return as_native_tool_spec(_CUSTOM_TOOL_REGISTRY["test_greeting"])
+
+    def test_generated_tool_advertises_its_parameters(self, approve):
+        spec = self._create(
+            [
+                {"name": "host", "type": "str", "description": "Host to greet"},
+                {"name": "count", "type": "int"},
+                {"name": "ratio", "type": "float"},
+                {"name": "loud", "type": "bool"},
+                {"name": "options", "type": "dict"},
+                {"name": "tags", "type": "list"},
+                {"name": "untyped"},
+            ]
+        )
+
+        properties = spec.schema["properties"]
+        assert {name: prop["type"] for name, prop in properties.items()} == {
+            "host": "string",
+            "count": "integer",
+            "ratio": "number",
+            "loud": "boolean",
+            "options": "object",
+            "tags": "array",
+            "untyped": "string",
+        }
+        assert properties["host"]["description"] == "Host to greet"
+        assert "description" not in properties["count"]
+        assert spec.schema["required"] == list(properties)
+        assert spec.schema["additionalProperties"] is False
+
+    def test_model_arguments_reach_the_generated_tool(self, approve):
+        spec = self._create([{"name": "name", "type": "str"}])
+
+        with patch.object(dtc_mod, "_run_sandboxed", return_value="ok") as run:
+            assert spec.invoke({"name": "Ada"}) == "ok"
+
+        assert run.call_args.args[1] == {"name": "Ada"}
+
+    def test_parameter_names_pydantic_reserves_still_work(self, approve):
+        spec = self._create([{"name": "_token"}, {"name": "model_config"}, {"name": "schema"}])
+
+        assert list(spec.schema["properties"]) == ["_token", "model_config", "schema"]
 
 
 class TestSecurityHardening:
