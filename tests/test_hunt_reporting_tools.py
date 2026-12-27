@@ -239,6 +239,19 @@ def test_record_finding_inline_trace_step_is_capped(tools, ctx):
     assert step["original_chars"] == len(long_snippet) + len(long_note)
 
 
+@pytest.mark.parametrize("trace", ['"input reaches memcpy"', "42", "true"])
+def test_record_finding_rejects_json_trace_that_is_not_an_object_or_list(tools, ctx, trace):
+    tools["record_trace_step"](file="app.py", line=42, note="ENTRY/SINK: path")
+
+    out = _record_finding(tools, trace=trace)
+
+    assert out["ok"] is False
+    assert out["error"]["code"] == "INVALID_TRACE"
+    assert "list of steps" in out["error"]["message"]
+    assert ctx.findings == []
+    assert len(ctx.trace_steps) == 1  # the streamed evidence survives for a retry
+
+
 def test_record_trace_step_cap_disabled_leaves_strings_untouched(ctx):
     ctx.trace_step_max_chars = 0
     tools = {t.name: t.handler for t in build_reporting_tools(ctx)}
