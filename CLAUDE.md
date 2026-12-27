@@ -36,8 +36,8 @@ Always reach for clearwing's built-in tools before using raw `urllib`/`requests`
 ### Recon (`agent/tools/recon/`)
 - **browser_tools** — Playwright browser automation: navigate, fill, click, execute JS, cookies, screenshots
 - **proxy_tools** — HTTP request proxy with history capture, replay, and export
-- **finding_check_tools** - Record an HTTP finding with a replayable check and an evidence level (suspicion, observed, reproduced); replay it later
-- **mitm_proxy** - Route-based MITM interception on browser tabs with request/response injection
+- **finding_check_tools** — Record an HTTP finding with a replayable check and an evidence level (suspicion, observed, reproduced); replay it later
+- **mitm_proxy** — Route-based MITM interception on browser tabs with request/response injection
 - **auth_recorder** — Capture and replay authentication flows
 - **session_tools** — Token extraction, mutation testing, session fixation detection
 - **bundle_tools** — JS bundle fetching, secret pattern search, API route extraction

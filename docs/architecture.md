@@ -166,6 +166,42 @@ the `apply_verifier_result` / `apply_exploiter_result` /
 `apply_patch_attempt` merge functions accept either a `Finding`
 dataclass or a plain dict. Test fixtures lean on this heavily.
 
+### Evidence levels for live findings
+
+Findings from the network-pentest agent stay plain dicts in agent state.
+`clearwing.findings.live_checks` gives them their own three-rung ladder,
+separate from the source-hunt ladder (`EVIDENCE_LEVELS` in
+`clearwing.findings.types`):
+
+| Level | Meaning |
+|-------|---------|
+| `suspicion` | Nothing replayable backs the finding: a banner or version match, a `record_finding` call, or a check that did not pass. |
+| `observed` | Code sent the finding's HTTP check once; the response met the expectation and the control request's response did not. Confirmed exploit results also get this level. |
+| `reproduced` | The same stored check was sent again later and passed again. |
+
+Two agent tools in `clearwing/agent/tools/recon/finding_check_tools.py`
+move a finding up the ladder:
+
+- `record_http_finding` takes the proving request (method, URL, headers,
+  body), the expectation (a status code and/or text that must be in the
+  body) and a required control request on the same scheme, host and port.
+  It sends both through `proxy_request` and stores the check with the
+  finding.
+- `replay_finding` sends a recorded finding's check again by id.
+
+The model never sets a level. Each passing check climbs one rung, a
+failing check changes nothing, and a level is never lowered; the outcome
+of the last check is kept beside it. `generate_report` and `save_report`
+read levels from the tools' own store, so a level typed into their input
+is ignored. Reports and `clearwing operate` print the level with the
+check's URL and expectation.
+
+A level says that a response met the stated expectation, not that the
+finding's description is true. If the expected text is part of the
+request itself, a server that only echoes its input passes; the outcome
+flags this (`expectation_text_in_request`) and reports say so. Only the
+first 5000 characters of a response body are searched.
+
 ## The sandbox layer
 
 `clearwing.sandbox` provides per-hunter disposable sandboxes with prepared

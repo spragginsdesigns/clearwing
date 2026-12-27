@@ -9,6 +9,8 @@ from typing import Any
 from rich.panel import Panel
 from rich.prompt import Prompt
 
+from clearwing.findings.live_checks import evidence_label
+
 
 def add_parser(subparsers):
     parser = subparsers.add_parser(
@@ -185,10 +187,7 @@ def handle(cli, args):
         for f in result.findings:
             sev = f.get("severity", "info")
             sev_style = {"critical": "red", "high": "red", "medium": "yellow"}.get(sev, "white")
-            cli.console.print(
-                f"  [{sev_style}][{sev.upper()}][/{sev_style}] {f.get('description', 'N/A')}"
-                f" (evidence: {f.get('evidence_level', 'suspicion')})"
-            )
+            cli.console.print(f"  [{sev_style}][{sev.upper()}][/{sev_style}] {_finding_text(f)}")
 
     if result.flags_found:
         cli.console.print(
@@ -205,6 +204,11 @@ def handle(cli, args):
 
     has_critical = any(f.get("severity") in ("critical", "high") for f in result.findings)
     sys.exit(2 if has_critical else (1 if result.status != "completed" else 0))
+
+
+def _finding_text(finding: dict[str, Any]) -> str:
+    """One finding as the console shows it: what it is and how strongly it was proven."""
+    return f"{finding.get('description', 'N/A')} (evidence: {evidence_label(finding)})"
 
 
 def _handle_machine(descriptor: int) -> int:

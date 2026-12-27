@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import threading
 import uuid
 from typing import Any
@@ -18,9 +19,55 @@ from clearwing.findings.live_checks import (
 )
 
 # Tools cannot read agent state, so a finding recorded by one tool call is kept
-# here for a later replay call to find. The proxy history is shared the same way.
+# here for a later replay call to find. The store is process-wide: every agent
+# session in this process shares it, like the proxy history. It is also the
+# only copy of a finding's evidence that the model cannot edit, which is why
+# the report tools read levels from it.
 _recorded_findings: dict[str, dict[str, Any]] = {}
 _recorded_findings_lock = threading.Lock()
+
+# A long-running process must not grow the store without limit. When it is
+# full, the finding recorded longest ago is dropped and can no longer be replayed.
+_MAX_RECORDED_FINDINGS = 1000
+
+# The keys of a finding that only a sent check may set.
+_EVIDENCE_KEYS = ("evidence_level", "last_check", "check")
+
+
+def _remember(finding: dict[str, Any]) -> None:
+    """Store a finding under its id, dropping the oldest one if the store is full."""
+    with _recorded_findings_lock:
+        is_new = finding["id"] not in _recorded_findings
+        if is_new and len(_recorded_findings) >= _MAX_RECORDED_FINDINGS:
+            # A dict keeps insertion order, so the first key is the oldest.
+            oldest_id = next(iter(_recorded_findings))
+            del _recorded_findings[oldest_id]
+        _recorded_findings[finding["id"]] = finding
+
+
+def with_recorded_evidence(vulnerabilities: list[Any]) -> list[Any]:
+    """Return the vulnerabilities with their evidence taken from the store.
+
+    The report tools receive their vulnerability list from the model, which
+    could write any evidence level into it. For each entry, the level, the
+    check and the last check outcome are replaced with what was recorded for
+    its id. An entry with no recorded id loses those keys and so reports as
+    "suspicion".
+    """
+    result = []
+    for vulnerability in vulnerabilities:
+        if not isinstance(vulnerability, dict):
+            result.append(vulnerability)
+            continue
+        cleaned = {key: value for key, value in vulnerability.items() if key not in _EVIDENCE_KEYS}
+        with _recorded_findings_lock:
+            recorded = _recorded_findings.get(str(vulnerability.get("id") or ""))
+        if recorded is not None:
+            for key in _EVIDENCE_KEYS:
+                if key in recorded:
+                    cleaned[key] = copy.deepcopy(recorded[key])
+        result.append(cleaned)
+    return result
 
 
 def _send_through_proxy(request: HttpRequestSpec) -> ObservedResponse:
@@ -49,15 +96,13 @@ def record_http_finding(
     description: str,
     method: str,
     url: str,
+    control_url: str,
     severity: str = "info",
     cve: str = "",
     headers: dict | None = None,
     body: str = "",
     expect_status: int | None = None,
     expect_substring: str = "",
-    expect_regex: str = "",
-    control_url: str = "",
-    control_method: str = "",
     control_headers: dict | None = None,
     control_body: str = "",
 ) -> dict:
@@ -65,28 +110,36 @@ def record_http_finding(
 
     Prefer this to ``record_finding`` whenever one HTTP request shows the issue.
     The request is sent now, through the proxy. If its response meets the
-    expectation the finding is recorded at evidence level "observed"; if not it
-    is recorded at "suspicion" with what was seen. Call ``replay_finding`` later
-    to send it again; a second pass raises the level to "reproduced".
+    expectation and the control request's response does not, the finding is
+    recorded at evidence level "observed"; otherwise at "suspicion" with what
+    was seen. Call ``replay_finding`` later to send it again; a second pass
+    raises the level to "reproduced".
 
-    Give a control request whenever you can: the same endpoint without the
-    payload, or a path that must not show the issue. The check fails if the
-    control meets the expectation too, which catches servers that answer every
-    request the same way. A check that only expects a status code must have one.
+    The control request is required. It is the same endpoint without the
+    payload, or a path that must not show the issue, on the same scheme, host
+    and port, sent with the same method. The check fails if the control meets
+    the expectation too, which catches servers that answer every request the
+    same way.
+
+    The level means that code saw a response meeting your expectation. It does
+    not mean the description is true, so choose text that only the issue can
+    produce. If the expected text is part of the request itself, a server that
+    merely echoes its input passes, and the report says so next to the level.
+
+    Only the first 5000 characters of a response body are searched for
+    ``expect_substring``.
 
     Args:
         description: What the finding is (required).
-        method: HTTP method of the proving request (GET, POST, ...).
+        method: HTTP method of the proving request and of the control (GET, POST, ...).
         url: Full http(s) URL of the proving request.
+        control_url: URL of the control request, on the same scheme, host and port.
         severity: One of info, low, medium, high, critical (default: info).
         cve: Related CVE id, if known.
         headers: Request headers.
         body: Request body.
         expect_status: Status code the response must have.
         expect_substring: Text that must appear in the response body.
-        expect_regex: Regular expression that must match the response body.
-        control_url: URL of the control request. Empty means no control.
-        control_method: Method of the control request (default: same as method).
         control_headers: Headers of the control request.
         control_body: Body of the control request.
 
@@ -97,7 +150,7 @@ def record_http_finding(
     control = None
     if control_url:
         control = {
-            "method": control_method or method,
+            "method": method,
             "url": control_url,
             "headers": control_headers or {},
             "body": control_body,
@@ -106,10 +159,9 @@ def record_http_finding(
         check = HttpCheck.from_dict(
             {
                 "request": {"method": method, "url": url, "headers": headers or {}, "body": body},
+                "control": control,
                 "expect_status": expect_status,
                 "expect_substring": expect_substring,
-                "expect_regex": expect_regex,
-                "control": control,
             }
         )
     except CheckError as error:
@@ -123,9 +175,10 @@ def record_http_finding(
         check=check,
         send=_send_through_proxy,
     )
-    with _recorded_findings_lock:
-        _recorded_findings[finding["id"]] = finding
-    return finding
+    _remember(finding)
+    # The caller gets its own copy, so nothing it does to the result can
+    # change the stored evidence.
+    return copy.deepcopy(finding)
 
 
 @tool
@@ -135,6 +188,7 @@ def replay_finding(finding_id: str) -> dict:
     Use the ``id`` returned by ``record_http_finding``. A passing replay raises
     the finding's evidence level by one step ("observed" becomes "reproduced").
     A failing replay leaves the level as it was and records what was seen.
+    Only the first 5000 characters of a response body are searched.
 
     Args:
         finding_id: The id of a finding recorded with record_http_finding.
@@ -153,9 +207,8 @@ def replay_finding(finding_id: str) -> dict:
     except CheckError as error:
         return {"error": f"finding {finding_id!r} cannot be replayed: {error}"}
 
-    with _recorded_findings_lock:
-        _recorded_findings[finding_id] = updated
-    return updated
+    _remember(updated)
+    return copy.deepcopy(updated)
 
 
 def get_finding_check_tools() -> list:

@@ -68,6 +68,9 @@ EXPECTED_TOOL_NAMES: frozenset[str] = frozenset(
         "load_skills",
         # knowledge_tools
         "query_knowledge_graph",
+        # finding_check_tools
+        "record_http_finding",
+        "replay_finding",
     }
 )
 
