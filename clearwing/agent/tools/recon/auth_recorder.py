@@ -78,7 +78,8 @@ def _get_cookies() -> list[dict]:
 
         ctx = _browser_state.get("context")
         if ctx is not None:
-            return ctx.cookies()
+            cookies: list[dict] = ctx.cookies()
+            return cookies
     except Exception:
         pass
     return []
@@ -356,7 +357,8 @@ def _try_extract_srp(tab_name: str, crypto_entries: list[dict]) -> dict | None:
     try:
         from clearwing.agent.tools.recon.webcrypto_hooks import extract_srp_values
 
-        return extract_srp_values.invoke({"tab_name": tab_name})
+        srp_values: dict | None = extract_srp_values.invoke({"tab_name": tab_name})
+        return srp_values
     except Exception:
         return None
 
@@ -379,6 +381,7 @@ def _diff_responses(proxy_a: list[dict], proxy_b: list[dict]) -> list[dict]:
         a = proxy_a[i] if i < len(proxy_a) else None
         b = proxy_b[i] if i < len(proxy_b) else None
         if a is None:
+            b = proxy_b[i]  # i < max_len, so the longer list has this step
             diffs.append(
                 {
                     "step": i,

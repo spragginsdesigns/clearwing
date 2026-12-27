@@ -529,7 +529,9 @@ def inspect_certificate(
         ssock.close()
 
     cert_info = _parse_cert_dict(cert_dict)
-    der_info = _parse_cert_der(der) if der else {"key_bits": 0, "signature_algorithm": "unknown"}
+    der_info: dict[str, Any] = (
+        _parse_cert_der(der) if der else {"key_bits": 0, "signature_algorithm": "unknown"}
+    )
 
     key_bits = der_info["key_bits"]
     sig_algo = der_info["signature_algorithm"]

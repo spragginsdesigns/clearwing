@@ -4,8 +4,9 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any
 
-from clearwing.agent.tooling import interrupt, tool
+from clearwing.agent.tooling import AgentTool, interrupt, tool
 from clearwing.sandbox.seccomp_profiles import write_seccomp_profile
 
 _CUSTOM_TOOL_REGISTRY: dict = {}
@@ -125,17 +126,20 @@ def _docker_run(file_path: Path, kwargs: dict, seccomp_profile: str) -> str:
     return proc.stdout
 
 
-def _make_stub(tool_name: str, description: str, parameters: list[dict], file_path: Path):
+def _make_stub(
+    tool_name: str, description: str, parameters: list[dict], file_path: Path
+) -> AgentTool:
     """Build an @tool-decorated stub that runs the tool in a Docker sandbox."""
     param_names = [p["name"] for p in parameters]
 
-    async def _stub(**kwargs) -> str:
+    async def _stub(**kwargs: Any) -> str:
         forwarded = {k: kwargs.get(k) for k in param_names}
         return _run_sandboxed(file_path, forwarded)
 
     _stub.__name__ = tool_name
     _stub.__doc__ = description
-    return tool(_stub)
+    stub: AgentTool = tool(_stub)
+    return stub
 
 
 @tool

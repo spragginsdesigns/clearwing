@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from clearwing.agent.tooling import interrupt, tool
@@ -569,11 +570,18 @@ _SEVERITY_MAP = {
 
 def _build_aead_payload(blob: str, request_template: str) -> dict:
     if request_template:
-        return json.loads(request_template.replace("{{BLOB}}", blob))
+        payload: dict = json.loads(request_template.replace("{{BLOB}}", blob))
+        return payload
     return {"enc": blob}
 
 
-def _collect_baseline(http_post, url: str, blob: str, template: str, samples: int) -> dict:
+def _collect_baseline(
+    http_post: Callable[[str, dict], tuple[int, dict, str, float]],
+    url: str,
+    blob: str,
+    template: str,
+    samples: int,
+) -> dict:
     statuses, bodies, times = [], [], []
     for _ in range(samples):
         status, _hdrs, body, dur = http_post(url, _build_aead_payload(blob, template))
@@ -584,7 +592,7 @@ def _collect_baseline(http_post, url: str, blob: str, template: str, samples: in
 
 
 def _test_single_modification(
-    http_post,
+    http_post: Callable[[str, dict], tuple[int, dict, str, float]],
     url: str,
     parsed: dict,
     mod_type: str,

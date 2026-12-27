@@ -6,11 +6,16 @@ complementary primitives for exploit chaining.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, cast
+
 from pydantic import Field
 
 from clearwing.llm import NativeToolSpec, ToolInputModel
 
 from .sandbox import HunterContext
+
+if TYPE_CHECKING:
+    from clearwing.sourcehunt.findings_pool import FindingsPool
 
 
 class QueryFindingsPoolInput(ToolInputModel):
@@ -31,10 +36,12 @@ def build_pool_query_tools(ctx: HunterContext) -> list[NativeToolSpec]:
         file_path: str = "",
     ) -> str:
         """Query the shared findings pool for findings from other hunters."""
-        if ctx.findings_pool is None:
+        # HunterContext types this as object to avoid a circular import.
+        pool = cast("FindingsPool | None", ctx.findings_pool)
+        if pool is None:
             return "Findings pool not available."
 
-        results = ctx.findings_pool.query(
+        results = pool.query(
             primitive_type=primitive_type or None,
             cwe=cwe or None,
             file_path=file_path or None,

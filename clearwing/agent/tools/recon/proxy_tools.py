@@ -30,6 +30,9 @@ class _ExactCaseHTTPMixin:
     proxy tool must preserve the spelling supplied by the caller on the wire.
     """
 
+    # Set by urllib's AbstractHTTPHandler.__init__; typeshed omits it as private.
+    _debuglevel: int | None
+
     def do_open(self, http_class: Any, req: urllib.request.Request, **http_conn_args: Any) -> Any:
         host = req.host
         if not host:
@@ -41,12 +44,14 @@ class _ExactCaseHTTPMixin:
         headers.update({name: value for name, value in req.headers.items() if name not in headers})
         headers["Connection"] = "close"
 
-        if req._tunnel_host:
+        # Request.__init__ always sets this private attribute; typeshed omits it.
+        tunnel_host: str | None = getattr(req, "_tunnel_host", None)
+        if tunnel_host:
             tunnel_headers = {}
             proxy_auth = "Proxy-Authorization"
             if proxy_auth in headers:
                 tunnel_headers[proxy_auth] = headers.pop(proxy_auth)
-            connection.set_tunnel(req._tunnel_host, headers=tunnel_headers)
+            connection.set_tunnel(tunnel_host, headers=tunnel_headers)
 
         try:
             try:
