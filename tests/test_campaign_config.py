@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import tempfile
-from pathlib import Path
 
 import pytest
 
 from clearwing.sourcehunt.campaign_config import (
     CampaignConfig,
     CampaignTargetConfig,
-    OSSFuzzCorpusConfig,
     load_campaign_config,
     validate_campaign_config,
 )

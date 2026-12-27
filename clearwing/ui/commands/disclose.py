@@ -14,8 +14,6 @@ Subcommands:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
 from rich.table import Table
 
 from clearwing.core.event_payloads import DisclosureUpdatePayload

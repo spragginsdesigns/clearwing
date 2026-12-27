@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import tempfile
 import time
 from pathlib import Path
@@ -274,6 +273,7 @@ class TestCLIRegistration:
 
     def test_run_subcommand(self):
         import argparse
+
         from clearwing.ui.commands import campaign
 
         parser = argparse.ArgumentParser()
@@ -285,6 +285,7 @@ class TestCLIRegistration:
 
     def test_status_subcommand(self):
         import argparse
+
         from clearwing.ui.commands import campaign
 
         parser = argparse.ArgumentParser()
@@ -295,6 +296,7 @@ class TestCLIRegistration:
 
     def test_resume_subcommand(self):
         import argparse
+
         from clearwing.ui.commands import campaign
 
         parser = argparse.ArgumentParser()
@@ -305,6 +307,7 @@ class TestCLIRegistration:
 
     def test_dry_run_flag(self):
         import argparse
+
         from clearwing.ui.commands import campaign
 
         parser = argparse.ArgumentParser()

@@ -8,8 +8,6 @@ Covers:
 
 from __future__ import annotations
 
-import json
-import sqlite3
 import tempfile
 import time
 from pathlib import Path
@@ -411,6 +409,7 @@ class TestCLIRegistration:
 
     def test_add_parser(self):
         import argparse
+
         from clearwing.ui.commands import disclose
 
         parser = argparse.ArgumentParser()
@@ -421,6 +420,7 @@ class TestCLIRegistration:
 
     def test_validate_subcommand(self):
         import argparse
+
         from clearwing.ui.commands import disclose
 
         parser = argparse.ArgumentParser()
@@ -433,6 +433,7 @@ class TestCLIRegistration:
 
     def test_timeline_subcommand(self):
         import argparse
+
         from clearwing.ui.commands import disclose
 
         parser = argparse.ArgumentParser()

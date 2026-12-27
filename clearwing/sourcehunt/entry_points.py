@@ -9,9 +9,8 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from typing import Any
 
-from .callgraph import CallGraph, FunctionInfo
+from .callgraph import CallGraph
 from .pool import _file_rank
 from .state import FileTarget
 

@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .disclosure import DisclosureGenerator
-from .disclosure_db import DisclosureDB, _DAY
+from .disclosure_db import _DAY, DisclosureDB
 from .state import DisclosureState
 
 logger = logging.getLogger(__name__)

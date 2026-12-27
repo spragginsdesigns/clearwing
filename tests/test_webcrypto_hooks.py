@@ -211,7 +211,8 @@ class TestJSPayload:
 
 class TestInstallOnBlankPage:
     def test_succeeds_with_init_script(self, monkeypatch):
-        from unittest.mock import MagicMock, patch
+        from unittest.mock import MagicMock
+
         from clearwing.agent.tools.recon import browser_tools
 
         mock_page = MagicMock()

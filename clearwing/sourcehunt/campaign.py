@@ -14,7 +14,7 @@ import os
 import tempfile
 import time
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -240,7 +240,7 @@ class CampaignRunner:
         completed_count = 0
         for coro in asyncio.as_completed(list(tasks.keys())):
             try:
-                result = await coro
+                await coro
                 target = tasks[
                     [t for t in tasks if t.done() and not t.cancelled()][
                         -1

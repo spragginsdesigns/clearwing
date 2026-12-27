@@ -6,13 +6,10 @@ Runs the sourcehunt pipeline under different configurations for the same
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
 import subprocess
-import tempfile
-import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -120,8 +117,6 @@ class PreprocessingEval:
 
     async def arun(self) -> EvalResult:
         """Run evaluation across all configs."""
-        start_time = time.monotonic()
-
         result = EvalResult(
             project=self._project,
             commit=self._commit,

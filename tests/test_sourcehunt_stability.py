@@ -12,14 +12,11 @@ Critical assertions:
 
 from __future__ import annotations
 
-import json
-from dataclasses import replace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from clearwing.sourcehunt.stability import (
-    RACE_CWES,
     StabilityConfig,
     StabilityVerifier,
     apply_stability_result,
