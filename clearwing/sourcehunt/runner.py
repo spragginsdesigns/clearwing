@@ -2831,14 +2831,7 @@ class SourceHuntRunner:
             if self._spend_ledger is not None:
                 self._finalize_spend_ledger("failed")
             self._finalize_instrumentation("failed")
-            if self._sandbox_manager is not None:
-                try:
-                    self._sandbox_manager.cleanup(remove_image=False)
-                except Exception:
-                    logger.debug("HunterSandbox cleanup failed", exc_info=True)
-            if self._preprocessor is not None:
-                self._preprocessor.cleanup()
-                self._preprocessor = None
+            self.release_sandbox()
 
     @property
     def session_id(self) -> str:
@@ -4311,6 +4304,41 @@ class SourceHuntRunner:
             target["priority"] = target.get("priority") or (
                 target["surface"] * 0.5 + target["influence"] * 0.2 + target["reachability"] * 0.3
             )
+
+    def prepare_sandbox(self) -> HunterSandbox:
+        """Prepare the hunt's sandbox for a command that does not call run().
+
+        Raises if the repository or the sandbox is unavailable. After a
+        successful call, the caller must call release_sandbox().
+        """
+        try:
+            # The file list tells the sandbox which languages it has to build.
+            self._preprocessor = Preprocessor(
+                repo_url=self.repo_url,
+                branch=self.branch,
+                local_path=self.local_path,
+                tag_files=False,
+                respect_gitignore=self._respect_gitignore,
+            )
+            source = self._preprocessor.run()
+            self._ensure_sandbox_factory(source.repo_path, source.file_targets)
+            if self._sandbox_manager is None:
+                raise RuntimeError(f"{self.depth} depth does not use a sandbox")
+            return self._sandbox_manager
+        except BaseException:  # includes Ctrl-C while the image builds
+            self.release_sandbox()
+            raise
+
+    def release_sandbox(self) -> None:
+        """Stop the sandbox's containers and delete the cloned repository, if any."""
+        if self._sandbox_manager is not None:
+            try:
+                self._sandbox_manager.cleanup(remove_image=False)
+            except Exception:
+                logger.debug("HunterSandbox cleanup failed", exc_info=True)
+        if self._preprocessor is not None:
+            self._preprocessor.cleanup()
+            self._preprocessor = None
 
     def _ensure_sandbox_factory(self, repo_path: str, files: list[FileTarget]) -> None:
         if self.depth == "quick":
