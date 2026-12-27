@@ -81,7 +81,7 @@ Two root modules (`clearwing/__init__.py` and `clearwing/capabilities.py`, `120`
 ### Bootstrapping and CLI dispatch
 
 - **Console entrypoint (`pyproject.toml`):** `clearwing = "clearwing:main"` calls `clearwing/__init__.py::main()`, which runs `ObservabilityIntegration.bootstrap_from_env()`, instantiates `clearwing.ui.cli.CLI()`, calls `cli.run()`, and disconnects observability on exit. The root script `clearwing.py` invokes `CLI().run()` directly without bootstrapping observability.
-- **Dispatcher (`clearwing/ui/cli.py`):** Lazily instantiates `Config` and `CoreEngine`, builds an `argparse` parser by iterating `ALL_COMMANDS` in `clearwing/ui/commands/__init__.py` (25 modules), and routes each invocation (including aliases `init` -> `setup` and `preload-images` -> `prestage`) to `cmd_module.handle(self, parsed_args)`.
+- **Dispatcher (`clearwing/ui/cli.py`):** Lazily instantiates `Config` and `CoreEngine`, builds an `argparse` parser by iterating `ALL_COMMANDS` in `clearwing/ui/commands/__init__.py` (25 modules), and routes each invocation (including the alias `init` -> `setup`; `prestage.py` also declares `preload-images`, but argparse never registers it) to `cmd_module.handle(self, parsed_args)`.
 - **Live activity & machine IPC:** `clearwing/ui/llm_activity.py` renders a 4 Hz Rich `Live` panel tracking token counts, USD spend, stage progress, and recent tool calls. `clearwing/ui/machine.py` (`MachineChannel`) implements a v1 newline-delimited JSON protocol over an inherited file descriptor (`--machine-fd` on `sourcehunt`, `operate`, `tool catalog`, and `tool call`).
 
 ### Terminal and Web UIs
@@ -209,7 +209,7 @@ One `Finding` dataclass spans network pentests, static analysis, crypto assessme
 ### Policy-gated remediation (`clearwing/remediation/`)
 
 - **Host-owned controls (`policy.py`):** Fail-closed `RemediationPolicy` validates severity, verification, evidence floor, target-file confinement, forbidden paths (`.git/**`, `.github/workflows/**`, etc.), line limits, and a host kill switch (`CLEARWING_REMEDIATION_DISABLED` or `<repo>/.clearwing-remediation-off`) checked before generation, after diff parsing, and immediately before apply.
-- **Transactional apply & rollback (`workflow.py`, `transaction.py`, `store.py`):** Supports `report-only` and `apply` modes. Pre-apply bytes and file modes are encrypted in `ArtifactStore` (`remediation.db` tracks resume state), applied via `git apply --check` + `git apply`, and rolled back automatically if validation fails (verifying `after_sha256` before restoring `before_sha256`).
+- **Transactional apply & rollback (`workflow.py`, `transaction.py`, `store.py`):** Supports `report-only` and `apply` modes. Pre-apply bytes are encrypted in `ArtifactStore` (`remediation.db` tracks resume state), applied via `git apply --check` + `git apply`, and rolled back automatically if validation fails (verifying `after_sha256` before restoring `before_sha256`).
 - **Validation (`dynamic.py`, `panel.py`):** Runs optional sandboxed PoC replay (`SandboxPatchValidator`) and a concurrent 3-persona LLM panel (`security_architect`, `penetration_tester`, `regression_reviewer`) across 4 weighted gates (`root_cause` 0.35, `bypass_resistance` 0.30, `regression_safety` 0.20, `minimality` 0.15; default pass threshold `0.80`).
 
 ### Reporting (`clearwing/reporting/`)
@@ -249,7 +249,7 @@ Registered in `clearwing/ui/commands/__init__.py`:
 | `webui` | default `127.0.0.1:8899` | Launches FastAPI + WebSocket single-page web console |
 | `mcp` | stdio | Starts JSON-RPC 2.0 MCP server exposing Clearwing tools to external clients |
 | `tool` | `catalog`, `call` | Lists tool JSON schemas or invokes any registered tool directly |
-| `prestage` | `preload-images` | Digest-pins sandbox base images and exports/imports air-gapped bundles |
+| `prestage` | none registered | Digest-pins sandbox base images and exports/imports air-gapped bundles |
 | `models` | `--list-providers`, `--task` | Previews vendor-neutral model role resolution, failover, and inference validation |
 | `config` | `--set`, `--show-provider` | Inspects or updates YAML config and resolved LLM endpoint |
 | `bench` | `ossfuzz`, `compare` | Runs OSS-Fuzz 5-tier crash severity benchmark and diffs JSON results |
