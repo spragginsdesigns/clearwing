@@ -285,8 +285,10 @@ def run_witness(
     binary = plan.program_build[-1]
     # Control: the same program on an empty input. If it reports the write
     # anyway, the stored input is not what causes it. The control's file name
-    # is longer than the input's, in case main uses argv[1] itself as the data.
-    control_path = f"{input_path}-empty-control"
+    # has the same length as the input's, in case main uses argv[1] itself as
+    # the data: a name of another length could miss a bug that only a certain
+    # length triggers, and the file's content would wrongly get the credit.
+    control_path = input_path.replace("clearwing-witness-", "clearwing-control-")
     runner.write_file(control_path, b"")
     control = _replay(
         store,
