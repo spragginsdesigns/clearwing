@@ -1127,20 +1127,20 @@ footer.colophon {
         <div>
           <h1>Clearwing Architecture &amp; Onboarding Guide</h1>
           <p class="masthead-sub">
-            Interactive reference to Clearwing&rsquo;s dual-engine security platform: a live 127-tool ReAct
+            Interactive reference to Clearwing&rsquo;s dual-engine security platform: a live 134-tool ReAct
             pentest agent paired with legacy and proof-carrying SourceHunt engines over one Rust
             <code>genai-pyo3</code> runtime, sandbox isolation boundary, and 10-rung evidence model.
           </p>
         </div>
       </div>
       <div class="vitals-bar" aria-label="Verified repository vitals">
-        <span class="vital-item"><strong>353</strong> Python modules</span>
-        <span class="vital-item"><strong>102,321</strong> lines</span>
+        <span class="vital-item"><strong>363</strong> Python modules</span>
+        <span class="vital-item"><strong>106,984</strong> lines</span>
         <span class="vital-item"><strong>22</strong> packages</span>
-        <span class="vital-item"><strong>154</strong> tools</span>
+        <span class="vital-item"><strong>161</strong> tools</span>
         <span class="vital-item"><strong>25</strong> CLI commands</span>
-        <span class="vital-item"><strong>205</strong> test suites (69,023 lines)</span>
-        <span class="vital-item">commit <strong>3363070</strong></span>
+        <span class="vital-item"><strong>220</strong> test suites (75,593 lines)</span>
+        <span class="vital-item">commit <strong>1197e63</strong></span>
       </div>
     </div>
   </header>
@@ -1151,7 +1151,7 @@ footer.colophon {
         <button type="button" role="tab" id="tab-overview" aria-selected="true" focusgroupstart>Overview</button>
         <button type="button" role="tab" id="tab-boot" aria-selected="false" tabindex="-1">Boot &amp; UI <span class="tab-count">4</span></button>
         <button type="button" role="tab" id="tab-agent" aria-selected="false" tabindex="-1">Agent &amp; LLM <span class="tab-count">15</span></button>
-        <button type="button" role="tab" id="tab-tools" aria-selected="false" tabindex="-1">Tools <span class="tab-count">154</span></button>
+        <button type="button" role="tab" id="tab-tools" aria-selected="false" tabindex="-1">Tools <span class="tab-count">161</span></button>
         <button type="button" role="tab" id="tab-hunt" aria-selected="false" tabindex="-1">SourceHunt &amp; Proof</button>
         <button type="button" role="tab" id="tab-atlas" aria-selected="false" tabindex="-1">Packages <span class="tab-count">22</span></button>
         <button type="button" role="tab" id="tab-cli" aria-selected="false" tabindex="-1">CLI &amp; Runbook <span class="tab-count">25</span></button>
@@ -1162,7 +1162,7 @@ footer.colophon {
         <a class="anchor-pill" href="#panel-overview">Overview</a>
         <a class="anchor-pill" href="#panel-boot">Boot &amp; UI</a>
         <a class="anchor-pill" href="#panel-agent">Agent &amp; LLM</a>
-        <a class="anchor-pill" href="#panel-tools">154 Tools</a>
+        <a class="anchor-pill" href="#panel-tools">161 Tools</a>
         <a class="anchor-pill" href="#panel-hunt">SourceHunt &amp; Proof</a>
         <a class="anchor-pill" href="#panel-atlas">22 Packages</a>
         <a class="anchor-pill" href="#panel-cli">25 CLI &amp; Runbook</a>
@@ -1202,7 +1202,7 @@ footer.colophon {
 
         <figure class="diagram-frame">
           <div class="diagram-scroll">
-<svg viewBox="0 0 820 264" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Clearwing four-surface, four-engine, shared-substrate topology">
+<svg viewBox="0 0 820 264" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Clearwing topology: the CLI reaches four engines; TUI, Web UI and MCP reach the ReAct agent and its tools; one shared substrate">
   <defs>
     <marker id="arr-p" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#A855F7"/>
@@ -1232,15 +1232,17 @@ footer.colophon {
 
     <rect x="642" y="12" width="168" height="46" rx="8" fill="#161224" stroke="#362B57"/>
     <text x="656" y="31" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#F5F3FF">Stdio MCP Server</text>
-    <text x="656" y="47" font-family="JetBrains Mono, monospace" font-size="9.2" fill="#C084FC">mcp/server.py (124)</text>
+    <text x="656" y="47" font-family="JetBrains Mono, monospace" font-size="9.2" fill="#C084FC">mcp/server.py (131)</text>
   </g>
 
   <g stroke="#A855F7" stroke-width="1.25" fill="none">
-    <path d="M 179 58 L 179 88" marker-end="url(#arr-p)"/>
-    <path d="M 357 58 L 357 74 L 214 74 L 214 88" marker-end="url(#arr-p)"/>
-    <path d="M 179 74 L 368 74 L 368 88" marker-end="url(#arr-p)"/>
-    <path d="M 540 58 L 540 88" marker-end="url(#arr-p)"/>
-    <path d="M 726 58 L 726 88" marker-end="url(#arr-p)"/>
+    <path d="M 140 58 L 140 88" marker-end="url(#arr-p)"/>
+    <path d="M 196 58 L 196 78 L 400 78 L 400 88" marker-end="url(#arr-p)"/>
+    <path d="M 400 78 L 580 78 L 580 88" marker-end="url(#arr-p)"/>
+    <path d="M 580 78 L 770 78 L 770 88" marker-end="url(#arr-p)"/>
+    <path d="M 330 58 L 330 67 L 236 67 L 236 88" marker-end="url(#arr-p)"/>
+    <path d="M 510 58 L 510 67 L 330 67"/>
+    <path d="M 700 58 L 700 67 L 510 67"/>
   </g>
 
   <!-- Engines -->
@@ -1248,7 +1250,7 @@ footer.colophon {
     <rect x="96" y="92" width="170" height="62" rx="8" fill="#17112B" stroke="#A855F7" stroke-width="1.35"/>
     <text x="110" y="113" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#FFFFFF">ReAct Pentest Agent</text>
     <text x="110" y="129" font-family="JetBrains Mono, monospace" font-size="9" fill="#E9D5FF">NativeAgentGraph</text>
-    <text x="110" y="144" font-family="Inter, sans-serif" font-size="9.5" fill="#CBC2E6">Operator + 127 live tools</text>
+    <text x="110" y="144" font-family="Inter, sans-serif" font-size="9.5" fill="#CBC2E6">Operator + 134 live tools</text>
 
     <rect x="280" y="92" width="174" height="62" rx="8" fill="#17112B" stroke="#A855F7" stroke-width="1.35"/>
     <text x="294" y="113" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#FFFFFF">Legacy SourceHunt</text>
@@ -1290,14 +1292,16 @@ footer.colophon {
 
     <rect x="636" y="196" width="162" height="48" rx="6" fill="#161224" stroke="#261F3D"/>
     <text x="646" y="215" font-family="JetBrains Mono, monospace" font-size="9.2" font-weight="600" fill="#E9D5FF">core/ &amp; observability/</text>
-    <text x="646" y="232" font-family="Inter, sans-serif" font-size="9" fill="#9E92C2">22-event bus, OTel, CostTracker</text>
+    <text x="646" y="232" font-family="Inter, sans-serif" font-size="9" fill="#9E92C2">23-event bus, OTel, CostTracker</text>
   </g>
 </svg>
 </div>
           <figcaption class="diagram-caption">
-            <strong>System Topology.</strong> Four user/automation surfaces dispatch into four domain engines over one
-            shared LLM, sandbox, safety, and <code>Finding</code> substrate. <code>sourcehunt/</code> (42%),
-            <code>agent/</code> (17%), and <code>ui/</code> (11%) account for 70% of the repository.
+            <strong>System Topology.</strong> The CLI reaches all four engines. The TUI and Web UI drive the
+            ReAct agent (the Web UI also serves read-only ASM and proof views and the disclosure queue); the MCP server
+            calls that agent&rsquo;s registry tools directly, with no agent loop. All share one LLM, sandbox, safety, and
+            <code>Finding</code> substrate. <code>sourcehunt/</code> (42%),
+            <code>agent/</code> (18%), and <code>ui/</code> (10%) account for 70% of the repository.
           </figcaption>
         </figure>
 
@@ -1306,7 +1310,7 @@ footer.colophon {
           <li data-filter-row>
             <span class="step-idx">01</span>
             <span class="step-path">clearwing/ui/cli.py</span>
-            <span class="step-why">Lazy <code>Config</code> and <code>CoreEngine</code> boot, <code>ALL_COMMANDS</code> registration across 25 subcommands, and <code>--machine-fd</code> NDJSON IPC.</span>
+            <span class="step-why">Lazy <code>Config</code> and <code>CoreEngine</code> boot, <code>ALL_COMMANDS</code> registration across 25 subcommands; <code>--machine-fd</code> IPC is in <code>ui/machine.py</code>.</span>
           </li>
           <li data-filter-row>
             <span class="step-idx">02</span>
@@ -1316,7 +1320,7 @@ footer.colophon {
           <li data-filter-row>
             <span class="step-idx">03</span>
             <span class="step-path">clearwing/llm/native.py</span>
-            <span class="step-why">Rust <code>genai-pyo3</code> streaming client, unbilled-only retries, HTTP/SSE gateway fallback, and pre-call <code>SpendLedger</code> USD budget reservation.</span>
+            <span class="step-why">Rust <code>genai-pyo3</code> streaming client, unbilled-only retries, HTTP/SSE gateway fallback, and pre-call <code>SpendLedger</code> USD budget reservation (SourceHunt runs only).</span>
           </li>
           <li data-filter-row>
             <span class="step-idx">04</span>
@@ -1343,7 +1347,7 @@ footer.colophon {
         </div>
         <p class="section-lead">
           Every invocation enters <code>clearwing/__init__.py::main()</code>, bootstraps OpenTelemetry from env
-          vars, runs <code>CLI().run()</code>, and streams typed telemetry over a 22-event singleton
+          vars, runs <code>CLI().run()</code>, and streams typed telemetry over a 23-event singleton
           <code>EventBus</code> so broken UI subscribers never abort an active assessment.
         </p>
 
@@ -1357,7 +1361,7 @@ footer.colophon {
             <div class="details-body">
               <p><code>pyproject.toml</code> wires <code>clearwing = "clearwing:main"</code> (running root <code>clearwing.py</code> directly skips OTel bootstrap). <code>CLI</code> keeps <code>Config</code> and <code>CoreEngine</code> lazy so <code>doctor</code>, <code>models</code>, and <code>config</code> run instantaneously.</p>
               <ul>
-                <li><strong>25 Command Modules (<code>ui/commands/</code>):</strong> Registered in <code>ALL_COMMANDS</code> plus aliases <code>init</code> (&rarr; <code>setup</code>) and <code>preload-images</code> (&rarr; <code>prestage</code>).</li>
+                <li><strong>25 Command Modules (<code>ui/commands/</code>):</strong> Registered in <code>ALL_COMMANDS</code> plus the aliases <code>init</code> (&rarr; <code>setup</code>) and <code>preload-images</code> (&rarr; <code>prestage</code>).</li>
                 <li><strong>Machine Mode (<code>ui/machine.py</code>):</strong> Hidden <code>--machine-fd &lt;int&gt;</code> on <code>sourcehunt</code>, <code>operate</code>, <code>tool catalog</code>, and <code>tool call</code> emits v1 newline-delimited JSON envelopes over an inherited file descriptor while keeping human stdout/stderr clean.</li>
                 <li><strong>Capability Probing (<code>capabilities.py</code>):</strong> Import-time detection of 6 optional subsystems (<code>guardrails</code>, <code>memory</code>, <code>telemetry</code>, <code>events</code>, <code>audit</code>, <code>knowledge</code>).</li>
               </ul>
@@ -1367,14 +1371,14 @@ footer.colophon {
           <details class="module-row" open>
             <summary>
               <span class="row-tag">Core</span>
-              <span class="row-title">Config Precedence, 22-Event Bus &amp; 20 Built-in Playbooks</span>
+              <span class="row-title">Config Precedence, 23-Event Bus &amp; 21 Built-in Playbooks</span>
               <span class="row-where">core/config.py · core/events.py · core/skills/loader.py</span>
             </summary>
             <div class="details-body">
               <ul>
                 <li><strong>Configuration Merge Order:</strong> Built-in <code>DEFAULT_CONFIG</code> &rarr; <code>$CLEARWING_HOME/config.yaml</code> &rarr; <code>~/.clearwing/config.yaml</code> (preserving personal credentials when <code>CLEARWING_HOME</code> overrides session storage) &rarr; explicit file path.</li>
-                <li><strong>Thread-Safe EventBus:</strong> 22 <code>EventType</code> values with 8 frozen typed payloads (<code>event_payloads.py</code>), subscriber exception isolation, and bounded 1,000-event replay buffer.</li>
-                <li><strong>Markdown Playbooks:</strong> <code>SkillLoader</code> loads 13 vulnerability guides (SQLi, XSS, SSRF, SSTI, XXE, IDOR, JWT, GraphQL, prototype pollution, race conditions, deserialization, traversal, command injection) and 7 crypto guides (SRP, 2SKD, KDF, JWE/vault, timing, WebCrypto, recovery) plus <code>~/.clearwing/skills/custom</code>.</li>
+                <li><strong>Thread-Safe EventBus:</strong> 23 <code>EventType</code> values with 9 frozen typed payloads (<code>event_payloads.py</code>) and subscriber exception isolation.</li>
+                <li><strong>Markdown Playbooks:</strong> <code>SkillLoader</code> loads 14 files under <code>vulnerabilities/</code> (SQLi, XSS, SSRF, XXE, IDOR, API testing, command injection, auth bypass, file upload, CVE research, Linux/Windows privesc, plus the IronRainDemo and TacticalEdge mission plans) and 7 crypto guides (SRP, KDF, key hierarchy, AEAD misuse, padding oracle, timing, TLS) plus <code>~/.clearwing/skills/custom</code>.</li>
               </ul>
             </div>
           </details>
@@ -1388,7 +1392,7 @@ footer.colophon {
             <div class="details-body">
               <ul>
                 <li><strong>Rich Live Panel (<code>ui/llm_activity.py</code>):</strong> Pins a 4 Hz bottom dashboard showing active model calls, input/output/cached tokens, running USD cost, budget bar, stage progress, and recent shell/file operations.</li>
-                <li><strong>Textual TUI (<code>ui/tui/app.py</code>):</strong> Full terminal workspace with <code>ActivityFeed</code>, <code>ProgressPanel</code>, live <code>StatusBar</code> (running token &amp; USD totals fixed in <code>5837bbc</code>), <code>InputBar</code>, and 5-regex <code>StreamingParser</code> CTF flag capture.</li>
+                <li><strong>Textual TUI (<code>ui/tui/app.py</code>):</strong> Full terminal workspace with <code>ActivityFeed</code>, <code>ProgressPanel</code>, live <code>StatusBar</code> (running token &amp; USD totals fixed in <code>5837bbc</code>), <code>InputBar</code>; flag capture comes from the runtime&rsquo;s <code>detect_flags</code> (the 5-regex <code>StreamingParser</code> is unused).</li>
               </ul>
             </div>
           </details>
@@ -1401,9 +1405,9 @@ footer.colophon {
             </summary>
             <div class="details-body">
               <ul>
-                <li><strong>FastAPI Web UI (<code>ui/web/app.py</code>):</strong> Serves a dark SPA plus REST and <code>WS /ws/agent</code>. All data routes require <code>CLEARWING_WEB_API_KEY</code> (<code>X-API-Key</code> or Bearer), and browsers authenticate on the first WebSocket frame (<code>c3f7e51</code>).</li>
+                <li><strong>FastAPI Web UI (<code>ui/web/app.py</code>):</strong> Serves a dark SPA plus REST and <code>WS /ws/agent</code>. Session, operate, disclosure, ASM and proof routes require <code>CLEARWING_WEB_API_KEY</code> (<code>X-API-Key</code> header); health and metrics routes are public, and browsers authenticate on the first WebSocket frame (<code>c3f7e51</code>).</li>
                 <li><strong>Visual Proof Explorer (<code>12af781</code>):</strong> Inspect obligation DAGs, context packets, solver judgments, and candidate diffs via <code>clearwing visualize --proof &lt;dir&gt;</code> or the Web UI Proof Explorer tab (<code>/api/proof/sessions</code>) under a hash-pinned CSP.</li>
-                <li><strong>MCP Server &amp; Client (<code>mcp/</code>):</strong> Exposes up to 124 tools over JSON-RPC 2.0 stdio (denying <code>create_custom_tool</code>, <code>connect_mcp_server</code>, and <code>kali_cleanup</code>) and connects outbound MCP servers confined to <code>~/.clearwing/mcp_servers</code>.</li>
+                <li><strong>MCP Server &amp; Client (<code>mcp/</code>):</strong> Exposes up to 131 tools over JSON-RPC 2.0 stdio (denying <code>create_custom_tool</code>, <code>connect_mcp_server</code>, and <code>kali_cleanup</code>); the <code>connect_mcp_server</code> tool (<code>agent/tools/ops/mcp_tools.py</code>) confines outbound servers to <code>~/.clearwing/mcp_servers</code>.</li>
               </ul>
             </div>
           </details>
@@ -1422,8 +1426,8 @@ footer.colophon {
         </div>
         <p class="section-lead">
           Clearwing replaced LangGraph with a custom async ReAct runtime (<code>NativeAgentGraph</code>) built
-          directly over Rust <code>genai-pyo3</code>, combining prompt-cache stability, pre-call USD reservation,
-          isolated single-call human approvals, and adaptive mid-run frontier escalation.
+          directly over Rust <code>genai-pyo3</code>, combining prompt-cache stability, per-call cost tracking,
+          isolated single-call human approvals, and opt-in adaptive frontier escalation.
         </p>
 
         <figure class="diagram-frame">
@@ -1444,15 +1448,15 @@ footer.colophon {
 
   <rect x="220" y="12" width="182" height="58" rx="8" fill="#161224" stroke="#362B57"/>
   <text x="232" y="32" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="#F5F3FF">2. Adaptive Router</text>
-  <text x="232" y="47" font-family="Inter, sans-serif" font-size="9.2" fill="#9E92C2">Circuit breaker + 1-turn frontier</text>
+  <text x="232" y="47" font-family="Inter, sans-serif" font-size="9.2" fill="#9E92C2">Opt-in: breaker + 1-turn frontier</text>
   <text x="232" y="61" font-family="JetBrains Mono, monospace" font-size="8.6" fill="#C084FC">providers/router.py</text>
 
   <line x1="402" y1="41" x2="430" y2="41" stroke="#A855F7" stroke-width="1.3" marker-end="url(#arr-a)"/>
 
   <rect x="434" y="12" width="184" height="58" rx="8" fill="#17112B" stroke="#A855F7" stroke-width="1.3"/>
   <text x="446" y="32" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF">3. Rust genai-pyo3</text>
-  <text x="446" y="47" font-family="Inter, sans-serif" font-size="9.2" fill="#CBC2E6">SpendLedger reserve + stream</text>
-  <text x="446" y="61" font-family="JetBrains Mono, monospace" font-size="8.6" fill="#E9D5FF">llm/native.py + budget.py</text>
+  <text x="446" y="47" font-family="Inter, sans-serif" font-size="9.2" fill="#CBC2E6">Stream + CostTracker</text>
+  <text x="446" y="61" font-family="JetBrains Mono, monospace" font-size="8.6" fill="#E9D5FF">llm/native.py + telemetry.py</text>
 
   <line x1="618" y1="41" x2="646" y2="41" stroke="#A855F7" stroke-width="1.3" marker-end="url(#arr-a)"/>
 
@@ -1466,7 +1470,7 @@ footer.colophon {
   <rect x="606" y="106" width="204" height="58" rx="8" fill="#1B1020" stroke="#FB7185"/>
   <text x="618" y="126" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="#FFE4E8">5. OutputGuardrail</text>
   <text x="618" y="141" font-family="Inter, sans-serif" font-size="9.2" fill="#E2BAC3">Hard-blocks critical/high cmds</text>
-  <text x="618" y="155" font-family="JetBrains Mono, monospace" font-size="8.6" fill="#FB7185">shlex rm-root + 20 patterns</text>
+  <text x="618" y="155" font-family="JetBrains Mono, monospace" font-size="8.6" fill="#FB7185">shlex rm-root + 40 patterns</text>
 
   <line x1="606" y1="135" x2="578" y2="135" stroke="#A855F7" stroke-width="1.3" marker-end="url(#arr-a)"/>
 
@@ -1479,7 +1483,7 @@ footer.colophon {
 
   <rect x="196" y="106" width="164" height="58" rx="8" fill="#161224" stroke="#362B57"/>
   <text x="208" y="126" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="#F5F3FF">7. Tool Execution</text>
-  <text x="208" y="141" font-family="Inter, sans-serif" font-size="9.2" fill="#9E92C2">24k convo clip + full disk log</text>
+  <text x="208" y="141" font-family="Inter, sans-serif" font-size="9.2" fill="#9E92C2">24k clip + 2,000-char audit</text>
   <text x="208" y="155" font-family="JetBrains Mono, monospace" font-size="8.6" fill="#C084FC">InputGuardrail scan</text>
 
   <line x1="196" y1="135" x2="168" y2="135" stroke="#A855F7" stroke-width="1.3" marker-end="url(#arr-a)"/>
@@ -1494,8 +1498,8 @@ footer.colophon {
 </div>
           <figcaption class="diagram-caption">
             <strong>Single-Turn Lifecycle.</strong> Static system prompts preserve provider prefix caches while
-            dynamic scan state rides at the message tail. Every tool call passes <code>OutputGuardrail</code>,
-            individual <code>interrupt()</code> approval, and post-execution <code>InputGuardrail</code> screening.
+            dynamic scan state rides at the message tail. <code>kali_execute</code> passes <code>OutputGuardrail</code>,
+            the 35 gated tools pause on <code>interrupt()</code>, and scan-tool output gets an <code>InputGuardrail</code> warning scan.
           </figcaption>
         </figure>
 
@@ -1538,8 +1542,8 @@ footer.colophon {
             <div class="details-body">
               <ul>
                 <li><strong>AsyncLLMClient (<code>llm/native.py</code>):</strong> Semaphore concurrency, selective retries (rate limits and provably unbilled transport failures only, never mid-stream drops), HTTP/1.1 + SSE gateway fallback, and reasoning-effort mapping.</li>
-                <li><strong>Hard USD Caps (<code>llm/budget.py</code>):</strong> <code>SpendLedger</code> reserves worst-case prompt + output USD cost in append-only <code>spend-ledger.jsonl</code> before dispatch, clamping <code>max_output_tokens</code> or raising <code>BudgetExceeded</code>.</li>
-                <li><strong>15 Providers, 6 Roles &amp; Adaptive Router (<code>3b1c309</code>):</strong> 5-tier config cascade (machine routing &gt; CLI &gt; env &gt; <code>config.yaml</code> &gt; Anthropic default), PKCE browser OAuth for Anthropic and OpenAI Codex, 6 vendor-neutral roles across 25 tasks, and <code>AdaptiveRoutingPolicy</code> + <code>CircuitBreaker</code> granting single-turn <code>frontier</code> escalation on repeated tool loops, error streaks, or cut-off replies.</li>
+                <li><strong>Hard USD Caps (<code>llm/budget.py</code>):</strong> <code>SpendLedger</code> (built only by SourceHunt&rsquo;s runner) reserves worst-case prompt + output USD cost in append-only <code>spend-ledger.jsonl</code> before dispatch, clamping <code>max_output_tokens</code> or raising <code>BudgetExceeded</code>.</li>
+                <li><strong>15 Providers, 6 Roles &amp; Adaptive Router (<code>3b1c309</code>):</strong> 5-tier config cascade (machine routing &gt; CLI &gt; env &gt; <code>config.yaml</code> &gt; Anthropic default), PKCE browser OAuth for Anthropic and OpenAI Codex, 6 vendor-neutral roles across 26 tasks, and <code>AdaptiveRoutingPolicy</code> + <code>CircuitBreaker</code> granting single-turn <code>frontier</code> escalation on repeated tool loops, error streaks, or cut-off replies.</li>
               </ul>
             </div>
           </details>
@@ -1547,14 +1551,14 @@ footer.colophon {
       </div>
     </section>
 
-    <!-- PANEL 4: 154 TOOLS -->
+    <!-- PANEL 4: 161 TOOLS -->
     <section id="panel-tools" role="tabpanel" aria-labelledby="tab-tools">
       <div class="panel-inner">
         <div class="section-head">
-          <h2>The 154-Tool Arsenal &amp; Domain Backends</h2>
+          <h2>The 161-Tool Arsenal &amp; Domain Backends</h2>
         </div>
         <p class="section-lead">
-          <code>clearwing/agent/tools/__init__.py</code> lazily registers <strong>127 built-in tools</strong>
+          <code>clearwing/agent/tools/__init__.py</code> lazily registers <strong>134 built-in tools</strong>
           across seven categories (35 gated by human approval). The eighth directory, <code>hunt/</code>,
           constructs <strong>27 sandboxed tools</strong> (24 unique names) exclusively for SourceHunt workers.
         </p>
@@ -1572,7 +1576,7 @@ footer.colophon {
               </tr>
             </thead>
             <tbody>
-              <tr data-filter-row data-tool-cat="recon"><th>recon/</th><td class="num" data-label="Modules">10</td><td class="num" data-label="Tools">46</td><td class="num" data-label="Approval-Gated">9</td><td class="desc-cell" data-label="Capabilities">Playwright browser (11), passive discovery (6), HTTP proxy (6), MITM proxy (5), WebCrypto hooks (5), auth recorder (4), JS bundle miner (3), session tester (3), confidential-compute fuzzer (2), SSH/Chisel pivot (1)</td></tr>
+              <tr data-filter-row data-tool-cat="recon"><th>recon/</th><td class="num" data-label="Modules">13</td><td class="num" data-label="Tools">53</td><td class="num" data-label="Approval-Gated">9</td><td class="desc-cell" data-label="Capabilities">Playwright browser (11), passive discovery (6), HTTP proxy (6), MITM proxy (5), WebCrypto hooks (5), auth recorder (3), JS bundle miner (3), session tester (3), JWT checks (3), confidential-compute fuzzer (2), SSH/Chisel pivot (2), GraphQL probes (2), replayable finding checks (2)</td></tr>
 <tr data-filter-row data-tool-cat="hunt"><th>hunt/</th><td class="num" data-label="Modules">9</td><td class="num" data-label="Tools">27</td><td class="num" data-label="Approval-Gated">0</td><td class="desc-cell" data-label="Capabilities">SourceHunt-only NativeToolSpec tools (24 unique names): shell/callgraph deep agent (7), discovery/Semgrep (5), ASan/fuzz analysis (4), potentials (4), bounded verification (3), reporting (2), pool query (1), exploit tools</td></tr>
 <tr data-filter-row data-tool-cat="crypto"><th>crypto/</th><td class="num" data-label="Modules">7</td><td class="num" data-label="Tools">26</td><td class="num" data-label="Approval-Gated">15</td><td class="desc-cell" data-label="Capabilities">SRP-6a handshake/fuzz/timing (4), 2SKD credential analysis (4), KDF benchmark/oracle (4), JWE/vault key hierarchy (4), Mycelium device pairing (4), 1Password recovery codes (3), statistical HTTP timing probes (3)</td></tr>
 <tr data-filter-row data-tool-cat="ops"><th>ops/</th><td class="num" data-label="Modules">5</td><td class="num" data-label="Tools">13</td><td class="num" data-label="Approval-Gated">3</td><td class="desc-cell" data-label="Capabilities">Isolated Kali container lifecycle (4), OOB HTTP callback listener (3), external MCP bridge (3), Docker-sandboxed dynamic tool creator (2), markdown skill loader (1)</td></tr>
@@ -1597,7 +1601,7 @@ footer.colophon {
             </ul>
           </aside>
           <div class="prose">
-            <p><strong>Scanning (<code>clearwing/scanning/</code>):</strong> Pairs Rust <code>libpnet-pyo3</code> raw SYN scanning and TTL/window OS fingerprinting with async TCP connect fallback, 9 protocol banner probes, local + live NVD REST v2.0 lookup, and 6 ICS/OT industrial protocols (Modbus, Siemens S7, DNP3, IEC 61850, EtherNet/IP CIP, Foxboro).</p>
+            <p><strong>Scanning (<code>clearwing/scanning/</code>):</strong> Pairs Rust <code>libpnet-pyo3</code> raw SYN scanning and TTL/window OS fingerprinting with an async TCP connect scan type, 9 protocol banner probes, local + live NVD REST v2.0 lookup, and 6 ICS/OT TCP ports (Modbus TCP, ISO-TSAP for Siemens S7 and IEC 61850 MMS, DNP3, EtherNet/IP CIP, BACnet/IP, Niagara Fox).</p>
             <p><strong>Exploitation (<code>clearwing/exploitation/</code>):</strong> Integrates Metasploit JSON-RPC 2.0, async SSH/SMB/HTTP/FTP/Telnet credential crackers, 90 built-in fuzzing payloads, HMAC-SHA256 payload watermarking, and <code>AuthorizationGate</code>-protected obfuscation and C2 beacons.</p>
             <p><strong>Attack Surface Management (<code>clearwing/asm/</code>):</strong> Passive-first external discovery (crt.sh CT logs, Wayback CDX, GitHub code search, DNS enumeration, HTTP probing, Playwright screenshots), SQLite delta tracking (<code>~/.clearwing/asm/assets.db</code>), CISA KEV + FIRST EPSS prioritization, and webhook/Slack alerts.</p>
             <p><strong>Static Analysis &amp; Crypto (<code>analysis/</code>, <code>crypto/</code>):</strong> 8-language static regex + Python AST taint scanning reused by SourceHunt preprocessors, alongside pure-Python RFC 2945/5054 SRP-6a, 1Password 2SKD key derivation, and Welch&rsquo;s t-test timing side-channel statistics.</p>
@@ -1616,7 +1620,7 @@ footer.colophon {
           </button>
         </div>
         <p class="section-lead">
-          Accounting for 42% of the codebase (43,371 lines across 90 modules), <code>clearwing/sourcehunt/</code>
+          Accounting for 42% of the codebase (44,980 lines across 95 modules), <code>clearwing/sourcehunt/</code>
           runs two distinct offline discovery engines inside network-disabled sanitizer sandboxes, feeding a
           host-gated remediation workflow and Yen&rsquo;s shortest-path attack-graph reasoner.
         </p>
@@ -1673,7 +1677,7 @@ footer.colophon {
 
   <rect x="8" y="104" width="804" height="40" rx="7" fill="#0B0913" stroke="#261F3D"/>
   <text x="22" y="121" font-family="JetBrains Mono, monospace" font-size="8.8" fill="#E9D5FF">Append-Only ProofStore:</text>
-  <text x="170" y="121" font-family="Inter, sans-serif" font-size="9.2" fill="#9E92C2">fsynced JSONL + SHA-256 artifacts + EvidencePolicy category-error prevention (317fd7d)</text>
+  <text x="170" y="121" font-family="Inter, sans-serif" font-size="9.2" fill="#9E92C2">fsynced JSONL + SHA-256 artifacts; CertificateCompiler&apos;s EvidencePolicy blocks category errors (317fd7d)</text>
   <text x="22" y="136" font-family="JetBrains Mono, monospace" font-size="8.8" fill="#C084FC">Proof Explorer UI:</text>
   <text x="170" y="136" font-family="Inter, sans-serif" font-size="9.2" fill="#9E92C2">clearwing visualize --proof &lt;session_dir&gt; or Web UI Proof Explorer tab (/api/proof/sessions)</text>
 </svg>
@@ -1699,7 +1703,7 @@ footer.colophon {
     <text x="18" y="30" font-family="JetBrains Mono, monospace" font-size="8.3" fill="#C084FC">STAGE 1</text>
     <text x="18" y="46" font-family="Inter, sans-serif" font-size="10.5" font-weight="600" fill="#F5F3FF">Preprocess</text>
     <text x="18" y="61" font-family="Inter, sans-serif" font-size="8.6" fill="#9E92C2">Tree-sitter CG</text>
-    <text x="18" y="74" font-family="Inter, sans-serif" font-size="8.6" fill="#9E92C2">Taint + Semgrep</text>
+    <text x="18" y="74" font-family="Inter, sans-serif" font-size="8.6" fill="#9E92C2">Taint, opt-in Semgrep</text>
   </g>
   <line x1="128" y1="49" x2="143" y2="49" stroke="#A855F7" stroke-width="1.25" marker-end="url(#arr-l)"/>
 
@@ -1752,7 +1756,9 @@ footer.colophon {
 </svg>
 </div>
           <figcaption class="diagram-caption">
-            <strong>Legacy 6-Stage Pipeline (<code>--flow legacy</code>, CLI default).</strong> Zero-LLM tree-sitter/taint
+            <strong>Legacy 6-Stage Pipeline (<code>--flow legacy</code>, CLI default).</strong> The six are the stage
+            names <code>runner.py</code> emits (preprocess, rank, hunt, verify, exploit, report); the sandbox build
+            between preprocess and rank emits none. Zero-LLM tree-sitter/taint
             preprocessing, 3-axis ranking, 70/25/5 Tier A/B/C hunting, adversarial 4-axis verification with host-observed
             crash clamping, stability replay, exploitation, and SHA-3-224 CVD disclosure.
           </figcaption>
@@ -1767,7 +1773,7 @@ footer.colophon {
             </summary>
             <div class="details-body">
               <ul>
-                <li><strong>Fail-Closed Extraction:</strong> C/C++ requires sandboxed Clang + <code>compile_commands.json</code> (blocking <code>-fplugin</code>, <code>@</code> response files, and wrappers) with a 20-key <code>CompletenessManifest</code> and 9 versioned proof plans in <code>ProofGraph</code>.</li>
+                <li><strong>Fail-Closed Extraction:</strong> C/C++ requires sandboxed Clang + <code>compile_commands.json</code> (blocking <code>-fplugin</code>, <code>@</code> response files, and wrappers) with a 20-key <code>CompletenessManifest</code> and 9 versioned proof plans in <code>ProofPlanRegistry</code> (<code>plans.py</code>).</li>
                 <li><strong>Syntax-Tree Guard Refutation (<code>3363070</code>):</strong> <code>guard_structure.py</code> (933L), <code>stores.py</code> (639L), and <code>c_types.py</code> (426L) verify from tree-sitter ASTs and C/C++ declared widths that a cited early-exit guard actually dominates every suspected operation without intervening mutation or signed-to-unsigned wraparound (such as <code>-1</code> passing <code>n &gt;= 0xFFFF</code>).</li>
                 <li><strong>Soundness &amp; Reuse:</strong> <code>CertificateCompiler</code> never accepts model prose for runtime predicates; <code>proof/reuse.py</code> carries sealed <code>FINDING</code> (and opt-in <code>--reuse-rejections</code>) certificates across reruns when tree bytes, parsers, models, and sandbox digests match byte for byte.</li>
               </ul>
@@ -1812,8 +1818,8 @@ footer.colophon {
             </summary>
             <div class="details-body">
               <ul>
-                <li><strong>Three Sandbox Backends:</strong> Docker default (<code>network_mode="none"</code>, <code>cap_drop=["ALL"]</code>, default-deny seccomp <code>aa6d24a</code>, fail-closed gVisor/Kata <code>669bb26</code>, verified air-gapped bundles <code>3246cea</code>), Unix/FD JSON-RPC 2.0 (<code>rpc_backend.py</code>), and short-lived Kubernetes pods (<code>kubernetes.py</code>).</li>
-                <li><strong>Guardrails &amp; Benchmarks:</strong> <code>InputGuardrail</code> decodes recursive base64/homographs across 50+ injection patterns; <code>OutputGuardrail</code> parses shell ASTs via <code>shlex</code> and hard-blocks critical/high risks. <code>eval/</code> drives paired legacy/proof campaigns and <code>clearwing eval sourcehunt-cutover</code> (<code>6fce853</code>).</li>
+                <li><strong>Three Sandbox Backends:</strong> Docker default (<code>network_mode="none"</code>, <code>cap_drop=["ALL"]</code>, default-deny seccomp <code>aa6d24a</code>, fail-closed gVisor (<code>runsc</code>) <code>669bb26</code>, verified air-gapped bundles <code>3246cea</code>), Unix/FD JSON-RPC 2.0 (<code>rpc_backend.py</code>), and short-lived Kubernetes pods (<code>kubernetes.py</code>).</li>
+                <li><strong>Guardrails &amp; Benchmarks:</strong> <code>InputGuardrail</code> decodes recursive base64/homographs across 60 injection patterns; <code>OutputGuardrail</code> matches 40 command patterns (<code>shlex</code> for recursive <code>rm</code> of root) and hard-blocks critical/high risks. <code>eval/</code> drives paired legacy/proof campaigns and <code>clearwing eval sourcehunt-cutover</code> (<code>6fce853</code>).</li>
               </ul>
             </div>
           </details>
@@ -1828,9 +1834,9 @@ footer.colophon {
           <h2>Complete 22-Package Atlas</h2>
         </div>
         <p class="section-lead">
-          Every package under <code>clearwing/</code> measured at commit <code>3363070</code> (plus root
-          <code>__init__.py</code> and <code>capabilities.py</code>, totaling <strong>353 files</strong> and
-          <strong>102,321 lines</strong>). Click column headers to sort by package name, file count, or lines.
+          Every package under <code>clearwing/</code> measured at commit <code>1197e63</code> (plus root
+          <code>__init__.py</code> and <code>capabilities.py</code>, totaling <strong>363 files</strong> and
+          <strong>106,984 lines</strong>). Click column headers to sort by package name, file count, or lines.
         </p>
 
         <div tabindex="0" role="region" aria-labelledby="atlas-caption" class="table-wrapper">
@@ -1847,28 +1853,28 @@ footer.colophon {
               </tr>
             </thead>
             <tbody id="atlas-tbody">
-              <tr data-filter-row data-pkg="sourcehunt" data-files="90" data-loc="43371"><th>sourcehunt/</th><td class="num" data-label="Files">90</td><td class="num" data-label="Lines">43,371</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:100%"></span></span></td><td class="path-cell" data-label="Start here">runner.py, proof/engine.py, proof/guard_structure.py</td><td class="desc-cell" data-label="Responsibility">6-stage legacy hunter, N-day, Ghidra RevEng, campaigns, recursive, proof-carrying engine + AST guard refutation</td></tr>
-<tr data-filter-row data-pkg="agent" data-files="72" data-loc="16906"><th>agent/</th><td class="num" data-label="Files">72</td><td class="num" data-label="Lines">16,906</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:39%"></span></span></td><td class="path-cell" data-label="Start here">runtime.py, operator.py, tools/__init__.py</td><td class="desc-cell" data-label="Responsibility">NativeAgentGraph ReAct runtime, OperatorAgent supervisor, 5 specialists, 154 registered tools</td></tr>
-<tr data-filter-row data-pkg="ui" data-files="47" data-loc="10922"><th>ui/</th><td class="num" data-label="Files">47</td><td class="num" data-label="Lines">10,922</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:25%"></span></span></td><td class="path-cell" data-label="Start here">cli.py, tui/app.py, web/app.py, proof_explorer.py</td><td class="desc-cell" data-label="Responsibility">25 CLI subcommands, Rich 4 Hz live panel, Textual TUI, API-key Web UI, visual Proof Explorer</td></tr>
-<tr data-filter-row data-pkg="providers" data-files="10" data-loc="4617"><th>providers/</th><td class="num" data-label="Files">10</td><td class="num" data-label="Lines">4,617</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:11%"></span></span></td><td class="path-cell" data-label="Start here">manager.py, router.py, roles.py, openai_oauth.py</td><td class="desc-cell" data-label="Responsibility">15 presets, 5-tier env cascade, 6 roles across 25 tasks, AdaptiveRoutingPolicy + CircuitBreaker, PKCE OAuth</td></tr>
-<tr data-filter-row data-pkg="sandbox" data-files="13" data-loc="4202"><th>sandbox/</th><td class="num" data-label="Files">13</td><td class="num" data-label="Lines">4,202</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:10%"></span></span></td><td class="path-cell" data-label="Start here">backend.py, container.py, seccomp_profiles.py</td><td class="desc-cell" data-label="Responsibility">Docker (default-deny seccomp, fail-closed gVisor, digest pinning), Unix/FD JSON-RPC, Kubernetes, offline bundles</td></tr>
+              <tr data-filter-row data-pkg="sourcehunt" data-files="95" data-loc="44980"><th>sourcehunt/</th><td class="num" data-label="Files">95</td><td class="num" data-label="Lines">44,980</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:100%"></span></span></td><td class="path-cell" data-label="Start here">runner.py, proof/engine.py, proof/guard_structure.py</td><td class="desc-cell" data-label="Responsibility">6-stage legacy hunter, N-day, Ghidra RevEng, campaigns, recursive, proof-carrying engine + AST guard refutation</td></tr>
+<tr data-filter-row data-pkg="agent" data-files="75" data-loc="18885"><th>agent/</th><td class="num" data-label="Files">75</td><td class="num" data-label="Lines">18,885</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:42%"></span></span></td><td class="path-cell" data-label="Start here">runtime.py, operator.py, tools/__init__.py</td><td class="desc-cell" data-label="Responsibility">NativeAgentGraph ReAct runtime, OperatorAgent supervisor, 5 specialists, 161 registered tools</td></tr>
+<tr data-filter-row data-pkg="ui" data-files="47" data-loc="11002"><th>ui/</th><td class="num" data-label="Files">47</td><td class="num" data-label="Lines">11,002</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:24%"></span></span></td><td class="path-cell" data-label="Start here">cli.py, tui/app.py, web/app.py, proof_explorer.py</td><td class="desc-cell" data-label="Responsibility">25 CLI subcommands, Rich 4 Hz live panel, Textual TUI, API-key Web UI, visual Proof Explorer</td></tr>
+<tr data-filter-row data-pkg="providers" data-files="10" data-loc="4618"><th>providers/</th><td class="num" data-label="Files">10</td><td class="num" data-label="Lines">4,618</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:10%"></span></span></td><td class="path-cell" data-label="Start here">manager.py, router.py, roles.py, openai_oauth.py</td><td class="desc-cell" data-label="Responsibility">15 presets, 5-tier env cascade, 6 roles across 26 tasks, AdaptiveRoutingPolicy + CircuitBreaker, PKCE OAuth</td></tr>
+<tr data-filter-row data-pkg="sandbox" data-files="13" data-loc="4200"><th>sandbox/</th><td class="num" data-label="Files">13</td><td class="num" data-label="Lines">4,200</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:9%"></span></span></td><td class="path-cell" data-label="Start here">backend.py, container.py, seccomp_profiles.py</td><td class="desc-cell" data-label="Responsibility">Docker (default-deny seccomp, fail-closed gVisor, digest pinning), Unix/FD JSON-RPC, Kubernetes, offline bundles</td></tr>
 <tr data-filter-row data-pkg="llm" data-files="6" data-loc="3385"><th>llm/</th><td class="num" data-label="Files">6</td><td class="num" data-label="Lines">3,385</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:8%"></span></span></td><td class="path-cell" data-label="Start here">native.py, budget.py, json_extract.py</td><td class="desc-cell" data-label="Responsibility">Rust genai-pyo3 async streaming client, SpendLedger pre-call USD reservation, bounded JSON extraction</td></tr>
-<tr data-filter-row data-pkg="eval" data-files="5" data-loc="2518"><th>eval/</th><td class="num" data-label="Files">5</td><td class="num" data-label="Lines">2,518</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:6%"></span></span></td><td class="path-cell" data-label="Start here">sourcehunt.py, proof_flow.py, sourcehunt_cutover.py</td><td class="desc-cell" data-label="Responsibility">A/B preprocessing eval, Phase-0 paired ablations, calibration, counterfactuals, cutover gate CLI</td></tr>
-<tr data-filter-row data-pkg="data" data-files="12" data-loc="1930"><th>data/</th><td class="num" data-label="Files">12</td><td class="num" data-label="Lines">1,930</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:4%"></span></span></td><td class="path-cell" data-label="Start here">knowledge/graph.py, knowledge/reasoner.py</td><td class="desc-cell" data-label="Responsibility">SQLite scan DB, 19-entity NetworkX KnowledgeGraph + Yen's shortest-path GraphReasoner, FTS5 memory</td></tr>
-<tr data-filter-row data-pkg="remediation" data-files="8" data-loc="1568"><th>remediation/</th><td class="num" data-label="Files">8</td><td class="num" data-label="Lines">1,568</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:4%"></span></span></td><td class="path-cell" data-label="Start here">policy.py, workflow.py, transaction.py, panel.py</td><td class="desc-cell" data-label="Responsibility">Host-gated fix DTOs, kill switch, git apply + AES-256-GCM rollback, sandboxed PoC check, 3-persona panel</td></tr>
-<tr data-filter-row data-pkg="safety" data-files="13" data-loc="1530"><th>safety/</th><td class="num" data-label="Files">13</td><td class="num" data-label="Lines">1,530</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:4%"></span></span></td><td class="path-cell" data-label="Start here">guardrails/, audit/logger.py, scoring/cvss.py</td><td class="desc-cell" data-label="Responsibility">50+ prompt-injection input guardrails, shlex output command blocking, JSONL cost/approval audit, CVSS 3.1</td></tr>
-<tr data-filter-row data-pkg="runners" data-files="8" data-loc="1305"><th>runners/</th><td class="num" data-label="Files">8</td><td class="num" data-label="Lines">1,305</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">cicd/runner.py, parallel/, workflows/engine.py</td><td class="desc-cell" data-label="Responsibility">Headless CI/CD runner + SARIF v2.1.0, flat/tiered ParallelExecutor, checkpointed DAG workflows</td></tr>
-<tr data-filter-row data-pkg="bench" data-files="5" data-loc="1269"><th>bench/</th><td class="num" data-label="Files">5</td><td class="num" data-label="Lines">1,269</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">ossfuzz.py, crash_classifier.py</td><td class="desc-cell" data-label="Responsibility">OSS-Fuzz 5-tier sandboxed crash severity ladder and baseline run comparison</td></tr>
-<tr data-filter-row data-pkg="core" data-files="11" data-loc="1258"><th>core/</th><td class="num" data-label="Files">11</td><td class="num" data-label="Lines">1,258</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">config.py, events.py, engine.py, skills/loader.py</td><td class="desc-cell" data-label="Responsibility">Config precedence, classic CoreEngine, 22-event singleton EventBus, 20 built-in markdown playbooks</td></tr>
-<tr data-filter-row data-pkg="asm" data-files="10" data-loc="1235"><th>asm/</th><td class="num" data-label="Files">10</td><td class="num" data-label="Lines">1,235</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">discovery.py, monitor.py, cve_correlation.py</td><td class="desc-cell" data-label="Responsibility">Passive-first external discovery (crt.sh, Wayback, DNS), SQLite delta inventory, CISA KEV + FIRST EPSS</td></tr>
-<tr data-filter-row data-pkg="exploitation" data-files="13" data-loc="1226"><th>exploitation/</th><td class="num" data-label="Files">13</td><td class="num" data-label="Lines">1,226</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">exploiters/, payloads/</td><td class="desc-cell" data-label="Responsibility">Metasploit JSON-RPC 2.0, async SSH/SMB/HTTP/FTP/Telnet crackers, 90 payloads, HMAC watermarking, C2</td></tr>
-<tr data-filter-row data-pkg="analysis" data-files="3" data-loc="1070"><th>analysis/</th><td class="num" data-label="Files">3</td><td class="num" data-label="Lines">1,070</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">source_analyzer.py, taint_tracker.py</td><td class="desc-cell" data-label="Responsibility">8-language static regex + Python AST scanner and intra-procedural Python AST taint tracker</td></tr>
+<tr data-filter-row data-pkg="eval" data-files="5" data-loc="2540"><th>eval/</th><td class="num" data-label="Files">5</td><td class="num" data-label="Lines">2,540</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:6%"></span></span></td><td class="path-cell" data-label="Start here">sourcehunt.py, proof_flow.py, preprocessing.py</td><td class="desc-cell" data-label="Responsibility">A/B preprocessing eval, Phase-0 paired ablations, calibration, counterfactuals, cutover gate CLI</td></tr>
+<tr data-filter-row data-pkg="data" data-files="12" data-loc="1987"><th>data/</th><td class="num" data-label="Files">12</td><td class="num" data-label="Lines">1,987</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:4%"></span></span></td><td class="path-cell" data-label="Start here">knowledge/graph.py, knowledge/reasoner.py</td><td class="desc-cell" data-label="Responsibility">SQLite scan DB, 19-entity NetworkX KnowledgeGraph + Yen's shortest-path GraphReasoner, FTS5 memory</td></tr>
+<tr data-filter-row data-pkg="remediation" data-files="8" data-loc="1578"><th>remediation/</th><td class="num" data-label="Files">8</td><td class="num" data-label="Lines">1,578</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:4%"></span></span></td><td class="path-cell" data-label="Start here">policy.py, workflow.py, transaction.py, panel.py</td><td class="desc-cell" data-label="Responsibility">Host-gated fix DTOs, kill switch, git apply + AES-256-GCM rollback, sandboxed PoC check, 3-persona panel</td></tr>
+<tr data-filter-row data-pkg="safety" data-files="13" data-loc="1556"><th>safety/</th><td class="num" data-label="Files">13</td><td class="num" data-label="Lines">1,556</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">guardrails/, audit/logger.py, scoring/cvss.py</td><td class="desc-cell" data-label="Responsibility">60-pattern prompt-injection input guardrails, 40-pattern output command blocking, JSONL cost/approval audit, CVSS 3.1</td></tr>
+<tr data-filter-row data-pkg="exploitation" data-files="14" data-loc="1447"><th>exploitation/</th><td class="num" data-label="Files">14</td><td class="num" data-label="Lines">1,447</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">exploiters/, payloads/</td><td class="desc-cell" data-label="Responsibility">Metasploit JSON-RPC 2.0, async SSH/SMB/HTTP/FTP/Telnet crackers, 90 payloads, HMAC watermarking, C2</td></tr>
+<tr data-filter-row data-pkg="runners" data-files="8" data-loc="1300"><th>runners/</th><td class="num" data-label="Files">8</td><td class="num" data-label="Lines">1,300</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">cicd/runner.py, parallel/, workflow/engine.py</td><td class="desc-cell" data-label="Responsibility">Headless CI/CD runner + SARIF v2.1.0, flat/tiered ParallelExecutor, checkpointed DAG workflows</td></tr>
+<tr data-filter-row data-pkg="bench" data-files="5" data-loc="1289"><th>bench/</th><td class="num" data-label="Files">5</td><td class="num" data-label="Lines">1,289</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">ossfuzz.py, crash_classifier.py</td><td class="desc-cell" data-label="Responsibility">OSS-Fuzz 5-tier sandboxed crash severity ladder and baseline run comparison</td></tr>
+<tr data-filter-row data-pkg="core" data-files="11" data-loc="1282"><th>core/</th><td class="num" data-label="Files">11</td><td class="num" data-label="Lines">1,282</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">config.py, events.py, engine.py, skills/loader.py</td><td class="desc-cell" data-label="Responsibility">Config precedence, classic CoreEngine, 23-event singleton EventBus, 21 built-in markdown playbooks</td></tr>
+<tr data-filter-row data-pkg="asm" data-files="10" data-loc="1235"><th>asm/</th><td class="num" data-label="Files">10</td><td class="num" data-label="Lines">1,235</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">discovery.py, monitor.py, threatintel.py</td><td class="desc-cell" data-label="Responsibility">Passive-first external discovery (crt.sh, Wayback, DNS), SQLite delta inventory, CISA KEV + FIRST EPSS</td></tr>
+<tr data-filter-row data-pkg="analysis" data-files="3" data-loc="1068"><th>analysis/</th><td class="num" data-label="Files">3</td><td class="num" data-label="Lines">1,068</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">source_analyzer.py, taint_tracker.py</td><td class="desc-cell" data-label="Responsibility">8-language static regex + Python AST scanner and intra-procedural Python AST taint tracker</td></tr>
+<tr data-filter-row data-pkg="findings" data-files="3" data-loc="1007"><th>findings/</th><td class="num" data-label="Files">3</td><td class="num" data-label="Lines">1,007</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">types.py, live_checks.py</td><td class="desc-cell" data-label="Responsibility">Canonical cross-pipeline Finding dataclass and monotonic 10-rung EVIDENCE_LEVELS contract; live-target findings carry suspicion/observed/reproduced levels and a replayable HTTP check</td></tr>
 <tr data-filter-row data-pkg="observability" data-files="6" data-loc="1000"><th>observability/</th><td class="num" data-label="Files">6</td><td class="num" data-label="Lines">1,000</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">otel.py, telemetry.py</td><td class="desc-cell" data-label="Responsibility">Privacy-safe OpenTelemetry + OpenInference LLM spans, Arize Phoenix aliases, Prometheus metrics</td></tr>
-<tr data-filter-row data-pkg="reporting" data-files="5" data-loc="826"><th>reporting/</th><td class="num" data-label="Files">5</td><td class="num" data-label="Lines">826</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">report_generator.py, attack_graph.py, safety.py</td><td class="desc-cell" data-label="Responsibility">Text/JSON/HTML/Markdown reports, interactive D3 attack graph, outbound secret/PII redaction</td></tr>
-<tr data-filter-row data-pkg="scanning" data-files="6" data-loc="691"><th>scanning/</th><td class="num" data-label="Files">6</td><td class="num" data-label="Lines">691</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">port_scanner.py, vuln_scanner.py, ot_scanner.py</td><td class="desc-cell" data-label="Responsibility">Rust libpnet-pyo3 raw SYN/OS fingerprinting, 9 banner probes, NVD REST v2.0, 6 ICS/OT protocols</td></tr>
-<tr data-filter-row data-pkg="findings" data-files="2" data-loc="538"><th>findings/</th><td class="num" data-label="Files">2</td><td class="num" data-label="Lines">538</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">types.py</td><td class="desc-cell" data-label="Responsibility">Canonical cross-pipeline Finding dataclass and monotonic 10-rung EVIDENCE_LEVELS contract</td></tr>
-<tr data-filter-row data-pkg="crypto" data-files="3" data-loc="487"><th>crypto/</th><td class="num" data-label="Files">3</td><td class="num" data-label="Lines">487</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">srp.py, stats.py</td><td class="desc-cell" data-label="Responsibility">Pure-Python RFC 2945/5054 SRP-6a + 1Password 2SKD and Welch t-test timing statistics</td></tr>
-<tr data-filter-row data-pkg="mcp" data-files="3" data-loc="348"><th>mcp/</th><td class="num" data-label="Files">3</td><td class="num" data-label="Lines">348</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">server.py, client.py</td><td class="desc-cell" data-label="Responsibility">JSON-RPC 2.0 stdio MCP server exposing up to 124 tools and confined external MCP subprocess client</td></tr>
+<tr data-filter-row data-pkg="reporting" data-files="5" data-loc="877"><th>reporting/</th><td class="num" data-label="Files">5</td><td class="num" data-label="Lines">877</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">report_generator.py, templates/attack_graph.html, safety.py</td><td class="desc-cell" data-label="Responsibility">Text/JSON/HTML/Markdown reports, interactive D3 attack graph, outbound secret/PII redaction</td></tr>
+<tr data-filter-row data-pkg="scanning" data-files="6" data-loc="770"><th>scanning/</th><td class="num" data-label="Files">6</td><td class="num" data-label="Lines">770</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">port_scanner.py, vulnerability_scanner.py, ot_scanner.py</td><td class="desc-cell" data-label="Responsibility">Rust libpnet-pyo3 raw SYN/OS fingerprinting, 9 banner probes, NVD REST v2.0, 6 ICS/OT TCP ports</td></tr>
+<tr data-filter-row data-pkg="crypto" data-files="3" data-loc="513"><th>crypto/</th><td class="num" data-label="Files">3</td><td class="num" data-label="Lines">513</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">srp.py, stats.py</td><td class="desc-cell" data-label="Responsibility">Pure-Python RFC 2945/5054 SRP-6a + 1Password 2SKD and Welch t-test timing statistics</td></tr>
+<tr data-filter-row data-pkg="mcp" data-files="3" data-loc="346"><th>mcp/</th><td class="num" data-label="Files">3</td><td class="num" data-label="Lines">346</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:3%"></span></span></td><td class="path-cell" data-label="Start here">server.py, client.py</td><td class="desc-cell" data-label="Responsibility">JSON-RPC 2.0 stdio MCP server exposing up to 131 tools and external MCP subprocess client (confinement lives in ops/mcp_tools.py)</td></tr>
             </tbody>
           </table>
         </div>
@@ -1922,7 +1928,7 @@ footer.colophon {
 <tr data-filter-row data-cli-group="SourceHunt & Fixes"><th>disclose</th><td data-label="Workflow"><span class="badge">SourceHunt & Fixes</span></td><td class="path-cell" data-label="Flags">queue, review, send, verify</td><td class="desc-cell" data-label="Behavior">Human-in-the-loop 90-day CVD workflow, MITRE/HackerOne templates, and SHA-3-224 commitments</td></tr>
 <tr data-filter-row data-cli-group="CI, Eval & Views"><th>ci</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">--output json|sarif</td><td class="desc-cell" data-label="Behavior">Headless non-interactive pentest scan with cost/time limits and severity exit codes (0/1/2)</td></tr>
 <tr data-filter-row data-cli-group="CI, Eval & Views"><th>parallel</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">--targets, --max-parallel</td><td class="desc-cell" data-label="Behavior">Concurrent multi-target scans via flat or tiered ParallelExecutor</td></tr>
-<tr data-filter-row data-cli-group="CI, Eval & Views"><th>mcp</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">stdio</td><td class="desc-cell" data-label="Behavior">Runs JSON-RPC 2.0 MCP server exposing up to 124 Clearwing tools to external agents and IDEs</td></tr>
+<tr data-filter-row data-cli-group="CI, Eval & Views"><th>mcp</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">stdio</td><td class="desc-cell" data-label="Behavior">Runs JSON-RPC 2.0 MCP server exposing up to 131 Clearwing tools to external agents and IDEs</td></tr>
 <tr data-filter-row data-cli-group="CI, Eval & Views"><th>tool</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">catalog, call NAME</td><td class="desc-cell" data-label="Behavior">Prints tool JSON schemas or invokes any registered agent tool directly (--machine-fd supported)</td></tr>
 <tr data-filter-row data-cli-group="CI, Eval & Views"><th>bench</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">ossfuzz, compare</td><td class="desc-cell" data-label="Behavior">Runs OSS-Fuzz 5-tier sandboxed crash benchmark and diffs result JSON files</td></tr>
 <tr data-filter-row data-cli-group="CI, Eval & Views"><th>eval</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">preprocessing, sourcehunt-*</td><td class="desc-cell" data-label="Behavior">A/B preprocessing eval, Phase-0 ablations, calibration, counterfactuals, and sourcehunt-cutover</td></tr>
@@ -1930,7 +1936,7 @@ footer.colophon {
 <tr data-filter-row data-cli-group="CI, Eval & Views"><th>graph</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">D3.js v7</td><td class="desc-cell" data-label="Behavior">Renders interactive HTML attack graph from ~/.clearwing/knowledge_graph.json</td></tr>
 <tr data-filter-row data-cli-group="CI, Eval & Views"><th>sessions</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">--target</td><td class="desc-cell" data-label="Behavior">Lists past interactive sessions, USD costs, and captured flags from SessionStore</td></tr>
 <tr data-filter-row data-cli-group="CI, Eval & Views"><th>history</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">target filter</td><td class="desc-cell" data-label="Behavior">Queries SQLite scan history from clearwing.db</td></tr>
-<tr data-filter-row data-cli-group="CI, Eval & Views"><th>report</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">-f, -o</td><td class="desc-cell" data-label="Behavior">Prints stored scan target summary from SQLite</td></tr>
+<tr data-filter-row data-cli-group="CI, Eval & Views"><th>report</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">-f, -o</td><td class="desc-cell" data-label="Behavior">Renders a target's latest stored scan as text, JSON, HTML or Markdown; -o writes it to a file</td></tr>
             </tbody>
           </table>
         </div>
@@ -1950,7 +1956,7 @@ footer.colophon {
 <span class="c-cmd">clearwing</span> setup
 <span class="c-cmd">clearwing</span> doctor --skip-llm-invoke
 
-<span class="c-muted"># 3. Run lint, scoped typed-core mypy gate, and pytest</span>
+<span class="c-muted"># 3. Run lint, the Makefile mypy scope (CI's mypy step omits clearwing/remediation), and pytest</span>
 <span class="c-cmd">ruff</span> check clearwing/
 <span class="c-cmd">mypy</span> --follow-imports=silent clearwing/findings clearwing/sourcehunt \
   clearwing/remediation clearwing/capabilities.py clearwing/agent/tools clearwing/core
@@ -1975,7 +1981,7 @@ footer.colophon {
               <tr data-filter-row>
                 <th>Legacy docs drift</th>
                 <td data-label="Status"><span class="badge badge-warn">Drift</span></td>
-                <td class="desc-cell" data-label="Details"><code>README.md</code> cites 63 tools and <code>docs/architecture.md</code> cites 99&ndash;102 tools; actual code registers 127 built-in + 27 hunt tools (154). <code>mkdocs.yml</code> still says &ldquo;built on LangGraph&rdquo;, and <code>docs/index.md</code> links to <code>1password_ctf.md</code> instead of <code>projects/1password/1password_ctf.md</code>.</td>
+                <td class="desc-cell" data-label="Details">The code registers 134 built-in + 27 hunt tools (161); check any other tool count you read against <code>get_all_tools()</code>. <code>mkdocs.yml</code> still says &ldquo;built on LangGraph&rdquo;, and <code>docs/index.md</code> links to <code>1password_ctf.md</code>, which lives at the repository root under <code>projects/1password/</code>.</td>
               </tr>
               <tr data-filter-row>
                 <th>Specialist callers</th>
@@ -1990,7 +1996,7 @@ footer.colophon {
               <tr data-filter-row>
                 <th>Stubbed paths</th>
                 <td data-label="Status"><span class="badge">Stubs</span></td>
-                <td class="desc-cell" data-label="Details"><code>PrivilegeEscalator._execute_command</code>, two SMB/RDP CVEs in <code>rce_exploits.py</code>, and Shodan/Censys enrichment in <code>discovery_tools.py</code> remain stubs; <code>OTScanner</code> is omitted from <code>scanning/__init__.py</code>.</td>
+                <td class="desc-cell" data-label="Details"><code>PrivilegeEscalator._execute_command</code> raises <code>NotImplementedError</code> and two SMB/RDP CVEs (CVE-2017-0144, CVE-2019-0708) in <code>rce_exploits.py</code> report &ldquo;not implemented&rdquo;; Shodan/Censys appear only in <code>discovery_tools.py</code>&rsquo;s docstring and <code>core/config.py</code> keys, with no code; <code>OTScanner</code> is omitted from <code>scanning/__init__.py</code>.</td>
               </tr>
               <tr data-filter-row>
                 <th>PR &amp; authorship rules</th>
@@ -2005,7 +2011,7 @@ footer.colophon {
   </main>
 
   <footer class="shell colophon">
-    <span>Clearwing v1.0.0 · Code verified against commit 3363070 · December 26, 2026</span>
+    <span>Clearwing v1.0.0 · Code verified against commit 1197e63 · December 27, 2026</span>
     <span>Companion docs: clearwing-onboarding-guide.pdf · clearwing-codebase-guide.md</span>
   </footer>
 

@@ -22,6 +22,44 @@ records the evidence behind each finding so reviewers can see what still needs v
 > You're responsible for scope, authorization, and disclosure.
 > Read the [security policy](SECURITY.md) before you begin.
 
+## About this fork
+
+This is Austin Spraggins's fork of
+[Lazarus-ai-OSS/clearwing](https://github.com/Lazarus-ai-OSS/clearwing). It is
+independent work: nothing here has been submitted upstream. Every change went
+in through a pull request in this repository, with a regression test and a
+description of how it was checked.
+[The merged pull requests](https://github.com/spragginsdesigns/clearwing/pulls?q=is%3Apr+is%3Amerged)
+are the full record. In outline:
+
+- **A finding has to be reproduced before it is called reproduced.** A scan
+  that crashed no longer posts a green check (#29). A target that failed to
+  build is no longer counted as a crash (#30). Fuzz harnesses are compiled
+  with clang and linked against the project (#32, #37, #38). Each crash is
+  saved as a reproducer that can be replayed later (#33), and an automatic
+  patch is rejected when it breaks the project's own tests (#31).
+- **The proof engine reads C and C++ correctly.** Clang AST locations and
+  line counts are read the way Clang writes them (#9, #16). A guard only
+  rejects a candidate where the syntax tree shows it protects the operation
+  (#27, #35). Certificates are reused when the same files are analyzed again
+  (#34), and the proof flow can look for its own crash witness (#42).
+- **Live-target tools report what they observed.** Pentest tools report
+  success only with evidence (#40), findings carry an evidence level and a
+  replayable HTTP check (#41), and there are JWT and GraphQL tools with a
+  playbook (#43).
+- **Guardrails, approvals and sandboxes hold.** Denied approvals are honored
+  and recorded (#1, #5, #7), the web UI requires its API key (#10), and
+  containers run with a deny-by-default seccomp profile (#13, #14, #23).
+- **Cost is visible and accounted for.** Each model call's cost is in the
+  audit log and on screen (#3, #4), and the prompt-cache prefix stays stable
+  (#8).
+- **The checks run.** The CI workflow passes on this fork: lint, format,
+  types, the full test suite on Python 3.10 to 3.12, and a package build
+  (#45).
+
+The guides under [`docs/research/`](docs/research/) describe the codebase as
+it is in this fork; each names the commit it was checked against.
+
 ## Reading a report
 
 | Evidence | What it tells you |
@@ -36,7 +74,7 @@ Sourcehunt exports findings as **SARIF**, **Markdown**, or **JSON**.
 <details>
 <summary><strong>Project capabilities</strong></summary>
 
-- **Network-pentest agent** — a ReAct-loop agent with 63 bind-tools
+- **Network-pentest agent** — a ReAct-loop agent with 134 bind-tools
   that scans live targets, detects services and vulnerabilities,
   runs sandboxed Kali tools, attempts exploits (gated through a
   human-approval guardrail), and writes reports to a persistent
@@ -338,7 +376,7 @@ and self-hosted provider configuration.
 ┌──────────────────────┐      ┌────────────────────────────────┐
 │ Network-pentest agent│      │ Source-code hunter             │
 │ clearwing.agent.graph│      │ clearwing.sourcehunt.runner    │
-│  (63 tools, ReAct)   │      │                                │
+│  (134 tools, ReAct)  │      │                                │
 │                      │      │ preprocess → rank → pool →     │
 │                      │      │   hunter → verify → exploit →  │
 │                      │      │   variant loop → auto-patch →  │

@@ -10,7 +10,7 @@ Clearwing is a dual-mode offensive-security tool:
 - **Network-pentest agent** — a ReAct-loop agent that scans live
   targets, enumerates services, detects vulnerabilities, attempts
   exploits, and writes reports. Runs on top of a Docker-sandboxed
-  Kali toolbox when one is configured. 99 tools, gated through a
+  Kali toolbox when one is configured. 134 tools, gated through a
   guardrail/approval layer so destructive operations pause for a
   human.
 - **Source-code hunter** — a file-parallel agent-driven
@@ -30,7 +30,7 @@ Clearwing is a dual-mode offensive-security tool:
 | [**LLM providers**](providers.md) | OpenRouter / Ollama / LM Studio / vLLM / Together / Groq / DeepSeek / OpenAI — CLI + env + config.yaml recipes for each |
 | [**Sourcehunt evaluation and rollout**](eval_rollout.md) | Run the paired proof/legacy empirical campaign, evaluate cutover gates, and roll out proof flow safely |
 | [**Architecture**](architecture.md) | How the ReAct loops, sandboxes, capabilities layer, Finding dataclass, and knowledge graph fit together |
-| [**Codebase guide & onboarding PDF**](research/clearwing-codebase-guide.md) | Full 22-package architecture reference, 154-tool map, 25 CLI subcommands, [interactive HTML guide](research/clearwing-architecture-2026-12-24.report.html), [12-page onboarding PDF](research/clearwing-onboarding-guide.pdf), and [architecture brief PDF](research/clearwing-architecture-2026-12-24.pdf) |
+| [**Codebase guide & onboarding PDF**](research/clearwing-codebase-guide.md) | Package-by-package architecture reference with the tool map and CLI subcommands, an [interactive HTML report](research/clearwing-architecture-2026-12-24.report.html) and a [12-page onboarding PDF](research/clearwing-onboarding-guide.pdf). Each names the commit it was checked against |
 | [**CLI reference**](cli.md) | Every `clearwing <subcommand>` flag, with examples |
 | [**API reference**](api.md) | `clearwing.findings.Finding`, the sourcehunt runner, auto-generated from docstrings |
 | [**Web API (WebSocket)**](web-api.md) | `/ws/agent` client/server message schema for the event-streaming web UI backend |
