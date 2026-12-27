@@ -585,7 +585,8 @@ class TestOperatorRunAcrossInterrupts:
         )
 
         assert result.status == "completed"
-        assert result.findings == [{"description": "port 443"}]
+        # A scanner finding has no replayable check, so the operator rates it suspicion.
+        assert result.findings == [{"description": "port 443", "evidence_level": "suspicion"}]
         # The goals were sent once, not again after the approval.
         assert [m.role for m in client.calls[-1][0]].count("user") == 1
 
