@@ -2326,8 +2326,8 @@ class SourceHuntRunner:
 
                     bmon = BehaviorMonitor(session_id=self._session_id)
                     for f in all_findings:
-                        for field in ("description", "poc", "exploit", "evidence"):
-                            text = f.get(field, "")
+                        for field_name in ("description", "poc", "exploit", "evidence"):
+                            text = f.get(field_name, "")
                             if text:
                                 bmon.scan_text(str(text), finding_id=f.get("id", ""))
                     alerts = bmon.get_alerts()

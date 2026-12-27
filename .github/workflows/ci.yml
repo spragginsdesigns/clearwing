@@ -47,7 +47,13 @@ jobs:
 
       - name: Install package
         run: |
-          uv pip install --system -e '.[dev]'
+          # Pin every dependency to the version uv.lock records. Without this
+          # the newest ruff and mypy are installed, and a tool release can
+          # fail a commit that passed the day before.
+          uv export --frozen --extra dev --no-emit-project --no-hashes \
+            --quiet --output-file "$RUNNER_TEMP/constraints.txt"
+          uv pip install --system -e '.[dev]' \
+            --constraint "$RUNNER_TEMP/constraints.txt"
 
       - name: Ruff check
         run: ruff check clearwing/ tests/
