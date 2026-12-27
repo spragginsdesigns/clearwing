@@ -60,11 +60,18 @@ def _with_finding_replaced(findings: list[dict], updated: dict) -> list[dict]:
     A replayed finding carries a new evidence level and check outcome, so it
     replaces the recorded one instead of being listed twice. If state does not
     hold it (it was recorded in another session), it is added.
+
+    A replay result always has an id. One without is left out: matching on a
+    missing id would overwrite every scanner finding, since none of them has one.
     """
+    updated_id = updated.get("id")
+    if not updated_id:
+        return list(findings)
+
     replaced = False
     result = []
     for finding in findings:
-        if isinstance(finding, dict) and finding.get("id") == updated.get("id"):
+        if isinstance(finding, dict) and finding.get("id") == updated_id:
             result.append(updated)
             replaced = True
         else:

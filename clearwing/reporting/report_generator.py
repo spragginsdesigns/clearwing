@@ -5,7 +5,7 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader
 
-from clearwing.findings.live_checks import live_evidence_level
+from clearwing.findings.live_checks import check_summary, evidence_label
 
 from .safety import markdown_inline, markdown_table_cell, redact_text, redact_tree
 
@@ -121,7 +121,7 @@ class ReportGenerator:
                     f"    Service: {vuln.get('service', 'N/A')} (Port {vuln.get('port', 'N/A')})"
                 )
                 lines.append(f"    CVSS Score: {vuln.get('cvss', 'N/A')}")
-                lines.append(f"    Evidence level: {_evidence_label(vuln)}")
+                lines.extend(_evidence_lines(vuln))
         else:
             lines.append("  No vulnerabilities found")
         lines.append("")
@@ -224,7 +224,7 @@ class ReportGenerator:
     
     <h2>Vulnerabilities</h2>
     <table>
-        <tr><th>CVE</th><th>Description</th><th>Service</th><th>CVSS</th><th>Evidence level</th></tr>
+        <tr><th>CVE</th><th>Description</th><th>Service</th><th>CVSS</th><th>Evidence level</th><th>Check</th></tr>
 """
         for vuln in scan_result.vulnerabilities:
             html += (
@@ -233,7 +233,8 @@ class ReportGenerator:
                 f"<td>{html_escape(str(vuln.get('description', 'N/A')))}</td>"
                 f"<td>{html_escape(str(vuln.get('service', 'N/A')))}</td>"
                 f"<td>{html_escape(str(vuln.get('cvss', 'N/A')))}</td>"
-                f"<td>{html_escape(_evidence_label(vuln))}</td>"
+                f"<td>{html_escape(evidence_label(vuln))}</td>"
+                f"<td>{html_escape(check_summary(vuln))}</td>"
                 "</tr>\n"
             )
 
@@ -285,8 +286,8 @@ class ReportGenerator:
             )
 
         md += "\n## Vulnerabilities\n\n"
-        md += "| CVE | Description | Service | CVSS | Evidence level |\n"
-        md += "|-----|-------------|---------|------|----------------|\n"
+        md += "| CVE | Description | Service | CVSS | Evidence level | Check |\n"
+        md += "|-----|-------------|---------|------|----------------|-------|\n"
 
         for vuln in scan_result.vulnerabilities:
             md += (
@@ -294,7 +295,8 @@ class ReportGenerator:
                 f"| {markdown_table_cell(vuln.get('description', 'N/A'))} "
                 f"| {markdown_table_cell(vuln.get('service', 'N/A'))} "
                 f"| {markdown_table_cell(vuln.get('cvss', 'N/A'))} "
-                f"| {markdown_table_cell(_evidence_label(vuln))} |\n"
+                f"| {markdown_table_cell(evidence_label(vuln))} "
+                f"| {markdown_table_cell(check_summary(vuln))} |\n"
             )
 
         md += "\n## Exploits\n\n"
@@ -313,19 +315,17 @@ class ReportGenerator:
         return md
 
 
-def _evidence_label(finding: dict[str, Any]) -> str:
-    """Say how strongly a finding was proven, and how its last check went.
+def _evidence_lines(vuln: dict[str, Any]) -> list[str]:
+    """The text report's lines on how a vulnerability was proven.
 
-    A finding with no level, such as a banner match, reads as "suspicion". The
-    last check is shown because a level is never lowered: a finding reproduced
-    once still says so after a later replay fails, and the reader should see both.
+    The check is printed with the level so the reader can judge whether its
+    expectation really shows what the description claims.
     """
-    level = live_evidence_level(finding)
-    last_check = finding.get("last_check")
-    if not isinstance(last_check, dict):
-        return level
-    outcome = "passed" if last_check.get("passed") is True else "failed"
-    return f"{level} (last check {outcome})"
+    lines = [f"    Evidence level: {evidence_label(vuln)}"]
+    summary = check_summary(vuln)
+    if summary:
+        lines.append(f"    Check: {summary}")
+    return lines
 
 
 def _exploit_message(exploit: dict[str, Any]) -> str:

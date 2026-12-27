@@ -1,4 +1,5 @@
 from clearwing.agent.tooling import tool
+from clearwing.agent.tools.recon.finding_check_tools import with_recorded_evidence
 from clearwing.core.engine import ScanResult
 from clearwing.data.database import Database
 from clearwing.reporting import ReportGenerator
@@ -19,7 +20,8 @@ def generate_report(format: str, scan_data: dict) -> str:
     result = ScanResult(target=scan_data.get("target", "unknown"))
     result.open_ports = scan_data.get("open_ports", [])
     result.services = scan_data.get("services", [])
-    result.vulnerabilities = scan_data.get("vulnerabilities", [])
+    # scan_data is written by the model, so evidence levels in it are not trusted.
+    result.vulnerabilities = with_recorded_evidence(scan_data.get("vulnerabilities", []))
     result.exploits = scan_data.get("exploits", [])
     result.os_info = scan_data.get("os_info")
 
@@ -43,7 +45,8 @@ def save_report(filepath: str, format: str, scan_data: dict) -> str:
     result = ScanResult(target=scan_data.get("target", "unknown"))
     result.open_ports = scan_data.get("open_ports", [])
     result.services = scan_data.get("services", [])
-    result.vulnerabilities = scan_data.get("vulnerabilities", [])
+    # scan_data is written by the model, so evidence levels in it are not trusted.
+    result.vulnerabilities = with_recorded_evidence(scan_data.get("vulnerabilities", []))
     result.exploits = scan_data.get("exploits", [])
     result.os_info = scan_data.get("os_info")
 

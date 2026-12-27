@@ -9,6 +9,15 @@ things the source-hunting side already has in its own form:
 The level is never taken from what the model says. It only moves when a check
 is actually sent and its expectation matches the response.
 
+What a level does and does not mean: "observed" and "reproduced" say that code
+saw a response meeting the stated expectation, and that a control request on
+the same server did not. They do not say the finding's description is true.
+The model still chooses the expectation, and a weak one can pass: a server
+that echoes the request back will show any text that was put in the URL. That
+is real proof for reflected XSS and no proof for a file read, so the outcome
+records whether the expected text was already in the request, and reports
+print the check next to the level for a reader to judge.
+
 Nothing here sends a request itself. The caller passes a ``send`` function, so
 the agent tools can route every request through the logging proxy and the tests
 can point the same code at a local server.
@@ -16,12 +25,11 @@ can point the same code at a local server.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Literal
-from urllib.parse import urlsplit
+from typing import Any, Literal, cast
+from urllib.parse import unquote, urlsplit
 
 from .types import _coerce_severity
 
@@ -34,6 +42,8 @@ LiveEvidenceLevel = Literal["suspicion", "observed", "reproduced"]
 LIVE_EVIDENCE_LEVELS: tuple[LiveEvidenceLevel, ...] = ("suspicion", "observed", "reproduced")
 
 _ALLOWED_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
 
 # How much of a response body is kept with the finding as proof of what was seen.
 _BODY_EXCERPT_CHARS = 300
@@ -51,9 +61,8 @@ def live_evidence_level(finding: dict[str, Any]) -> LiveEvidenceLevel:
     them, so they sit on the lowest rung.
     """
     level = finding.get("evidence_level")
-    for known in LIVE_EVIDENCE_LEVELS:
-        if level == known:
-            return known
+    if isinstance(level, str) and level in LIVE_EVIDENCE_LEVELS:
+        return cast(LiveEvidenceLevel, level)
     return "suspicion"
 
 
@@ -73,6 +82,20 @@ def level_after_check(current: LiveEvidenceLevel, passed: bool) -> LiveEvidenceL
     if current == "suspicion":
         return "observed"
     return "reproduced"
+
+
+def _origin_of(url: str) -> tuple[str, str, int]:
+    """Return the scheme, host and port a URL points at.
+
+    Raises ValueError if it is not an http or https URL with a host, or if
+    its port is not a number.
+    """
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    if scheme not in _DEFAULT_PORTS or not host:
+        raise ValueError("not an http or https url with a host")
+    return scheme, host, parts.port or _DEFAULT_PORTS[scheme]
 
 
 @dataclass(frozen=True)
@@ -98,12 +121,11 @@ class HttpRequestSpec:
         if not isinstance(url, str):
             raise CheckError(f"{what} needs a url")
         try:
-            parts = urlsplit(url.strip())
-            host = parts.hostname
+            _origin_of(url.strip())
         except ValueError as error:
-            raise CheckError(f"{what} has a malformed url: {url!r}") from error
-        if parts.scheme not in ("http", "https") or not host:
-            raise CheckError(f"{what} needs an http or https url with a host, got {url!r}")
+            raise CheckError(
+                f"{what} needs an http or https url with a host, got {url!r}"
+            ) from error
 
         headers = data.get("headers") or {}
         if not isinstance(headers, dict):
@@ -117,6 +139,10 @@ class HttpRequestSpec:
             raise CheckError(f"{what} body must be text")
 
         return cls(method=method.strip().upper(), url=url.strip(), headers=dict(headers), body=body)
+
+    def origin(self) -> tuple[str, str, int]:
+        """The scheme, host and port this request goes to."""
+        return _origin_of(self.url)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -133,14 +159,14 @@ class HttpCheck:
 
     ``control`` is a second request that must NOT meet the same expectation,
     for example the same endpoint without the payload. It is what stops a
-    server that answers every request the same way from passing the check.
+    server that answers every request the same way from passing the check,
+    so every check has one.
     """
 
     request: HttpRequestSpec
+    control: HttpRequestSpec
     expect_status: int | None = None
     expect_substring: str = ""
-    expect_regex: str = ""
-    control: HttpRequestSpec | None = None
 
     @classmethod
     def from_dict(cls, data: Any) -> HttpCheck:
@@ -158,47 +184,56 @@ class HttpCheck:
                 raise CheckError(f"expect_status is not an HTTP status code: {expect_status}")
 
         expect_substring = data.get("expect_substring") or ""
-        expect_regex = data.get("expect_regex") or ""
-        if not isinstance(expect_substring, str) or not isinstance(expect_regex, str):
-            raise CheckError("expect_substring and expect_regex must be text")
-        if expect_regex:
-            try:
-                re.compile(expect_regex)
-            except re.error as error:
-                raise CheckError(f"expect_regex does not compile: {error}") from error
+        if not isinstance(expect_substring, str):
+            raise CheckError("expect_substring must be text")
+        if expect_status is None and not expect_substring:
+            raise CheckError("the check needs an expectation: expect_status or expect_substring")
 
-        has_body_expectation = bool(expect_substring or expect_regex)
-        if expect_status is None and not has_body_expectation:
+        # Without a control, a page that every path returns would satisfy any
+        # status code and any text that happens to be on it.
+        if data.get("control") is None:
+            raise CheckError("the check needs a control request that must not show the issue")
+        control = HttpRequestSpec.from_dict(data["control"], what="control request")
+        if control == request:
+            raise CheckError("the control request is the same as the request it controls for")
+        # The control only tells the two responses apart if the same server
+        # answers both, and the same way of asking: a HEAD control has no body
+        # and would never show the expected text.
+        if control.origin() != request.origin():
             raise CheckError(
-                "the check needs an expectation: expect_status, expect_substring or expect_regex"
+                "the control request must go to the same scheme, host and port as the request"
             )
-
-        control = None
-        if data.get("control") is not None:
-            control = HttpRequestSpec.from_dict(data["control"], what="control request")
-            if control == request:
-                raise CheckError("the control request is the same as the request it controls for")
-
-        # A status code alone proves nothing on a server that gives every path
-        # that status, so a status-only check must bring a control.
-        if not has_body_expectation and control is None:
-            raise CheckError("a check that only expects a status code needs a control request")
+        if control.method != request.method:
+            raise CheckError("the control request must use the same method as the request")
 
         return cls(
             request=request,
+            control=control,
             expect_status=expect_status,
             expect_substring=expect_substring,
-            expect_regex=expect_regex,
-            control=control,
         )
+
+    def expectation_text_in_request(self) -> bool:
+        """True if the expected text is already in the request that is sent.
+
+        Then a server that only echoes its input would pass. The URL is also
+        compared with its percent-encoding undone, since a payload is often
+        sent encoded and expected back decoded.
+        """
+        text = self.expect_substring
+        if not text:
+            return False
+        sent = [self.request.url, unquote(self.request.url), self.request.body]
+        for name, value in self.request.headers.items():
+            sent.extend([name, value])
+        return any(text in part for part in sent)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "request": self.request.to_dict(),
+            "control": self.control.to_dict(),
             "expect_status": self.expect_status,
             "expect_substring": self.expect_substring,
-            "expect_regex": self.expect_regex,
-            "control": self.control.to_dict() if self.control else None,
         }
 
 
@@ -243,8 +278,6 @@ def response_matches(check: HttpCheck, response: ObservedResponse) -> tuple[bool
         return False, f"status was {response.status_code}, expected {check.expect_status}"
     if check.expect_substring and check.expect_substring not in response.body:
         return False, "the expected text is not in the response body"
-    if check.expect_regex and not re.search(check.expect_regex, response.body):
-        return False, "the expected pattern is not in the response body"
     return True, "the response met the expectation"
 
 
@@ -262,16 +295,14 @@ def _observation(response: ObservedResponse, matched: bool) -> dict[str, Any]:
 def run_check(check: HttpCheck, send: Sender) -> CheckResult:
     """Send the check once and decide whether it passed.
 
-    It passes when the request meets the expectation and, if there is a control
-    request, the control does not.
+    It passes when the request meets the expectation and the control request
+    does not. The control is only sent if the request matched.
     """
     response = send(check.request)
     matched, reason = response_matches(check, response)
     seen = _observation(response, matched)
     if not matched:
         return CheckResult(passed=False, reason=reason, request=seen)
-    if check.control is None:
-        return CheckResult(passed=True, reason=reason, request=seen)
 
     control_response = send(check.control)
     control_matched, _ = response_matches(check, control_response)
@@ -317,6 +348,7 @@ def replay_finding_check(finding: dict[str, Any], send: Sender) -> dict[str, Any
     updated["evidence_level"] = level_after_check(live_evidence_level(finding), result.passed)
     updated["last_check"] = {
         **result.to_dict(),
+        "expectation_text_in_request": check.expectation_text_in_request(),
         "checked_at": datetime.now(tz=timezone.utc).isoformat(),
     }
     return updated
@@ -347,3 +379,41 @@ def new_http_finding(
         "check": check.to_dict(),
     }
     return replay_finding_check(unproven, send)
+
+
+def evidence_label(finding: dict[str, Any]) -> str:
+    """Say how strongly a finding was proven, and how its last check went.
+
+    A finding with no level, such as a banner match, reads as "suspicion". The
+    last check is shown because a level is never lowered: a finding reproduced
+    once still says so after a later replay fails, and the reader should see both.
+    """
+    level = live_evidence_level(finding)
+    last_check = finding.get("last_check")
+    if not isinstance(last_check, dict):
+        return level
+    outcome = "passed" if last_check.get("passed") is True else "failed"
+    return f"{level} (last check {outcome})"
+
+
+def check_summary(finding: dict[str, Any]) -> str:
+    """Describe a finding's check in one line, or return "" if it has none.
+
+    A report prints this next to the level so the reader can judge whether the
+    expectation really shows what the description claims.
+    """
+    try:
+        check = HttpCheck.from_dict(finding.get("check"))
+    except CheckError:
+        return ""
+
+    expectations = []
+    if check.expect_status is not None:
+        expectations.append(f"status {check.expect_status}")
+    if check.expect_substring:
+        expectations.append(f"text {check.expect_substring!r}")
+    summary = f"{check.request.method} {check.request.url} expecting " + " and ".join(expectations)
+    summary += f"; control {check.control.url}"
+    if check.expectation_text_in_request():
+        summary += "; the expected text is also in the request, so the response may only echo it"
+    return summary
