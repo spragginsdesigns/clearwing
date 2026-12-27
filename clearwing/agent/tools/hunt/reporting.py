@@ -206,6 +206,24 @@ def _build_capped_trace_step(step: dict, cap: int) -> TraceStep:
     return TraceStep(**data)
 
 
+def _as_trace_object(trace: object) -> dict[str, Any]:
+    """Return *trace* in its documented {"steps": [...]} shape.
+
+    Raises TypeError for a value that cannot hold steps. A trace sent as a JSON
+    string can decode to one, such as a bare string or number.
+    """
+    if not trace:
+        return {}
+    # Some models emit the trace as a bare list of steps. Accept that shape too.
+    if isinstance(trace, list):
+        return {"steps": trace}
+    if not isinstance(trace, dict):
+        raise TypeError(
+            f"expected an object with `steps` or a list of steps, got {type(trace).__name__}"
+        )
+    return trace
+
+
 def _observed_reproducer(ctx: HunterContext, file: str, crash_evidence: str) -> dict[str, Any]:
     """Return the crash this hunter observed (or was seeded with) for *file*.
 
@@ -361,7 +379,7 @@ def build_reporting_tools(ctx: HunterContext) -> list:
             trace: Optional compatibility trace or summary. Streamed trace
                 steps take precedence when present.
         """
-        normalized_trace: dict | list | None
+        normalized_trace: object
         if isinstance(trace, str):
             try:
                 normalized_trace = json.loads(trace)
@@ -369,18 +387,14 @@ def build_reporting_tools(ctx: HunterContext) -> list:
                 return _tool_error("INVALID_TRACE_JSON", f"Invalid trace JSON ({exc}).")
         else:
             normalized_trace = trace
-        # Some models emit the trace as a bare list of steps instead of the
-        # documented {"steps": [...]} object. Accept that shape too.
-        if isinstance(normalized_trace, list):
-            normalized_trace = {"steps": normalized_trace}
-        explicit_steps = normalized_trace.get("steps", []) if normalized_trace else []
         try:
+            trace_object = _as_trace_object(normalized_trace)
             authoritative_steps = (
                 list(ctx.trace_steps)
                 if ctx.trace_steps
                 else [
                     _build_capped_trace_step(step, ctx.trace_step_max_chars)
-                    for step in explicit_steps
+                    for step in trace_object.get("steps", [])
                 ]
             )
             if not authoritative_steps:
@@ -404,7 +418,7 @@ def build_reporting_tools(ctx: HunterContext) -> list:
                 )
             vuln_trace = VulnerabilityTrace(
                 steps=authoritative_steps,
-                summary=(normalized_trace or {}).get("summary", ""),
+                summary=trace_object.get("summary", ""),
             )
         except Exception as exc:
             return _tool_error(
