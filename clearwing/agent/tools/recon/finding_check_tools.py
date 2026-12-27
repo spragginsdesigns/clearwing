@@ -8,7 +8,12 @@ import uuid
 from typing import Any
 
 from clearwing.agent.tooling import tool
-from clearwing.agent.tools.recon.proxy_tools import proxy_request
+from clearwing.agent.tools.recon.proxy_tools import (
+    HISTORY_BODY_CHARS,
+    RETURNED_BODY_CHARS,
+    _proxy_history,
+    proxy_request,
+)
 from clearwing.findings.live_checks import (
     CheckError,
     HttpCheck,
@@ -70,7 +75,7 @@ def with_recorded_evidence(vulnerabilities: list[Any]) -> list[Any]:
     return result
 
 
-def _send_through_proxy(request: HttpRequestSpec) -> ObservedResponse:
+def send_through_proxy(request: HttpRequestSpec) -> ObservedResponse:
     """Send a check's request with proxy_request so it lands in the proxy history.
 
     Redirects are not followed: a check must see the response of the URL it
@@ -89,6 +94,20 @@ def _send_through_proxy(request: HttpRequestSpec) -> ObservedResponse:
         request_id=result["request_id"],
         error=result.get("error", ""),
     )
+
+
+def stored_body(response: ObservedResponse) -> tuple[str, bool]:
+    """Return the longest copy of a response body there is, and whether it is whole.
+
+    ``proxy_request`` returns the first 5000 characters of a body and the proxy
+    history keeps the first 10000. The history's copy is used when the entry is
+    still there. The body counts as whole only if it is shorter than the limit
+    of the copy it came from; a body of exactly that length may have been cut.
+    """
+    entry = None if response.request_id is None else _proxy_history.get(response.request_id)
+    if entry is None:
+        return response.body, len(response.body) < RETURNED_BODY_CHARS
+    return entry.response_body, len(entry.response_body) < HISTORY_BODY_CHARS
 
 
 @tool
@@ -173,7 +192,7 @@ def record_http_finding(
         severity=severity,
         cve=cve,
         check=check,
-        send=_send_through_proxy,
+        send=send_through_proxy,
     )
     _remember(finding)
     # The caller gets its own copy, so nothing it does to the result can
@@ -203,7 +222,7 @@ def replay_finding(finding_id: str) -> dict:
         return {"error": f"no recorded finding with id {finding_id!r}"}
 
     try:
-        updated = replay_finding_check(finding, _send_through_proxy)
+        updated = replay_finding_check(finding, send_through_proxy)
     except CheckError as error:
         return {"error": f"finding {finding_id!r} cannot be replayed: {error}"}
 

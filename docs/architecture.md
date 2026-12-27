@@ -211,8 +211,8 @@ and `observations`, and reports a weakness only when the responses show it.
 | Tool | Sends | Reports |
 |------|-------|---------|
 | `jwt_inspect` | nothing | Header and claims decoded without verifying, the algorithm, key reference headers (`kid`, `jku`, `x5u`, `jwk`, `x5c`), where `exp`/`nbf`/`iat` stand, structural problems. |
-| `jwt_test_signature_checks` | up to 4 requests | Whether a forged token (one added claim with the original signature, or `alg: none`) gets the same status and body as the original. |
-| `jwt_crack_hmac_secret` | nothing | Whether a short built-in list or the caller's wordlist (at most 10000 entries) holds the HS256/384/512 secret. Other algorithms return `not_implemented`. |
+| `jwt_test_signature_checks` | up to 6 requests | Whether a forged token (one added claim with the original signature, or alg `none`, `None` or `NONE` with no signature) gets the same status and body as the original. |
+| `jwt_crack_hmac_secret` | nothing | Whether a short built-in list or the caller's wordlist (at most 10000 entries) holds the HS256/384/512 secret. Other algorithms return `not_hmac`. |
 | `graphql_probe` | up to 4 requests | Whether the URL is a GraphQL endpoint, whether introspection is enabled, and a bounded summary of the schema. |
 | `graphql_test_limits` | up to 6 requests | Whether batching, aliases and a query nested 10 levels deep are accepted. |
 
@@ -224,13 +224,17 @@ The rules that keep a result from overstating:
   `endpoint_not_protected` and nothing is said about the JWT. A forged
   token counts as accepted only when status and body both equal the
   original's, because some servers answer a bad token with 200 and an
-  error message.
+  error message. Equal bodies only count when the body is not empty and
+  both were seen whole, so `HEAD` is refused and a body longer than the
+  10000 characters the proxy history keeps gives `inconclusive`. A 429 or
+  5xx response is never read as acceptance, refusal or protection.
 - `jwt_crack_hmac_secret` reports a secret only when the signature
   recomputed with it equals the token's.
 - `graphql_probe` requires `{__typename}` to return a type name and a JSON
   request that is not GraphQL not to. A server that returns the same JSON
   to everything is `not_graphql`. Introspection counts as enabled only when
-  the schema query returns a named root query type of kind `OBJECT`.
+  the schema query returns a named root query type of kind `OBJECT`, and
+  is reported as not known (`null`) when that query got no answer.
 - `graphql_test_limits` returns observations, not findings. Its depth test
   first sends a shallow query on the same field, so a server that refuses
   introspection is reported as "not tested" instead of "depth limited".
@@ -242,9 +246,18 @@ query). Recording it gives the finding the level `observed`, and
 `replay_finding` raises it to `reproduced`. The `api_testing` skill
 (`load_skills`) gives the agent this order: inspect, test, record, replay.
 
+A check's headers can hold a bearer token or a session cookie. The stored
+check keeps them so a replay sends the same request. The JSON report and
+the operator result (console and web API) go through
+`finding_without_credentials`, which keeps the header names and replaces
+the values of `Authorization`, `Proxy-Authorization`, `Cookie`,
+`X-Api-Key` and `X-Auth-Token` with `[redacted]`. The text, HTML and
+Markdown reports print only the check's method, URLs and expectation.
+
 Limits: only Bearer tokens and JSON POST GraphQL endpoints are tested.
-Responses are compared on the first 5000 characters that `proxy_request`
-returns, so a schema listing larger than that is reported as unread.
+Bodies are read from the proxy history, which keeps their first 10000
+characters, so a schema listing larger than that is reported as too large
+to summarize.
 Algorithm confusion, `kid`/`jku` injection and GraphQL field-level
 authorization have no tool and are described in the skill as manual tests.
 

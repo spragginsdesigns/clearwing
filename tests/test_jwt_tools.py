@@ -67,9 +67,18 @@ class _ApiServer(ThreadingHTTPServer):
     open:            answers 200 with the same body to everything.
     soft_error:      verifies; a bad token gets 200 with an error body, no token gets 401.
     same_status:     verifies; a bad or missing token gets 200 with an error body.
+    blocks_lowercase_none: verifies, refuses alg "none", but accepts "None" and "NONE".
+
+    ``success_body`` and ``invalid_body`` are what a good and a bad token get.
+    ``status_for_request`` maps a request number (the first is 1) to a status
+    that request gets instead of its normal answer, like a rate limiter would.
     """
 
     mode = "verifies"
+    success_body = json.dumps({"user": "alice", "plan": "pro"})
+    invalid_body = '{"error": "invalid token"}'
+    status_for_request: dict[int, int] = {}
+    requests_seen = 0
 
     def stop(self) -> None:
         self.shutdown()
@@ -88,6 +97,8 @@ def _token_is_valid(token: str, mode: str) -> bool:
         return True
     if mode == "trusts_alg_none" and header.get("alg") == "none":
         return True
+    if mode == "blocks_lowercase_none" and header.get("alg") in ("None", "NONE"):
+        return True
     if header.get("alg") != "HS256":
         return False
     expected = hmac.new(
@@ -98,10 +109,14 @@ def _token_is_valid(token: str, mode: str) -> bool:
 
 class _ApiHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
-        mode = self.server.mode
-        profile = json.dumps({"user": "alice", "plan": "pro"})
+        server = self.server
+        mode = server.mode
+        server.requests_seen += 1
+        if server.requests_seen in server.status_for_request:
+            self._reply(server.status_for_request[server.requests_seen], "try again later")
+            return
         if mode == "open":
-            self._reply(200, profile)
+            self._reply(200, server.success_body)
             return
 
         authorization = self.headers.get("Authorization", "")
@@ -111,11 +126,15 @@ class _ApiHandler(BaseHTTPRequestHandler):
             else:
                 self._reply(401, '{"error": "login required"}')
         elif _token_is_valid(authorization[len("Bearer ") :], mode):
-            self._reply(200, profile)
+            self._reply(200, server.success_body)
         elif mode in ("soft_error", "same_status"):
-            self._reply(200, '{"error": "invalid token"}')
+            self._reply(200, server.invalid_body)
         else:
-            self._reply(401, '{"error": "invalid token"}')
+            self._reply(401, server.invalid_body)
+
+    def do_HEAD(self) -> None:
+        """Answer like a GET; ``_reply`` leaves the body out."""
+        self.do_GET()
 
     def _reply(self, status: int, body: str) -> None:
         payload = body.encode("utf-8")
@@ -123,7 +142,8 @@ class _ApiHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        self.wfile.write(payload)
+        if self.command != "HEAD":
+            self.wfile.write(payload)
 
     def log_message(self, *args) -> None:
         """Keep the test output free of access-log lines."""
@@ -257,6 +277,13 @@ class TestJwtInspect:
         assert jwt_inspect.invoke({"token": damaged_header})["status"] == "error"
         assert jwt_inspect.invoke({"token": damaged_signature})["status"] == "error"
 
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    def test_non_finite_time_claim_is_not_read_as_a_time(self, value):
+        """json accepts NaN and Infinity, and NaN compares false with everything."""
+        result = jwt_inspect.invoke({"token": make_token({"exp": value})})
+        assert result["time_claims"]["exp"]["status"] == "not_a_number"
+        assert 'the "exp" claim is not a number' in result["problems"]
+
 
 class TestJwtSignatureChecks:
     def test_endpoint_that_skips_the_signature_check_is_reported(self, api):
@@ -270,9 +297,11 @@ class TestJwtSignatureChecks:
             "no_token": "rejected",
             "altered_claim": "accepted",
             "alg_none": "accepted",
+            "alg_None": "accepted",
+            "alg_NONE": "accepted",
         }
         assert "an added claim and the original signature" in result["evidence"]
-        assert _proxy_history.count == 4
+        assert _proxy_history.count == 6
 
     def test_forged_token_keeps_the_signature_and_changes_the_claims(self, api):
         api.mode = "no_verify"
@@ -285,11 +314,11 @@ class TestJwtSignatureChecks:
         assert forged_header == original_header
         assert forged_signature == original_signature
         assert forged_payload != original_payload
-        assert decode_part(forged_payload) == {
-            "sub": "alice",
-            "exp": FAR_FUTURE,
-            "clearwing_probe": "1",
-        }
+        forged_claims = decode_part(forged_payload)
+        probe_value = forged_claims.pop("clearwing_probe")
+        assert forged_claims == {"sub": "alice", "exp": FAR_FUTURE}
+        # Random, so a token that already carries the claim still gets changed.
+        assert len(probe_value) == 16
 
     def test_finding_check_records_and_replays(self, api):
         api.mode = "no_verify"
@@ -318,8 +347,14 @@ class TestJwtSignatureChecks:
 
         assert result["status"] == "signature_not_verified"
         assert result["vulnerable"] is True
-        assert _outcomes(result)["altered_claim"] == "rejected"
-        assert _outcomes(result)["alg_none"] == "accepted"
+        assert _outcomes(result) == {
+            "original_token": None,
+            "no_token": "rejected",
+            "altered_claim": "rejected",
+            "alg_none": "accepted",
+            "alg_None": "rejected",
+            "alg_NONE": "rejected",
+        }
 
         forged = result["finding_check"]["headers"]["Authorization"].removeprefix("Bearer ")
         header_b64, _, signature_b64 = forged.split(".")
@@ -334,8 +369,9 @@ class TestJwtSignatureChecks:
         assert result["status"] == "forgeries_rejected"
         assert result["vulnerable"] is False
         assert result["finding_check"] is None
-        assert _outcomes(result)["altered_claim"] == "rejected"
-        assert _outcomes(result)["alg_none"] == "rejected"
+        outcomes = _outcomes(result)
+        for variant in ("altered_claim", "alg_none", "alg_None", "alg_NONE"):
+            assert outcomes[variant] == "rejected"
 
     def test_server_that_answers_everything_is_not_reported(self, api):
         """The trap: with no token rejected, an accepted forgery proves nothing."""
@@ -366,7 +402,7 @@ class TestJwtSignatureChecks:
 
         assert result["status"] == "inconclusive"
         assert result["vulnerable"] is False
-        assert "different bodies" in result["evidence"]
+        assert "a different body" in result["evidence"]
         assert _proxy_history.count == 2
 
     def test_token_the_endpoint_refuses_cannot_be_tested(self, api):
@@ -406,6 +442,139 @@ class TestJwtSignatureChecks:
         api.mode = "verifies"
         jwt_test_signature_checks.invoke({"url": api.url, "token": valid_token(), "method": "get"})
         assert {entry.method for entry in _proxy_history.get_all()} == {"GET"}
+
+    def test_alg_none_spelled_differently_is_reported(self, api):
+        """A server that refuses "none" by exact match and forgets the other spellings."""
+        api.mode = "blocks_lowercase_none"
+        result = _test_signature(api)
+
+        assert result["status"] == "signature_not_verified"
+        assert _outcomes(result) == {
+            "original_token": None,
+            "no_token": "rejected",
+            "altered_claim": "rejected",
+            "alg_none": "rejected",
+            "alg_None": "accepted",
+            "alg_NONE": "accepted",
+        }
+        assert 'alg "None" and no signature' in result["evidence"]
+        assert 'alg "NONE" and no signature' in result["evidence"]
+
+        forged = result["finding_check"]["headers"]["Authorization"].removeprefix("Bearer ")
+        assert decode_part(forged.split(".")[0])["alg"] == "None"
+        assert record_http_finding.invoke(result["finding_check"])["evidence_level"] == "observed"
+
+    def test_head_is_refused_because_it_has_no_body_to_compare(self, api):
+        """With HEAD every body is empty, so a refused token would look accepted."""
+        api.mode = "soft_error"
+        result = jwt_test_signature_checks.invoke(
+            {"url": api.url, "token": valid_token(), "method": "HEAD"}
+        )
+
+        assert result["status"] == "error"
+        assert result["vulnerable"] is False
+        assert result["finding_check"] is None
+        assert "HEAD" in result["evidence"]
+        assert _proxy_history.count == 0
+
+    def test_empty_success_body_cannot_show_acceptance(self, api):
+        """A verifying server whose good and bad answers are both an empty 200."""
+        api.mode = "soft_error"
+        api.success_body = ""
+        api.invalid_body = ""
+        result = _test_signature(api)
+
+        assert result["status"] == "inconclusive"
+        assert result["vulnerable"] is False
+        assert result["finding_check"] is None
+        assert _outcomes(result)["altered_claim"] == "unclear"
+        assert "no body" in result["evidence"]
+
+    def test_bodies_that_differ_after_5000_characters_are_not_equal(self, api):
+        """proxy_request returns 5000 characters; the difference here comes later."""
+        api.mode = "soft_error"
+        api.success_body = "A" * 6000 + "hello alice"
+        api.invalid_body = "A" * 6000 + "SESSION INVALID"
+        result = _test_signature(api)
+
+        assert result["status"] == "inconclusive"
+        assert result["vulnerable"] is False
+        assert result["finding_check"] is None
+        assert _outcomes(result)["altered_claim"] == "unclear"
+
+    def test_bodies_longer_than_the_proxy_keeps_are_never_called_equal(self, api):
+        api.mode = "soft_error"
+        api.success_body = "A" * 12000 + "hello alice"
+        api.invalid_body = "A" * 12000 + "SESSION INVALID"
+        result = _test_signature(api)
+
+        assert result["status"] == "inconclusive"
+        assert result["vulnerable"] is False
+        assert result["finding_check"] is None
+        assert "cut off" in result["evidence"]
+
+    def test_long_body_within_what_the_proxy_keeps_is_still_compared(self, api):
+        api.mode = "no_verify"
+        api.success_body = "A" * 6000 + "hello alice"
+        result = _test_signature(api)
+
+        assert result["status"] == "signature_not_verified"
+        assert _outcomes(result)["altered_claim"] == "accepted"
+
+    def test_unverified_but_too_long_to_compare_is_inconclusive(self, api):
+        """The stated limit: a real weakness behind a body the tool cannot see whole."""
+        api.mode = "no_verify"
+        api.success_body = "A" * 12000
+        result = _test_signature(api)
+
+        assert result["status"] == "inconclusive"
+        assert result["vulnerable"] is False
+        assert "cut off" in result["evidence"]
+
+    @pytest.mark.parametrize("status", [429, 500, 503])
+    def test_throttled_request_without_a_token_does_not_count_as_protection(self, api, status):
+        """An open endpoint whose second request happens to hit a rate limit."""
+        api.mode = "open"
+        api.status_for_request = {2: status}
+        result = _test_signature(api)
+
+        assert result["status"] == "inconclusive"
+        assert result["vulnerable"] is False
+        assert result["finding_check"] is None
+        assert f"status {status}" in result["evidence"]
+        assert _proxy_history.count == 2
+
+    def test_throttled_forged_tokens_do_not_count_as_rejected(self, api):
+        api.mode = "no_verify"
+        api.status_for_request = {3: 503, 4: 503, 5: 429, 6: 500}
+        result = _test_signature(api)
+
+        assert result["status"] == "inconclusive"
+        assert result["vulnerable"] is False
+        assert _outcomes(result)["altered_claim"] == "unclear"
+
+    def test_token_that_already_carries_the_probe_claim_is_still_altered(self, api):
+        api.mode = "verifies"
+        token = make_token({"sub": "alice", "exp": FAR_FUTURE, "clearwing_probe": "1"})
+        result = _test_signature(api, token)
+
+        assert result["status"] == "forgeries_rejected"
+        assert result["vulnerable"] is False
+        assert _outcomes(result)["altered_claim"] == "rejected"
+
+    def test_forged_token_equal_to_the_original_is_not_sent_as_a_forgery(self, api, monkeypatch):
+        api.mode = "verifies"
+        original = valid_token()
+        monkeypatch.setattr(jwt_tools, "_token_with_probe_claim", lambda parsed: original)
+        result = _test_signature(api, original)
+
+        assert result["status"] == "inconclusive"
+        assert result["vulnerable"] is False
+        assert result["finding_check"] is None
+        assert _outcomes(result)["altered_claim"] == "not_sent"
+        assert "equals the original" in result["evidence"]
+        # original, no token, and the three alg "none" spellings.
+        assert _proxy_history.count == 5
 
 
 class TestJwtCrackHmacSecret:
@@ -484,11 +653,11 @@ class TestJwtCrackHmacSecret:
         assert result["attempts"] == len(jwt_tools._COMMON_SECRETS)
 
     @pytest.mark.parametrize("alg", ["RS256", "ES256", "none"])
-    def test_non_hmac_algorithm_is_not_implemented(self, alg):
+    def test_non_hmac_algorithm_has_no_secret_to_guess(self, alg):
         token = f"{b64url_json({'alg': alg})}.{b64url_json({'sub': 'a'})}.{b64url(b'signature')}"
         result = jwt_crack_hmac_secret.invoke({"token": token})
 
-        assert result["status"] == "not_implemented"
+        assert result["status"] == "not_hmac"
         assert result["cracked"] is False
         assert result["attempts"] == 0
         assert alg in result["evidence"]
@@ -505,3 +674,14 @@ class TestJwtCrackHmacSecret:
         assert result["status"] == "error"
         assert result["cracked"] is False
         assert result["secret"] is None
+
+    def test_candidate_that_cannot_be_encoded_is_skipped_and_counted(self):
+        """A lone surrogate is a str that UTF-8 cannot encode."""
+        token = make_token({"sub": "a"}, secret="the-real-one")
+        result = jwt_crack_hmac_secret.func(
+            token=token, wordlist=["\ud800", 7, "k" * 300, "the-real-one"]
+        )
+
+        assert result["cracked"] is True
+        assert result["secret"] == "the-real-one"
+        assert result["skipped_candidates"] == 3

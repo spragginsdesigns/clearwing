@@ -34,15 +34,15 @@ Read from the result:
 jwt_test_signature_checks(url="https://target/api/me", token="eyJhbGciOi...")
 ```
 
-The tool sends the original token, no token, the token with an added claim and the original signature, and an `alg: none` token. Read `status`:
+The tool sends the original token, no token, the token with an added claim and the original signature, and unsigned tokens with alg `none`, `None` and `NONE`. Use an endpoint that only reads, with GET: it is requested up to six times. Read `status`:
 
 | status | Meaning | Next step |
 |--------|---------|-----------|
 | `signature_not_verified` | A forged token got the same status and body as the original | Record it (below) |
-| `forgeries_rejected` | Both forged tokens got a different status | Go to Step 3 |
+| `forgeries_rejected` | Every forged token got a different status | Go to Step 3 |
 | `endpoint_not_protected` | Same answer with and without a token | Pick an endpoint that needs the token; check whether this one should |
 | `token_not_accepted` | The original token did not get a 2xx | Get a fresh token |
-| `inconclusive` | The responses do not allow a conclusion | Compare the bodies in `observations` by hand |
+| `inconclusive` | The responses do not allow a conclusion (empty or very long bodies, a rate limit, same status with a different body) | Read each `reason` in `observations`; try another endpoint or compare by hand |
 
 ### Step 3: Try weak HMAC secrets
 
@@ -75,7 +75,7 @@ graphql_probe(url="https://target/graphql")
 
 `is_graphql` is true only if `{__typename}` returns a type name and a request that is not GraphQL does not. `introspection_enabled` is true only if the schema query returns a real root query type. With introspection on, `schema` lists type names and the fields of the root query type; read those for sensitive names (admin, internal, debug, token, password).
 
-A large schema does not fit in one proxy response. Read it in pieces:
+`introspection_enabled` is null when the query got no answer (a rate limit or server error); try again later. A schema listing longer than 10000 characters is not summarized. Read it in pieces:
 
 ```
 proxy_request(method="POST", url="https://target/graphql",

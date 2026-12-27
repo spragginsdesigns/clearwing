@@ -10,8 +10,14 @@ import json
 from typing import Any
 
 from clearwing.agent.tooling import tool
-from clearwing.agent.tools.recon.finding_check_tools import _send_through_proxy
-from clearwing.findings.live_checks import CheckError, HttpRequestSpec, ObservedResponse
+from clearwing.agent.tools.recon.finding_check_tools import send_through_proxy, stored_body
+from clearwing.findings.live_checks import (
+    CheckError,
+    HttpRequestSpec,
+    ObservedResponse,
+    describe_response,
+    is_rate_limit_or_server_error,
+)
 
 _TYPENAME_QUERY = "{__typename}"
 
@@ -32,7 +38,7 @@ _SCHEMA_LISTING_QUERY = "{__schema{types{name kind fields{name}}}}"
 _MAX_LISTED_NAMES = 50
 _MAX_NAME_CHARS = 100
 
-_BODY_EXCERPT_CHARS = 200
+_MAX_ERROR_MESSAGE_CHARS = 200
 
 _ALIAS_COUNT = 5
 
@@ -57,7 +63,7 @@ def _deep_type_query(depth: int) -> str:
 
 def _post_json(url: str, payload: Any) -> ObservedResponse:
     """POST a JSON payload to the endpoint through the proxy."""
-    return _send_through_proxy(
+    return send_through_proxy(
         HttpRequestSpec(
             method="POST",
             url=url,
@@ -67,12 +73,16 @@ def _post_json(url: str, payload: Any) -> ObservedResponse:
     )
 
 
-def _parsed_json(response: ObservedResponse) -> Any:
-    """The response body as JSON, or None if it is not JSON (or was cut off)."""
+def _json_or_none(text: str) -> Any:
     try:
-        return json.loads(response.body)
+        return json.loads(text)
     except (ValueError, RecursionError):
         return None
+
+
+def _parsed_json(response: ObservedResponse) -> Any:
+    """The response body as JSON, or None if it is not JSON (or was cut off)."""
+    return _json_or_none(response.body)
 
 
 def _data_of(parsed: Any) -> dict[str, Any]:
@@ -92,7 +102,7 @@ def _first_error_message(parsed: Any) -> str:
         return ""
     first = errors[0]
     message = first.get("message") if isinstance(first, dict) else first
-    return str(message)[:_BODY_EXCERPT_CHARS]
+    return str(message)[:_MAX_ERROR_MESSAGE_CHARS]
 
 
 def _has_typename(parsed: Any) -> bool:
@@ -101,13 +111,23 @@ def _has_typename(parsed: Any) -> bool:
 
 
 def _observation(what: str, response: ObservedResponse) -> dict[str, Any]:
-    return {
-        "request": what,
-        "status_code": response.status_code,
-        "body_excerpt": response.body[:_BODY_EXCERPT_CHARS],
-        "proxy_request_id": response.request_id,
-        "error": response.error,
-    }
+    return {"request": what, **describe_response(response)}
+
+
+def _no_answer_text(response: ObservedResponse) -> str:
+    """Say why a response is not an answer to the query, or return "" if it is one.
+
+    A dropped connection, a rate limit and a server error say nothing about
+    what the endpoint allows, so the caller reports "not known" for them.
+    """
+    if response.error:
+        return f"the request failed: {response.error}"
+    if is_rate_limit_or_server_error(response.status_code):
+        return (
+            f"status {response.status_code} is a rate limit or a server error, "
+            "not an answer to the query"
+        )
+    return ""
 
 
 def _refusal_text(response: ObservedResponse, parsed: Any) -> str:
@@ -276,8 +296,8 @@ def graphql_probe(url: str) -> dict:
     ``record_http_finding``. Pass them unchanged to record it, then call
     ``replay_finding`` to reproduce it.
 
-    Only endpoints that take a JSON POST are tested. The proxy returns the
-    first 5000 characters of a response, so the listing of a large schema is
+    Only endpoints that take a JSON POST are tested. The proxy keeps the
+    first 10000 characters of a response, so the listing of a larger schema is
     cut off; ``schema`` is then null and the evidence says so. Use
     ``proxy_request`` with a narrower ``__type(name: ...)`` query to read it
     in pieces.
@@ -290,7 +310,8 @@ def graphql_probe(url: str) -> dict:
         evidence, observations and finding_check. status is "graphql_detected",
         "not_graphql", "inconclusive" (a request got no answer) or "error"
         (the URL is malformed, nothing was sent). introspection_enabled is
-        null when it was not tested. schema has type_count, field_count,
+        null when it was not tested or the query got no answer (a failed
+        request, a 429 or a 5xx). schema has type_count, field_count,
         type_names and query_fields, with at most 50 names each.
     """
     try:
@@ -307,6 +328,13 @@ def graphql_probe(url: str) -> dict:
     observations.append(_observation("introspection_query", introspection_response))
     introspection = _parsed_json(introspection_response)
     query_type_name = _root_query_type_name(introspection)
+    no_answer = _no_answer_text(introspection_response)
+    if query_type_name is None and no_answer:
+        return _probe_result(
+            "graphql_detected",
+            f"{detection_evidence}. Introspection could not be tested: {no_answer}",
+            observations,
+        )
     if query_type_name is None:
         refusal = _refusal_text(introspection_response, introspection)
         return _probe_result(
@@ -324,13 +352,26 @@ def graphql_probe(url: str) -> dict:
 
     listing_response = _post_json(url, {"query": _SCHEMA_LISTING_QUERY})
     observations.append(_observation("schema_listing_query", listing_response))
-    listing = _data_of(_parsed_json(listing_response)).get("__schema")
+    # The history keeps twice as much of a body as proxy_request returns.
+    listing_body, listing_is_whole = stored_body(listing_response)
+    listing_json = _json_or_none(listing_body)
+    listing = _data_of(listing_json).get("__schema")
     types = listing.get("types") if isinstance(listing, dict) else None
     if not isinstance(types, list):
-        evidence += (
-            ". The listing of types could not be read: the response was not complete JSON "
-            "with a list of types (the proxy returns only the first 5000 characters)"
-        )
+        if listing_json is not None or listing_response.error:
+            evidence += ". The listing of types was not returned: " + _refusal_text(
+                listing_response, listing_json
+            )
+        elif not listing_is_whole:
+            evidence += (
+                ". The listing of types is too large to summarize: it is longer than the "
+                f"{len(listing_body)} characters of a response the proxy keeps"
+            )
+        else:
+            evidence += (
+                f". The listing of types was not returned: status "
+                f"{listing_response.status_code} with a body that is not JSON"
+            )
         return _probe_result(
             "graphql_detected", evidence, observations, introspection_enabled=True, check=check
         )
@@ -360,8 +401,9 @@ def _batching_observation(url: str, observations: list[dict[str, Any]]) -> dict[
             "accepted": True,
             "evidence": "an array of two queries was answered with an array of two results",
         }
-    if response.error:
-        return {"accepted": None, "evidence": f"the request failed: {response.error}"}
+    no_answer = _no_answer_text(response)
+    if no_answer:
+        return {"accepted": None, "evidence": f"not known: {no_answer}"}
     return {
         "accepted": False,
         "evidence": "an array of two queries was not answered with two results: "
@@ -384,11 +426,12 @@ def _alias_observation(url: str, observations: list[dict[str, Any]]) -> dict[str
             "evidence": f"one query with {_ALIAS_COUNT} aliases of the same field "
             f"returned all {_ALIAS_COUNT} values",
         }
-    if response.error:
+    no_answer = _no_answer_text(response)
+    if no_answer:
         return {
             "accepted": None,
             "alias_count": _ALIAS_COUNT,
-            "evidence": f"the request failed: {response.error}",
+            "evidence": f"not known: {no_answer}",
         }
     return {
         "accepted": False,
@@ -429,9 +472,9 @@ def _depth_observation(url: str, observations: list[dict[str, Any]]) -> dict[str
             f"a query nested {_DEEP_QUERY_DEPTH} levels deep was answered with data; "
             "any depth limit is above that"
         )
-    elif deep_response.error:
+    elif _no_answer_text(deep_response):
         result["accepted"] = None
-        result["evidence"] = f"the request failed: {deep_response.error}"
+        result["evidence"] = f"not known: {_no_answer_text(deep_response)}"
     else:
         result["accepted"] = False
         result["evidence"] = (

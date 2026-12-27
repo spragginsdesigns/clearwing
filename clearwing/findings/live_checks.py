@@ -48,6 +48,13 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 # How much of a response body is kept with the finding as proof of what was seen.
 _BODY_EXCERPT_CHARS = 300
 
+# Request headers whose value is a credential. A check keeps them so it can be
+# sent again; anything written for a reader shows the name and hides the value.
+_CREDENTIAL_HEADERS = frozenset(
+    {"authorization", "proxy-authorization", "cookie", "x-api-key", "x-auth-token"}
+)
+REDACTED_HEADER_VALUE = "[redacted]"
+
 
 class CheckError(ValueError):
     """A replayable check is malformed and cannot be run."""
@@ -281,15 +288,28 @@ def response_matches(check: HttpCheck, response: ObservedResponse) -> tuple[bool
     return True, "the response met the expectation"
 
 
-def _observation(response: ObservedResponse, matched: bool) -> dict[str, Any]:
-    """The part of a response that is kept with the finding."""
+def is_rate_limit_or_server_error(status_code: int) -> bool:
+    """True for a status that says the server did not get to judge the request.
+
+    A 429 or a 5xx is about the server's load or health. Tools that compare
+    responses must not read it as the target refusing or accepting something.
+    """
+    return status_code == 429 or 500 <= status_code <= 599
+
+
+def describe_response(response: ObservedResponse) -> dict[str, Any]:
+    """The part of a response that is kept as a record of what was seen."""
     return {
         "status_code": response.status_code,
-        "matched": matched,
         "body_excerpt": response.body[:_BODY_EXCERPT_CHARS],
         "proxy_request_id": response.request_id,
         "error": response.error,
     }
+
+
+def _observation(response: ObservedResponse, matched: bool) -> dict[str, Any]:
+    """What a check's request showed, and whether it met the expectation."""
+    return {**describe_response(response), "matched": matched}
 
 
 def run_check(check: HttpCheck, send: Sender) -> CheckResult:
@@ -379,6 +399,36 @@ def new_http_finding(
         "check": check.to_dict(),
     }
     return replay_finding_check(unproven, send)
+
+
+def _without_credential_values(request: Any) -> Any:
+    """A stored request with the values of its credential headers hidden."""
+    if not isinstance(request, dict) or not isinstance(request.get("headers"), dict):
+        return request
+    headers = {
+        name: REDACTED_HEADER_VALUE if str(name).lower() in _CREDENTIAL_HEADERS else value
+        for name, value in request["headers"].items()
+    }
+    return {**request, "headers": headers}
+
+
+def finding_without_credentials(finding: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of the finding that is safe to print or hand to a client.
+
+    A check's headers can hold a session cookie or a bearer token. Reports,
+    the console and the web API get this copy, with the header names kept and
+    the values hidden. The finding in the tools' store is not touched, so a
+    replay still sends the real headers.
+    """
+    check = finding.get("check")
+    if not isinstance(check, dict):
+        return finding
+    safe_check = {
+        **check,
+        "request": _without_credential_values(check.get("request")),
+        "control": _without_credential_values(check.get("control")),
+    }
+    return {**finding, "check": safe_check}
 
 
 def evidence_label(finding: dict[str, Any]) -> str:

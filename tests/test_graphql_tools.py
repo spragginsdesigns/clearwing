@@ -55,6 +55,12 @@ class _GraphQLServer(ThreadingHTTPServer):
     # all: run every operation of an array. refuse: answer an array with 400.
     # first_only: take the array but run only its first operation.
     batching = "all"
+    # What the root query type says its kind is; a real schema says OBJECT.
+    query_type_kind: str | None = "OBJECT"
+    # A status the introspection query gets instead of an answer, like a rate limiter's.
+    introspection_http_status: int | None = None
+    listing_refused = False
+    batch_http_status: int | None = None
     max_aliases: int | None = None
     max_depth: int | None = None
     types = APP_TYPES + INTROSPECTION_TYPES
@@ -85,8 +91,13 @@ class _GraphQLServer(ThreadingHTTPServer):
         if self.introspection_stub:
             return {"data": {"__schema": None, "__type": None}}
         if query == "{__schema{queryType{name kind}}}":
-            return {"data": {"__schema": {"queryType": {"name": "Query", "kind": "OBJECT"}}}}
+            query_type = {"name": "Query"}
+            if self.query_type_kind is not None:
+                query_type["kind"] = self.query_type_kind
+            return {"data": {"__schema": {"queryType": query_type}}}
         if query == "{__schema{types{name kind fields{name}}}}":
+            if self.listing_refused:
+                return _errors("Listing every type is not allowed")
             return {"data": {"__schema": {"types": self.types}}}
         if query == '{__type(name:"__Type"){name}}':
             return {"data": {"__type": {"name": "__Type"}}}
@@ -131,7 +142,9 @@ class _GraphQLHandler(BaseHTTPRequestHandler):
             self._reply(400, json.dumps(_errors("The request body is not JSON")))
             return
 
-        if isinstance(payload, list):
+        if isinstance(payload, list) and server.batch_http_status is not None:
+            self._reply(server.batch_http_status, "try again later", content_type="text/plain")
+        elif isinstance(payload, list):
             if server.batching == "refuse":
                 self._reply(400, json.dumps(_errors("Batched queries are not supported")))
                 return
@@ -139,6 +152,10 @@ class _GraphQLHandler(BaseHTTPRequestHandler):
             results = [server.execute(operation.get("query", "")) for operation in operations]
             self._reply(200, json.dumps(results))
         elif isinstance(payload, dict) and isinstance(payload.get("query"), str):
+            throttled = server.introspection_http_status
+            if throttled is not None and payload["query"].startswith("{__schema{queryType"):
+                self._reply(throttled, "try again later", content_type="text/plain")
+                return
             self._reply(200, json.dumps(server.execute(payload["query"])))
         else:
             self._reply(400, json.dumps(_errors("Must provide a query string")))
@@ -266,7 +283,19 @@ class TestGraphQLProbe:
         assert result["finding_check"] is None
         assert _proxy_history.count == 1
 
-    def test_schema_too_large_for_the_proxy_is_reported_as_unread(self, endpoint):
+    def test_schema_larger_than_one_proxy_response_is_still_summarized(self, endpoint):
+        """About 6000 characters: more than proxy_request returns, less than it keeps."""
+        endpoint.types = [
+            {"name": f"Type{number}", "kind": "OBJECT", "fields": [{"name": "id"}]}
+            for number in range(100)
+        ]
+        result = _probe(endpoint)
+
+        assert result["introspection_enabled"] is True
+        assert result["schema"]["type_count"] == 100
+        assert result["schema"]["field_count"] == 100
+
+    def test_schema_too_large_for_the_proxy_history_is_reported_as_unread(self, endpoint):
         endpoint.types = [
             {"name": f"Type{number}", "kind": "OBJECT", "fields": [{"name": "id"}]}
             for number in range(300)
@@ -275,8 +304,36 @@ class TestGraphQLProbe:
 
         assert result["introspection_enabled"] is True
         assert result["schema"] is None
-        assert "could not be read" in result["evidence"]
+        assert "too large to summarize" in result["evidence"]
         assert result["finding_check"] is not None
+
+    def test_refused_listing_is_not_blamed_on_its_size(self, endpoint):
+        endpoint.listing_refused = True
+        result = _probe(endpoint)
+
+        assert result["introspection_enabled"] is True
+        assert result["schema"] is None
+        assert "Listing every type is not allowed" in result["evidence"]
+        assert "too large" not in result["evidence"]
+
+    @pytest.mark.parametrize("kind", [None, "INTERFACE", "SCALAR"])
+    def test_root_query_type_that_is_not_an_object_is_not_a_schema(self, endpoint, kind):
+        endpoint.query_type_kind = kind
+        result = _probe(endpoint)
+
+        assert result["is_graphql"] is True
+        assert result["introspection_enabled"] is False
+        assert result["finding_check"] is None
+
+    @pytest.mark.parametrize("status", [429, 500, 503])
+    def test_unanswered_introspection_query_is_not_reported_as_disabled(self, endpoint, status):
+        endpoint.introspection_http_status = status
+        result = _probe(endpoint)
+
+        assert result["is_graphql"] is True
+        assert result["introspection_enabled"] is None
+        assert result["finding_check"] is None
+        assert f"status {status}" in result["evidence"]
 
     def test_listed_names_are_bounded(self, endpoint):
         endpoint.types = [
@@ -377,6 +434,15 @@ class TestGraphQLLimits:
         result = _limits(endpoint)
 
         assert result["batching"]["accepted"] is False
+        assert result["aliases"]["accepted"] is True
+
+    @pytest.mark.parametrize("status", [429, 503])
+    def test_throttled_batch_is_not_reported_as_refused(self, endpoint, status):
+        endpoint.batch_http_status = status
+        result = _limits(endpoint)
+
+        assert result["batching"]["accepted"] is None
+        assert f"status {status}" in result["batching"]["evidence"]
         assert result["aliases"]["accepted"] is True
 
     def test_server_that_answers_everything_alike_is_not_tested(self, endpoint):
