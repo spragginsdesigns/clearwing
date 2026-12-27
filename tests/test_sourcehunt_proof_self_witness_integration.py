@@ -162,8 +162,18 @@ async def test_report_printed_by_the_target_does_not_become_a_finding(tmp_path: 
             "malloc(16)",
             "    if (argc < 2) return 0;\n    return parse_packet(argv[1], strlen(argv[1]));\n",
         ),
+        # The same, but only names of 33 to 47 characters overflow. The input's
+        # name is 39 characters, so a control under a longer name would be
+        # turned away by the length check and the input would get the credit.
+        (
+            "malloc(32)",
+            "    if (argc < 2) return 0;\n"
+            "    size_t name_length = strlen(argv[1]);\n"
+            "    if (name_length >= 48) return 1;\n"
+            "    return parse_packet(argv[1], name_length);\n",
+        ),
     ],
-    ids=["ignores-its-input", "uses-the-file-name-as-data"],
+    ids=["ignores-its-input", "uses-the-file-name-as-data", "only-some-name-lengths-overflow"],
 )
 async def test_main_that_overflows_whatever_its_input_holds_stays_incomplete(
     tmp_path: Path, allocation: str, main_body: str

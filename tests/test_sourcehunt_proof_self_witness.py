@@ -592,18 +592,17 @@ def test_main_that_crashes_on_an_empty_input_too_is_not_proven(tmp_path: Path) -
     kinds = sorted(evidence.kind for evidence in store.latest(Evidence).values())
     assert kinds == [CONTROL_RUN_CRASH, DIRECT_CALL_CRASH, "harness_build"]
     assert not _funnel(store).dynamic_evidence_acquired
-    # The control was an empty file under a name of another length than the
-    # input's, and the run on the real input was not needed.
+    # The control was an empty file under a different name of the same length
+    # as the input's, and the run on the real input was not needed.
     through_main = [command for command in runner.commands if THROUGH_MAIN in command]
     control_paths = {command[-1] for command in through_main}
     (control_path,) = control_paths
     (input_path,) = (
-        path
-        for path in runner.files
-        if path.startswith("/scratch/clearwing-witness-") and path != control_path
+        path for path in runner.files if path.startswith("/scratch/clearwing-witness-")
     )
     assert runner.files[control_path] == b""
-    assert len(control_path) != len(input_path)
+    assert control_path != input_path
+    assert len(control_path) == len(input_path)
 
 
 def test_control_runs_before_the_input_and_both_go_through_main(tmp_path: Path) -> None:
@@ -617,8 +616,8 @@ def test_control_runs_before_the_input_and_both_go_through_main(tmp_path: Path) 
     assert "An empty input did not." in result.reason
     paths = [command[-1] for command in runner.commands if THROUGH_MAIN in command]
     assert len(paths) == 6
-    assert all(path.endswith("-empty-control") for path in paths[:3])
-    assert not any(path.endswith("-empty-control") for path in paths[3:])
+    assert all(path.startswith("/scratch/clearwing-control-") for path in paths[:3])
+    assert all(path.startswith("/scratch/clearwing-witness-") for path in paths[3:])
 
 
 def test_target_that_calls_into_another_file_is_linked_with_the_project(tmp_path: Path) -> None:
@@ -849,7 +848,7 @@ class _ScriptedRunner:
             log_path, replayed = command[4], command[5:]
             if THROUGH_MAIN not in replayed:
                 self.logs[log_path] = self.harness_output
-            elif replayed[-1].endswith("-empty-control"):
+            elif replayed[-1].startswith("/scratch/clearwing-control-"):
                 self.logs[log_path] = self.control_output
             else:
                 self.logs[log_path] = self.program_output
