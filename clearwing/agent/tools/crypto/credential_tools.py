@@ -415,6 +415,7 @@ def enumerate_secret_key_format(
     if not interrupt(f"About to probe {target} for Secret Key format information"):
         return {"error": "User declined Secret Key format enumeration."}
 
+    effective_entropy = round(26 * _SECRET_KEY_CHARSET_BITS, 1)
     format_analysis = {
         "known_format": "A3-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX",
         "prefix": "A3",
@@ -425,7 +426,7 @@ def enumerate_secret_key_format(
         "charset": _SECRET_KEY_CHARSET,
         "charset_size": len(_SECRET_KEY_CHARSET),
         "bits_per_char": round(_SECRET_KEY_CHARSET_BITS, 2),
-        "total_entropy_bits": round(26 * _SECRET_KEY_CHARSET_BITS, 1),
+        "total_entropy_bits": effective_entropy,
         "raw_bytes": 128 // 8,
     }
 
@@ -488,7 +489,6 @@ def enumerate_secret_key_format(
     if enrollment_result.get("reveals_format") or enrollment_result.get("reveals_generation"):
         predictability_risks.append("Enrollment endpoint leaks key format or generation details.")
 
-    effective_entropy = format_analysis["total_entropy_bits"]
     if effective_entropy >= 128:
         entropy_assessment = (
             f"Secret Key provides ~{effective_entropy:.0f} bits of entropy. "

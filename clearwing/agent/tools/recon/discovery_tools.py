@@ -46,7 +46,8 @@ def _http_get(url: str, *, timeout: int = _HTTP_TIMEOUT, accept: str = "*/*") ->
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT, "Accept": accept})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
-            return response.read(_MAX_BYTES).decode("utf-8", errors="replace")
+            body: str = response.read(_MAX_BYTES).decode("utf-8", errors="replace")
+            return body
     except (urllib.error.URLError, OSError, ValueError) as exc:
         logger.debug("HTTP GET failed for %s: %s", url, exc)
         return ""
@@ -160,7 +161,8 @@ def resolve_name(name: str) -> list[str]:
         infos = socket.getaddrinfo(name, None)
     except (socket.gaierror, OSError, UnicodeError):
         return []
-    return sorted({info[4][0] for info in infos})
+    # The address is already a str; typeshed adds int for Pythons built without IPv6.
+    return sorted({str(info[4][0]) for info in infos})
 
 
 def probe_url(url: str, *, timeout: int = 10) -> dict:

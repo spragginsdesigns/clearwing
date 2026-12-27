@@ -237,7 +237,7 @@ def build_reporting_tools(ctx: HunterContext) -> list:
         code_snippet: str = "",
         note: str = "",
         **_: object,
-    ) -> str:
+    ) -> str | dict[str, object]:
         """Record one step in the vulnerability trace being built.
 
         Call this AS YOU READ CODE to build an incremental path from
@@ -327,7 +327,7 @@ def build_reporting_tools(ctx: HunterContext) -> list:
         key_material_exposed: str = "",
         trace: dict | list | str | None = None,
         **_: object,
-    ) -> str:
+    ) -> str | dict[str, object]:
         """Record a finding into the hunter's state.
 
         The hunter MUST call this tool to report a vulnerability. Findings
@@ -361,7 +361,7 @@ def build_reporting_tools(ctx: HunterContext) -> list:
             trace: Optional compatibility trace or summary. Streamed trace
                 steps take precedence when present.
         """
-        normalized_trace: dict | None
+        normalized_trace: dict | list | None
         if isinstance(trace, str):
             try:
                 normalized_trace = json.loads(trace)

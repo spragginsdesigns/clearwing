@@ -62,15 +62,16 @@ def _sandbox_path(raw_path: str) -> str:
 
 
 def _workspace_integrity(ctx: HunterContext) -> dict:
-    baseline = getattr(ctx.sandbox, "workspace_baseline_commit", None)
-    if not isinstance(baseline, str) or len(baseline) != 40:
+    sandbox = ctx.sandbox
+    baseline = getattr(sandbox, "workspace_baseline_commit", None)
+    if sandbox is None or not isinstance(baseline, str) or len(baseline) != 40:
         return {"available": False, "valid": False}
     command = (
         "cd /workspace && "
         f"git rev-parse HEAD && git diff --name-only {shlex.quote(baseline)} -- && "
         "git status --porcelain --untracked-files=all"
     )
-    result = ctx.sandbox.exec(command, timeout=30)
+    result = sandbox.exec(command, timeout=30)
     lines = result.stdout.splitlines()
     head = lines[0].strip() if lines else ""
     changed = [line.strip() for line in lines[1:] if line.strip()]

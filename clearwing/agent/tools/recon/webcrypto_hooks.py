@@ -294,6 +294,7 @@ def _flush_js_log(tab_name: str) -> list[dict]:
     page = _browser_state.get("tabs", {}).get(tab_name)
     if page is None:
         return []
+    raw: list[dict]
     try:
         raw = page.evaluate(
             "window.__clearwing_crypto_flush ? window.__clearwing_crypto_flush() : []"
@@ -445,7 +446,8 @@ def clear_webcrypto_log(tab_name: str = "default") -> dict:
 def _extract_algo_name(entry: CryptoLogEntry) -> str:
     algo = entry.algorithm
     if isinstance(algo, dict):
-        return algo.get("name", algo.get("hex", ""))
+        name: str = algo.get("name", algo.get("hex", ""))
+        return name
     return ""
 
 

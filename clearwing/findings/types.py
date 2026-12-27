@@ -103,7 +103,7 @@ class TraceStep(BaseModel):
     def _serialize_truncation_metadata(self, handler: Any) -> dict[str, Any]:
         """Keep the legacy trace-step payload unchanged unless truncation occurred."""
 
-        data = handler(self)
+        data: dict[str, Any] = handler(self)
         if not self.truncated:
             data.pop("truncated", None)
             data.pop("original_chars", None)
