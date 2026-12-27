@@ -78,7 +78,13 @@ from .validation import (
     ValidationManifest,
     ValidationRequest,
 )
-from .witness import WITNESS_ACTIONS, WITNESS_LIMITATION, WITNESS_MECHANISM, run_witness
+from .witness import (
+    WITNESS_ACTIONS,
+    WITNESS_LIMITATION,
+    WITNESS_MECHANISM,
+    WitnessResult,
+    run_witness,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -192,6 +198,8 @@ class ProofFlowRunner:
         self.command_runner = command_runner
         self.model_client_factory = model_client_factory
         self._sandbox: HunterSandbox | None = None
+        # One witness per candidate: it answers both obligations it can resolve.
+        self._witness_results: dict[tuple[str, str], WitnessResult] = {}
 
     async def arun(self) -> ProofFlowResult:  # noqa: C901
         started = time.monotonic()
@@ -1128,15 +1136,18 @@ class ProofFlowRunner:
             or WITNESS_ACTIONS.get(obligation.predicate) != action.template
         ):
             return None, []
-        result = run_witness(
-            store,
-            command_runner,
-            candidate,
-            facts,
-            self._compile_commands_path(repo_path),
-            repo_path,
-        )
-        graph.reload()
+        key = (candidate.snapshot_id, candidate.logical_id)
+        if key not in self._witness_results:
+            self._witness_results[key] = run_witness(
+                store,
+                command_runner,
+                candidate,
+                facts,
+                self._compile_commands_path(repo_path),
+                repo_path,
+            )
+            graph.reload()
+        result = self._witness_results[key]
         if not result.proven:
             # Blocked, never disproven: a fuzzer that found nothing in a few
             # seconds says nothing about whether the write is safe.

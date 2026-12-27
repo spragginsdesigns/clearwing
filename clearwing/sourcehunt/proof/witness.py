@@ -19,6 +19,11 @@ Step 3 calls the function directly, so it can pass arguments that no caller
 ever would. On its own it is recorded under its own evidence kind
 (``direct_call_sanitizer_crash``) and proves nothing. Only step 4, the program
 crashing at the same place on its own input path, resolves a proof obligation.
+Before step 4 the program is run on an empty input. If it reports the write
+then too, the crash does not depend on the input and nothing is resolved.
+
+A report is read only from the log file ASan is told to write, because the
+program can print anything it likes.
 
 The ``main`` must be in the target file. A ``main`` in another file is not
 tried: nothing here can tell a shipped program from a test driver that calls
@@ -45,6 +50,7 @@ from .extractors import CommandRunner, CompilationDatabase, ProofPreflightError
 from .models import Candidate, Evidence, Fact
 from .store import ProofStore
 from .validation import (
+    CONTROL_RUN_CRASH,
     DIRECT_CALL_CRASH,
     CrashSite,
     HarnessTemplateSpec,
@@ -69,8 +75,10 @@ WITNESS_LIMITATION = (
     "it to the target file's own main, on stdin and as the file named by argv[1]. "
     "The target file was built alone or, when the link needed them, with the "
     "project's other source files compiled with default flags, which is not the "
-    "project's own build. This does not show that the build matches a real "
-    "deployment or that a security boundary is crossed."
+    "project's own build. The crash report is read from a log file that ASan "
+    "writes, not from the program's output, but a target that reads ASAN_OPTIONS "
+    "and writes that file itself could still forge it. This does not show that "
+    "the build matches a real deployment or that a security boundary is crossed."
 )
 
 # Clang prints a function type as "int (const char *, size_t)". Parentheses
@@ -149,7 +157,13 @@ def derive_witness(
         raise NoWitness(f"the harness template does not declare {signature} as written")
 
     include_dirs, defines = _build_flags(compile_commands_path, repo_root, target_file)
-    source_path = runner.map_path((repo_root / target_file).resolve())
+    try:
+        source_path = runner.map_path((repo_root / target_file).resolve())
+    except ProofPreflightError as exc:
+        raise NoWitness(str(exc)) from exc
+    if any(character.isspace() for character in source_path):
+        # A stack frame is read as "function file:line", split at the space.
+        raise NoWitness(f"path not supported: {source_path!r} contains whitespace")
     harness_arguments = list(defines)
     program_build = None
     if any(fact.kind == "function_range" and fact.subject == "main" for fact in file_facts):
@@ -235,7 +249,7 @@ def run_witness(
         crash_input_uri,
         command=(preparation.command[0], input_path),
         entry="generated libFuzzer harness that calls the function directly",
-        direct_call=True,
+        record_crash_as=DIRECT_CALL_CRASH,
     )
     evidence_ids.append(direct.evidence.logical_id)
     if direct.reproductions < REPLAYS:
@@ -268,6 +282,30 @@ def run_witness(
         return WitnessResult(
             False, direct_only + f"{site.source_path} does not build as a program", evidence_ids
         )
+    binary = plan.program_build[-1]
+    # Control: the same program on an empty input. If it reports the write
+    # anyway, the stored input is not what causes it. The control's file name
+    # is longer than the input's, in case main uses argv[1] itself as the data.
+    control_path = f"{input_path}-empty-control"
+    runner.write_file(control_path, b"")
+    control = _replay(
+        store,
+        runner,
+        candidate,
+        site,
+        repo_root,
+        crash_input_uri,
+        command=_through_main(binary, control_path),
+        entry="control: the target file's own main on an empty input",
+        record_crash_as=CONTROL_RUN_CRASH,
+    )
+    evidence_ids.append(control.evidence.logical_id)
+    if control.reproductions:
+        reason = direct_only + (
+            f"the main of {site.source_path} reports the write regardless of input: "
+            f"it did so on an empty input in {control.reproductions}/{control.runs} runs"
+        )
+        return WitnessResult(False, reason, evidence_ids)
     program = _replay(
         store,
         runner,
@@ -275,8 +313,7 @@ def run_witness(
         site,
         repo_root,
         crash_input_uri,
-        # The input is given both ways a small program usually reads one.
-        command=("sh", "-c", '"$1" "$2" < "$2"', "sh", plan.program_build[-1], input_path),
+        command=_through_main(binary, input_path),
         entry="the target file's own main, input on stdin and as argv[1]",
     )
     evidence_ids.append(program.evidence.logical_id)
@@ -289,9 +326,14 @@ def run_witness(
     observed = (
         f"Stored input {crash_input_uri}, given to the main of {site.source_path}, made ASan "
         f"report the write in {site.function} overflowing its allocation in "
-        f"{program.reproductions}/{program.runs} runs."
+        f"{program.reproductions}/{program.runs} runs. An empty input did not."
     )
     return WitnessResult(True, observed, evidence_ids)
+
+
+def _through_main(binary: str, input_path: str) -> tuple[str, ...]:
+    """Return the command that gives a file to a program both ways it may read one."""
+    return ("sh", "-c", '"$1" "$2" < "$2"', "sh", binary, input_path)
 
 
 def _replay(
@@ -304,9 +346,9 @@ def _replay(
     *,
     command: tuple[str, ...],
     entry: str,
-    direct_call: bool = False,
+    record_crash_as: str = "",
 ) -> ValidationResult:
-    """Run ``command`` on the stored input and count crashes at the site."""
+    """Run ``command`` three times and count crashes at the site."""
     return SanitizerValidationBackend(runner, store).validate(
         ValidationRequest(
             snapshot_id=candidate.snapshot_id,
@@ -324,7 +366,7 @@ def _replay(
             },
             required_reproductions=REPLAYS,
             crash_site=site,
-            direct_call=direct_call,
+            record_crash_as=record_crash_as,
         )
     )
 

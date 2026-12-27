@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, cast
@@ -26,6 +27,20 @@ from .store import ProofStore
 # for "sanitizer_crash" (certificates, the eval funnel, learning profiles)
 # reads it as a confirmed crash.
 DIRECT_CALL_CRASH = "direct_call_sanitizer_crash"
+# A sanitizer crash of the program on an input that was not meant to crash it.
+# It shows that the crash does not depend on the input, so it is not a
+# confirmed crash either.
+CONTROL_RUN_CRASH = "control_run_sanitizer_crash"
+
+# Runs a command with ASan told to write its report to a file. $1 is the file
+# name without the ".<pid>" that ASan adds; the rest is the command. Whatever
+# ASAN_OPTIONS the sandbox already has is kept.
+_RUN_WITH_SANITIZER_LOG = (
+    'ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}log_path=$1"; '
+    'export ASAN_OPTIONS; shift; exec "$@"'
+)
+# Prints the report files of one run and removes them.
+_READ_SANITIZER_LOG = 'cat "$1".* 2>/dev/null; rm -f "$1".*'
 
 DynamicAction = Literal[
     "harness",
@@ -235,11 +250,13 @@ class ValidationRequest:
     output_regex: str | None = None
     evidence_kind: str | None = None
     required_reproductions: int = 1
-    # When set, a sanitizer report counts only if it is at this site.
+    # When set, a sanitizer report counts only if it is at this site, and the
+    # report is read from a file that ASan writes, never from what the command
+    # prints: the target could print text that looks like a report.
     crash_site: CrashSite | None = None
-    # The command is a harness that calls the function directly, so a crash is
-    # recorded as DIRECT_CALL_CRASH instead of "sanitizer_crash".
-    direct_call: bool = False
+    # When set, a crash is recorded under this kind instead of a decisive one
+    # such as "sanitizer_crash". Used for runs whose crash confirms nothing.
+    record_crash_as: str = ""
 
 
 class RunnerAsSandbox:
@@ -273,6 +290,7 @@ def link_in_sandbox(
 ) -> ExecResult:
     """Build with clang; add the project's other source files if the link needs them."""
     return link_with_project(
+        # Not a full SandboxInstance: link_with_project only calls exec().
         cast(SandboxInstance, RunnerAsSandbox(runner, repo_root)),
         command,
         target_file=target_file,
@@ -436,14 +454,19 @@ class SanitizerValidationBackend:
         combined = ""
         signatures: set[str] = set()
         for attempt in range(1, max(1, request.repeats) + 1):
-            result = self.runner.run(
-                request.command,
-                cwd=request.cwd,
-                timeout=request.timeout_seconds,
-            )
-            output = f"{result.stdout}\n{result.stderr}"
+            if request.crash_site is None:
+                result = self.runner.run(
+                    request.command,
+                    cwd=request.cwd,
+                    timeout=request.timeout_seconds,
+                )
+                output = f"{result.stdout}\n{result.stderr}"
+                report = output
+            else:
+                result, report = self._run_with_sanitizer_log(request)
+                output = f"{result.stdout}\n{result.stderr}\n--- sanitizer log file ---\n{report}"
             combined += f"\n--- attempt {attempt} ---\n{output}"
-            signature = _sanitizer_signature(output)
+            signature = _sanitizer_signature(report)
             observation: dict[str, object] = {
                 "attempt": attempt,
                 "exit_code": result.exit_code,
@@ -451,7 +474,7 @@ class SanitizerValidationBackend:
                 "sanitizer_signature": signature,
             }
             if request.crash_site is not None:
-                at_site = heap_overflow_is_at_site(output, request.crash_site)
+                at_site = heap_overflow_is_at_site(report, request.crash_site)
                 observation["at_crash_site"] = at_site
                 if not at_site:
                     # Keep what was seen, but do not count it for this candidate.
@@ -470,8 +493,8 @@ class SanitizerValidationBackend:
             },
         )
         evidence_kind = _evidence_kind(signatures)
-        if request.direct_call and evidence_kind == "sanitizer_crash":
-            evidence_kind = DIRECT_CALL_CRASH
+        if request.record_crash_as and evidence_kind != "runtime_execution":
+            evidence_kind = request.record_crash_as
         evidence = Evidence(
             snapshot_id=request.snapshot_id,
             kind=evidence_kind,
@@ -498,6 +521,22 @@ class SanitizerValidationBackend:
             runs=max(1, request.repeats),
             reproductions=reproductions,
         )
+
+    def _run_with_sanitizer_log(self, request: ValidationRequest) -> tuple[CommandResult, str]:
+        """Run the command once; return its result and what ASan wrote to its log file."""
+        # New for every run, and not something the target's source can contain.
+        log_path = f"/scratch/clearwing-sanitizer-{secrets.token_hex(16)}"
+        result = self.runner.run(
+            ["sh", "-c", _RUN_WITH_SANITIZER_LOG, "sh", log_path, *request.command],
+            cwd=request.cwd,
+            timeout=request.timeout_seconds,
+        )
+        log = self.runner.run(
+            ["sh", "-c", _READ_SANITIZER_LOG, "sh", log_path],
+            cwd=request.cwd,
+            timeout=60,
+        )
+        return result, log.stdout
 
 
 class CommandValidationBackend:
@@ -612,6 +651,10 @@ _SOURCE_FRAME = re.compile(
 )
 
 
+# The start of every ASan report: "==1234==ERROR: AddressSanitizer: <kind> ...".
+_REPORT_HEADER = re.compile(r"^==\d+==ERROR: AddressSanitizer: ", re.MULTILINE)
+
+
 def _first_source_frame(report_lines: list[str], heading: str) -> re.Match[str] | None:
     """Return the innermost frame with a source line in the stack under ``heading``."""
     for index, line in enumerate(report_lines):
@@ -648,8 +691,16 @@ def heap_overflow_is_at_site(report: str, site: CrashSite) -> bool:
     overflowed, so an overflow of the harness's own input buffer is rejected
     even when the faulting statement is in the target function.
     """
-    # The "ERROR:" prefix matters: the SUMMARY line at the end repeats the kind.
-    if "ERROR: AddressSanitizer: heap-buffer-overflow" not in report:
+    # One run can hold several reports. Each is judged alone, so the write of
+    # one report and the allocation of another never add up to a match.
+    # Splitting gives the text before the first report, then one piece per
+    # report, each starting with its kind.
+    return any(_one_report_is_at_site(block, site) for block in _REPORT_HEADER.split(report)[1:])
+
+
+def _one_report_is_at_site(report: str, site: CrashSite) -> bool:
+    """Judge one report, given as its text after "ERROR: AddressSanitizer: "."""
+    if not report.startswith("heap-buffer-overflow"):
         return False
     report_lines = report.splitlines()
     write = _first_source_frame(report_lines, r"WRITE of size \d+")

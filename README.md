@@ -270,9 +270,12 @@ performed only from a typed `--validation-manifest` inside the sandbox; add
 `--proof-self-witness` (off by default) covers one case without a manifest: a
 C heap-write candidate whose function takes `(bytes, length)` or a C string.
 Clearwing fuzzes that function in the sandbox, stores the crashing input, and
-resolves the trigger and runtime obligations only if the file's own `main`
-crashes at the same write on that input. A function that crashes only when
-called directly stays incomplete.
+resolves the trigger and runtime obligations only if a `main` in the same
+file as the function crashes at the same write on that input and does not on
+an empty input. A function that crashes only when called directly, or whose
+`main` is in another file, stays incomplete. The crash report is read from a
+log file that ASan writes rather than from the program's output; a target
+that reads `ASAN_OPTIONS` and writes that file itself could still forge one.
 
 Each session is written under `<output-dir>/sh-<session-id>/`. Start with
 `manifest.json`, which records the engine, snapshot, blind boundary, run

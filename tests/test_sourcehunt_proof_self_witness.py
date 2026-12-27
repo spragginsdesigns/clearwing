@@ -28,9 +28,12 @@ from clearwing.sourcehunt.proof import (
     validation,
 )
 from clearwing.sourcehunt.proof import engine as proof_engine
-from clearwing.sourcehunt.proof.extractors import CommandResult
+from clearwing.sourcehunt.proof.extractors import CommandResult, ProofPreflightError
 from clearwing.sourcehunt.proof.plans import ProofPlanRegistry
 from clearwing.sourcehunt.proof.validation import (
+    _READ_SANITIZER_LOG,
+    _RUN_WITH_SANITIZER_LOG,
+    CONTROL_RUN_CRASH,
     DIRECT_CALL_CRASH,
     CrashSite,
     HarnessTemplateSpec,
@@ -75,6 +78,8 @@ SITE = CrashSite(
     write_lines=frozenset({17}),
     allocation_lines=frozenset({15}),
 )
+# The shell script that gives a file to the program's main, on stdin and as argv[1].
+THROUGH_MAIN = '"$1" "$2" < "$2"'
 
 
 # --- Which sanitizer reports count for a candidate ---------------------------
@@ -127,6 +132,25 @@ def test_report_without_source_lines_is_rejected() -> None:
     assert not heap_overflow_is_at_site(unsymbolized, SITE)
 
 
+def test_two_reports_are_not_added_up_to_one_at_the_crash_site() -> None:
+    # With halt_on_error=0 one run can print several reports. Here the first
+    # has the candidate's write but another allocation, and the second has
+    # the candidate's allocation but another write.
+    write_only = ASAN_REPORT.replace(
+        "in parse_packet /workspace/main.c:15:19", "in make_buffer /workspace/main.c:40:12"
+    )
+    allocation_only = ASAN_REPORT.replace(
+        "in parse_packet /workspace/main.c:17:5", "in copy_tail /workspace/main.c:52:5"
+    )
+
+    assert not heap_overflow_is_at_site(write_only, SITE)
+    assert not heap_overflow_is_at_site(allocation_only, SITE)
+    assert not heap_overflow_is_at_site(write_only + allocation_only, SITE)
+    # A second report does not hide one that is at the site.
+    assert heap_overflow_is_at_site(write_only + ASAN_REPORT, SITE)
+    assert heap_overflow_is_at_site(ASAN_REPORT + allocation_only, SITE)
+
+
 @pytest.mark.parametrize(
     "output",
     [
@@ -167,10 +191,10 @@ def test_backend_does_not_count_a_crash_away_from_the_requested_site(tmp_path: P
     )
 
     rejected = SanitizerValidationBackend(
-        _FixedOutputRunner(1, elsewhere), ProofStore(tmp_path / "rejected")
+        _FixedOutputRunner(1, "", log=elsewhere), ProofStore(tmp_path / "rejected")
     ).validate(request)
     accepted = SanitizerValidationBackend(
-        _FixedOutputRunner(1, ASAN_REPORT), ProofStore(tmp_path / "accepted")
+        _FixedOutputRunner(1, "", log=ASAN_REPORT), ProofStore(tmp_path / "accepted")
     ).validate(request)
 
     assert rejected.reproductions == 0
@@ -178,42 +202,116 @@ def test_backend_does_not_count_a_crash_away_from_the_requested_site(tmp_path: P
     assert rejected.evidence.observations[0]["at_crash_site"] is False
     assert accepted.reproductions == 1
     assert accepted.evidence.kind == "sanitizer_crash"
+    # The stored artifact still holds the report that was judged.
+    stored = ProofStore(tmp_path / "accepted").read_artifact(accepted.evidence.artifact_digest)
+    assert b"in parse_packet /workspace/main.c:17:5" in stored
 
 
-def test_crash_under_a_direct_call_gets_its_own_evidence_kind(tmp_path: Path) -> None:
+def test_report_printed_by_the_target_is_not_read_as_the_sanitizer_report(tmp_path: Path) -> None:
+    # The target can print anything, including text shaped like an ASan
+    # report. Only the log file that ASan itself writes is judged.
+    request = ValidationRequest(
+        snapshot_id=SNAPSHOT,
+        candidate_id="candidate-1",
+        command=("./program",),
+        cwd=tmp_path,
+        crash_site=SITE,
+    )
+    runner = _FixedOutputRunner(134, ASAN_REPORT, log="")
+
+    result = SanitizerValidationBackend(runner, ProofStore(tmp_path)).validate(request)
+
+    assert result.reproductions == 0
+    assert result.evidence.kind == "runtime_execution"
+    assert result.evidence.observations[0]["sanitizer_signature"] == ""
+    # The command ran with ASan sent to a file under a name made up for this run.
+    run, read = runner.commands
+    assert run[-1] == "./program"
+    assert run[4].startswith("/scratch/clearwing-sanitizer-") and run[4] == read[4]
+    assert "log_path=$1" in run[2] and "${ASAN_OPTIONS:+$ASAN_OPTIONS:}" in run[2]
+
+
+def test_every_run_gets_a_new_sanitizer_log_name(tmp_path: Path) -> None:
+    request = ValidationRequest(
+        snapshot_id=SNAPSHOT,
+        candidate_id="candidate-1",
+        command=("./program",),
+        cwd=tmp_path,
+        repeats=3,
+        crash_site=SITE,
+    )
+    runner = _FixedOutputRunner(1, "", log=ASAN_REPORT)
+
+    SanitizerValidationBackend(runner, ProofStore(tmp_path)).validate(request)
+
+    assert len({command[4] for command in runner.commands}) == 3
+
+
+@pytest.mark.parametrize(
+    ("report", "decisive_kind"),
+    [
+        (ASAN_REPORT, "sanitizer_crash"),
+        ("==7==ERROR: AddressSanitizer: heap-use-after-free on address 0x1", "sanitizer_uaf"),
+    ],
+    ids=["overflow", "use-after-free"],
+)
+@pytest.mark.parametrize("record_crash_as", [DIRECT_CALL_CRASH, CONTROL_RUN_CRASH])
+def test_crash_in_a_run_that_confirms_nothing_never_gets_a_decisive_kind(
+    tmp_path: Path, report: str, decisive_kind: str, record_crash_as: str
+) -> None:
+    def kind(**options: object) -> str:
+        request = ValidationRequest(
+            snapshot_id=SNAPSHOT,
+            candidate_id="candidate-1",
+            command=("./harness",),
+            cwd=tmp_path,
+            **options,  # type: ignore[arg-type]
+        )
+        store = ProofStore(tmp_path / str(len(options)))
+        return (
+            SanitizerValidationBackend(_FixedOutputRunner(1, report), store)
+            .validate(request)
+            .evidence.kind
+        )
+
+    assert kind() == decisive_kind
+    assert kind(record_crash_as=record_crash_as) == record_crash_as
+
+
+def test_run_without_a_crash_keeps_its_kind_whatever_a_crash_would_be_recorded_as(
+    tmp_path: Path,
+) -> None:
     request = ValidationRequest(
         snapshot_id=SNAPSHOT,
         candidate_id="candidate-1",
         command=("./harness",),
         cwd=tmp_path,
-        crash_site=SITE,
-        direct_call=True,
+        record_crash_as=DIRECT_CALL_CRASH,
     )
 
-    result = SanitizerValidationBackend(
-        _FixedOutputRunner(1, ASAN_REPORT), ProofStore(tmp_path)
-    ).validate(request)
+    backend = SanitizerValidationBackend(_FixedOutputRunner(0, "ok"), ProofStore(tmp_path))
 
-    assert result.reproductions == 1
-    assert result.evidence.kind == DIRECT_CALL_CRASH
+    assert backend.validate(request).evidence.kind == "runtime_execution"
 
 
-def test_nothing_reads_a_direct_call_crash_as_a_confirmed_crash() -> None:
+@pytest.mark.parametrize("kind", [DIRECT_CALL_CRASH, CONTROL_RUN_CRASH])
+def test_nothing_reads_a_crash_that_confirms_nothing_as_a_confirmed_crash(kind: str) -> None:
     evidence = Evidence(
         snapshot_id=SNAPSHOT,
-        kind=DIRECT_CALL_CRASH,
+        kind=kind,
         provenance=Provenance(producer="test"),
     )
 
     # Certificates: not runtime evidence, and not the decisive kind of any plan.
-    assert not EvidencePolicy().accepts("runtime_confirms_unsafe_memory_access", evidence)
+    policy = EvidencePolicy()
+    assert not policy.accepts("runtime_confirms_unsafe_memory_access", evidence)
+    assert not policy.accepts("concrete_trigger_satisfies_path", evidence, runtime_only=True)
     assert all(
-        DIRECT_CALL_CRASH not in plan.decisive_evidence_kinds
-        for plan in ProofPlanRegistry().plans.values()
+        kind not in plan.decisive_evidence_kinds for plan in ProofPlanRegistry().plans.values()
     )
     # Learning profiles and manifests.
-    assert DIRECT_CALL_CRASH not in learning._DECISIVE_EVIDENCE_KINDS
-    assert DIRECT_CALL_CRASH not in validation._DECISIVE_EVIDENCE_KINDS
+    assert kind not in learning._DECISIVE_EVIDENCE_KINDS
+    assert kind not in validation._DECISIVE_EVIDENCE_KINDS
 
 
 @pytest.mark.parametrize("link_project", [False, True])
@@ -377,6 +475,38 @@ def test_build_that_cannot_be_reproduced_in_the_sandbox_gets_no_witness(
         derive_witness(candidate, facts, database, tmp_path, _ScriptedRunner(tmp_path))
 
 
+def test_source_path_with_whitespace_gets_no_witness(tmp_path: Path) -> None:
+    # A stack frame is printed as "function file:line" and read by splitting
+    # at the space, so such a path could never be matched.
+    candidate, facts = _candidate_and_facts(file="my parser/main.c")
+    database = _compile_commands(tmp_path, file="my parser/main.c")
+
+    with pytest.raises(NoWitness, match="path not supported"):
+        derive_witness(candidate, facts, database, tmp_path, _ScriptedRunner(tmp_path))
+
+
+def test_source_file_the_sandbox_cannot_see_gets_no_witness(tmp_path: Path) -> None:
+    class _NothingMounted(_ScriptedRunner):
+        def map_path(self, path: Path) -> str:
+            raise ProofPreflightError(f"{path} is outside the mounted repository")
+
+    candidate, facts = _candidate_and_facts()
+    runner = _NothingMounted(tmp_path)
+
+    result = run_witness(
+        ProofStore(tmp_path / "session"),
+        runner,
+        candidate,
+        facts,
+        _compile_commands(tmp_path),
+        tmp_path,
+    )
+
+    assert not result.proven
+    assert "is outside the mounted repository" in result.reason
+    assert runner.commands == []
+
+
 # --- Running the experiment, with the sandbox scripted -----------------------
 
 
@@ -435,9 +565,60 @@ def test_crash_only_under_a_direct_call_is_recorded_but_not_proven(tmp_path: Pat
     assert "when a harness calls it directly" in result.reason
     assert "own main crashed there on that input in only 0/3 runs" in result.reason
     kinds = sorted(evidence.kind for evidence in store.latest(Evidence).values())
-    assert kinds == [DIRECT_CALL_CRASH, "harness_build", "runtime_execution"]
+    # The two runs without a crash are the control and the run on the input.
+    assert kinds == [DIRECT_CALL_CRASH, "harness_build", "runtime_execution", "runtime_execution"]
     # The eval funnel must not report this session as dynamically confirmed.
     assert not _funnel(store).dynamic_evidence_acquired
+
+
+def test_main_that_crashes_on_an_empty_input_too_is_not_proven(tmp_path: Path) -> None:
+    # A main that ignores its input and always calls the function with a bad
+    # length crashes at the site whatever it is given. The stored input is
+    # then not the cause, so the finding's claim about it would be false.
+    candidate, facts = _candidate_and_facts()
+    store = ProofStore(tmp_path / "session")
+    runner = _ScriptedRunner(
+        tmp_path,
+        harness_output=ASAN_REPORT,
+        program_output=ASAN_REPORT,
+        control_output=ASAN_REPORT,
+    )
+
+    result = run_witness(store, runner, candidate, facts, _compile_commands(tmp_path), tmp_path)
+
+    assert not result.proven
+    assert "reports the write regardless of input" in result.reason
+    assert "on an empty input in 3/3 runs" in result.reason
+    kinds = sorted(evidence.kind for evidence in store.latest(Evidence).values())
+    assert kinds == [CONTROL_RUN_CRASH, DIRECT_CALL_CRASH, "harness_build"]
+    assert not _funnel(store).dynamic_evidence_acquired
+    # The control was an empty file under a name of another length than the
+    # input's, and the run on the real input was not needed.
+    through_main = [command for command in runner.commands if THROUGH_MAIN in command]
+    control_paths = {command[-1] for command in through_main}
+    (control_path,) = control_paths
+    (input_path,) = (
+        path
+        for path in runner.files
+        if path.startswith("/scratch/clearwing-witness-") and path != control_path
+    )
+    assert runner.files[control_path] == b""
+    assert len(control_path) != len(input_path)
+
+
+def test_control_runs_before_the_input_and_both_go_through_main(tmp_path: Path) -> None:
+    candidate, facts = _candidate_and_facts()
+    store = ProofStore(tmp_path / "session")
+    runner = _ScriptedRunner(tmp_path, harness_output=ASAN_REPORT, program_output=ASAN_REPORT)
+
+    result = run_witness(store, runner, candidate, facts, _compile_commands(tmp_path), tmp_path)
+
+    assert result.proven
+    assert "An empty input did not." in result.reason
+    paths = [command[-1] for command in runner.commands if THROUGH_MAIN in command]
+    assert len(paths) == 6
+    assert all(path.endswith("-empty-control") for path in paths[:3])
+    assert not any(path.endswith("-empty-control") for path in paths[3:])
 
 
 def test_target_that_calls_into_another_file_is_linked_with_the_project(tmp_path: Path) -> None:
@@ -478,7 +659,7 @@ def test_library_function_without_main_is_recorded_but_not_proven(tmp_path: Path
     assert not result.proven
     assert "has no main to confirm it through" in result.reason
     assert not _funnel(store).dynamic_evidence_acquired
-    assert not any(command[:2] == ["sh", "-c"] and "<" in command[2] for command in runner.commands)
+    assert not any(THROUGH_MAIN in command for command in runner.commands)
 
 
 def test_harness_crash_outside_the_target_function_is_not_evidence(tmp_path: Path) -> None:
@@ -591,14 +772,21 @@ class _FixedOutputRunner:
     sandboxed = True
     identity = "test-sandbox"
 
-    def __init__(self, exit_code: int, output: str):
+    def __init__(self, exit_code: int, output: str, *, log: str = ""):
+        # ``output`` is what the command prints, ``log`` what ASan writes to its file.
         self.result = CommandResult(exit_code, "", output)
+        self.log = log
+        self.commands: list[list[str]] = []
 
     def map_path(self, path: Path) -> str:
         return str(path)
 
     def run(self, arguments: object, *, cwd: Path, timeout: int) -> CommandResult:
-        del arguments, cwd, timeout
+        del cwd, timeout
+        command = [str(argument) for argument in arguments]  # type: ignore[attr-defined]
+        self.commands.append(command)
+        if command[:3] == ["sh", "-c", _READ_SANITIZER_LOG]:
+            return CommandResult(0, self.log, "")
         return self.result
 
 
@@ -615,14 +803,19 @@ class _ScriptedRunner:
         crash_input: bytes = b"A" * 100,
         harness_output: str = "",
         program_output: str = "",
+        control_output: str = "",
         missing_symbol: str = "",
     ):
         self.root = root
         # When set, a build links only once the project library is added.
         self.missing_symbol = missing_symbol
         self.crash_input = crash_input
+        # What ASan writes to its log file when the harness replays the input,
+        # when main gets the input, and when main gets the empty control input.
         self.harness_output = harness_output
         self.program_output = program_output
+        self.control_output = control_output
+        self.logs: dict[str, str] = {}
         self.files: dict[str, bytes] = {}
         self.commands: list[list[str]] = []
         self.fuzz_runs = 0
@@ -652,9 +845,18 @@ class _ScriptedRunner:
             return CommandResult(77, "", f"Test unit written to {saved}")
         if command[:2] == ["sh", "-c"] and "base64" in command[2]:
             return CommandResult(0, base64.b64encode(self.crash_input).decode("ascii"), "")
-        if command[:2] == ["sh", "-c"]:
-            return CommandResult(1, "", self.program_output)
-        return CommandResult(1, "", self.harness_output)
+        if command[:3] == ["sh", "-c", _RUN_WITH_SANITIZER_LOG]:
+            log_path, replayed = command[4], command[5:]
+            if THROUGH_MAIN not in replayed:
+                self.logs[log_path] = self.harness_output
+            elif replayed[-1].endswith("-empty-control"):
+                self.logs[log_path] = self.control_output
+            else:
+                self.logs[log_path] = self.program_output
+            return CommandResult(1, "", "")
+        if command[:3] == ["sh", "-c", _READ_SANITIZER_LOG]:
+            return CommandResult(0, self.logs.pop(command[4], ""), "")
+        raise AssertionError(f"unexpected command: {command}")
 
 
 def _funnel(store: ProofStore) -> ProofFunnel:
