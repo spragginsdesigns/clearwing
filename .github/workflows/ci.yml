@@ -47,11 +47,14 @@ jobs:
 
       - name: Install package
         run: |
-          # Pin every dependency to the version uv.lock records. Without this
-          # the newest ruff and mypy are installed, and a tool release can
-          # fail a commit that passed the day before.
-          uv export --frozen --extra dev --no-emit-project --no-hashes \
-            --quiet --output-file "$RUNNER_TEMP/constraints.txt"
+          # Pin ruff and mypy to the versions uv.lock records. Without this
+          # the newest release of each is installed, and a tool release can
+          # fail a commit that passed the day before. Only these two are
+          # pinned: the lock cannot be installed whole on Python 3.10, where
+          # it asks for an onnxruntime release that has no cp310 wheel.
+          uv export --frozen --extra dev --no-emit-project --no-hashes --quiet \
+            | grep -E '^(ruff|mypy)==' > "$RUNNER_TEMP/constraints.txt"
+          cat "$RUNNER_TEMP/constraints.txt"
           uv pip install --system -e '.[dev]' \
             --constraint "$RUNNER_TEMP/constraints.txt"
 
