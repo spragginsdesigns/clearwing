@@ -200,7 +200,7 @@ class RevengSandbox:
         self._image_tag: str | None = None
         self._spawned: list = []
 
-    def _get_client(self):
+    def _get_client(self) -> Any:
         if self._client is None:
             import docker
 
@@ -251,8 +251,7 @@ class RevengSandbox:
                 logger.debug("Sandbox factory spawn failed", exc_info=True)
                 return None
 
-        if self._image_tag is None:
-            self.build_image()
+        image_tag = self._image_tag or self.build_image()
 
         from ..sandbox.backend import DockerSandboxBackend, SandboxRunConfig
 
@@ -271,7 +270,7 @@ class RevengSandbox:
             # The backend adds what every hunt container gets: no network, the
             # seccomp profile, no-new-privileges and the uid that can read the
             # mounted file.
-            container = DockerSandboxBackend().create(self._image_tag, config)
+            container = DockerSandboxBackend().create(image_tag, config)
             container.start()
             container.exec(
                 ["mkdir", "-p", "/workspace/source", "/workspace/analysis", "/scratch"],
@@ -285,7 +284,7 @@ class RevengSandbox:
                 container.stop()
             return None
 
-    def cleanup(self):
+    def cleanup(self) -> None:
         """Stop all spawned containers."""
         for container in self._spawned:
             try:

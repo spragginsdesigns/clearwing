@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from clearwing.findings.types import Finding
 from clearwing.sourcehunt.stability import (
     StabilityConfig,
     StabilityVerifier,
@@ -426,6 +427,24 @@ class TestHardening:
         assert result.hardened is True
         assert result.hardening_improved is True
         assert result.hardened_poc == "hardened PoC payload"
+
+    @pytest.mark.asyncio
+    async def test_hardening_retests_a_copy_of_a_finding_object(self):
+        """The runner passes Finding objects, which ``dict()`` cannot convert."""
+        mock_llm = AsyncMock()
+        mock_llm.aask_text = AsyncMock(return_value=MagicMock(first_text="hardened PoC payload"))
+        sv = StabilityVerifier(
+            _FakeSandboxManager(crash_rate=0.0),
+            config=StabilityConfig(runs_per_container=2, num_containers=1),
+            hardening_llm=mock_llm,
+        )
+        finding = Finding(**_make_finding())
+        original_poc = finding.poc
+
+        result = await sv.averify(finding)
+
+        assert result.hardened is True
+        assert finding.poc == original_poc
 
     @pytest.mark.asyncio
     async def test_failed_hardening(self):

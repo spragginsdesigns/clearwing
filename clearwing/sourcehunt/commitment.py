@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 
+from clearwing.findings.types import Finding
+
 
 class CommitmentType(str, Enum):
     REPORT = "report"
@@ -110,7 +112,7 @@ def verify_commitment(document: str, commitment: Commitment) -> bool:
     return actual == commitment.digest
 
 
-def _build_report_document(finding: dict) -> str:
+def _build_report_document(finding: Finding) -> str:
     return json.dumps(
         {
             "finding_id": finding.get("id", ""),
@@ -154,7 +156,7 @@ class CommitmentLog:
             with open(self._path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(record) + "\n")
 
-    def commit_finding(self, finding: dict, project: str = "") -> list[Commitment]:
+    def commit_finding(self, finding: Finding, project: str = "") -> list[Commitment]:
         severity = finding.get("severity_verified") or finding.get("severity", "")
         cwe = finding.get("cwe", "")
         finding_id = finding.get("id", "")

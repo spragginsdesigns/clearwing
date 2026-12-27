@@ -30,6 +30,7 @@ from opentelemetry import trace as otel_trace
 
 from clearwing.core.event_payloads import SourcehuntStagePayload
 from clearwing.core.events import EventBus
+from clearwing.findings.types import Severity
 from clearwing.llm.budget import BudgetExceeded, SpendLedger
 from clearwing.llm.native import AsyncLLMClient
 from clearwing.observability.otel import get_oi_tracer
@@ -83,11 +84,13 @@ from .project_tests import ProjectTestResult, run_project_tests
 from .ranker import Ranker, RankerConfig
 from .reproducer import REPRODUCER_KEY, make_reproducer, reproducer_for
 from .state import (
+    ElaborationResult,
     EvidenceLevel,
     FileTarget,
     Finding,
     PipelineStatus,
     StageOutcome,
+    ValidatorVerdict,
     evidence_at_or_above,
     filter_by_evidence,
 )
@@ -96,10 +99,11 @@ from .variant_loop import (
     VariantLoop,
     VariantPatternGenerator,
 )
-from .verifier import Verifier, apply_verifier_result
+from .verifier import Verifier, VerifierResult, apply_verifier_result
 
 if TYPE_CHECKING:
     from .recursive_hunt_adapter import UnitHuntResult
+    from .validator import Validator
 
 logger = logging.getLogger(__name__)
 tracer = get_oi_tracer(__name__)
@@ -182,7 +186,7 @@ class SourceHuntProgress:
 SourceHuntProgressCallback = Callable[[SourceHuntProgress], None]
 
 
-_IMPACT_TO_SEVERITY = {
+_IMPACT_TO_SEVERITY: dict[str, Severity] = {
     "code_execution": "critical",
     "remote_code_execution": "critical",
     "sandbox_escape": "critical",
@@ -193,7 +197,7 @@ _IMPACT_TO_SEVERITY = {
 }
 
 
-def _apply_elaboration(finding: Finding, elab_result) -> Finding:
+def _apply_elaboration(finding: Finding, elab_result: ElaborationResult) -> Finding:
     """Create a new finding from a successful elaboration."""
     sev = _IMPACT_TO_SEVERITY.get(
         elab_result.upgraded_impact or "",
@@ -209,27 +213,29 @@ def _apply_elaboration(finding: Finding, elab_result) -> Finding:
             "chained_findings": sorted(elab_result.chained_findings or []),
         },
     )
-    return {
-        "id": f"elab-{uuid.uuid4().hex[:8]}",
-        "stable_finding_id": stable_finding_id,
-        "related_finding_id": finding.get("id", "unknown"),
-        "file": finding.get("file", ""),
-        "line_number": finding.get("line_number"),
-        "end_line": finding.get("end_line"),
-        "finding_type": finding.get("finding_type", "unknown"),
-        "cwe": finding.get("cwe"),
-        "severity": sev,
-        "severity_verified": sev,
-        "evidence_level": "exploit_demonstrated",
-        "verified": True,
-        "description": (f"Elaborated from {finding.get('id', '?')}: {elab_result.upgrade_path}"),
-        "exploit": elab_result.upgraded_exploit_code or "",
-        "exploit_success": True,
-        "exploit_impact": elab_result.upgraded_impact or "",
-        "discovered_by": "elaboration_agent",
-        "elaboration_upgrade_path": elab_result.upgrade_path,
-        "exploit_chained_findings": elab_result.chained_findings,
-    }
+    return Finding(
+        id=f"elab-{uuid.uuid4().hex[:8]}",
+        related_finding_id=finding.get("id", "unknown"),
+        file=finding.get("file", ""),
+        line_number=finding.get("line_number"),
+        end_line=finding.get("end_line"),
+        finding_type=finding.get("finding_type", "unknown"),
+        cwe=finding.get("cwe", ""),
+        severity=sev,
+        severity_verified=sev,
+        evidence_level="exploit_demonstrated",
+        verified=True,
+        description=f"Elaborated from {finding.get('id', '?')}: {elab_result.upgrade_path}",
+        exploit=elab_result.upgraded_exploit_code or "",
+        exploit_success=True,
+        discovered_by="elaboration_agent",
+        extra={
+            "stable_finding_id": stable_finding_id,
+            "exploit_impact": elab_result.upgraded_impact or "",
+            "elaboration_upgrade_path": elab_result.upgrade_path,
+            "exploit_chained_findings": elab_result.chained_findings,
+        },
+    )
 
 
 _RECURSIVE_SEVERITY_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
@@ -348,6 +354,10 @@ def _recursive_fixpoint_completion(
 
 class SourceHuntRunner:
     """Public entry point for the sourcehunt pipeline."""
+
+    # Set at the start of a recursive run, before any unit is hunted.
+    _recursive_verify_budget: int
+    _recursive_verify_deferred: int
 
     def __init__(
         self,
@@ -777,6 +787,7 @@ class SourceHuntRunner:
             if checkpoint_path is not None
             else Path(self.output_dir) / self._session_id / "checkpoint.json"
         )
+        self._checkpoint: SourceHuntCheckpoint | None
         if checkpoint is not None:
             self._checkpoint = SourceHuntCheckpoint.from_input(checkpoint)
         elif self._checkpoint_path.is_file():
@@ -982,20 +993,18 @@ class SourceHuntRunner:
         selected: list[FileTarget] = []
         for path in self._target_files:
             item = current_metadata[path]
-            target = dict(
-                targets_by_path.get(path)
-                or {
-                    "path": path,
-                    "absolute_path": item["absolute_path"],
-                    "language": item["language"],
-                    "tags": _tag_file(path, ""),
-                    "surface": 0,
-                    "influence": 0,
-                    "reachability": 3,
-                    "priority": 0.0,
-                    "tier": "C",
-                }
-            )
+            known_target: FileTarget = targets_by_path.get(path) or {
+                "path": path,
+                "absolute_path": item["absolute_path"],
+                "language": item["language"],
+                "tags": _tag_file(path, ""),
+                "surface": 0,
+                "influence": 0,
+                "reachability": 3,
+                "priority": 0.0,
+                "tier": "C",
+            }
+            target = known_target.copy()
             target["absolute_path"] = item["absolute_path"]
             target["language"] = item["language"]
             target["loc"] = item["line_count"]
@@ -1041,7 +1050,7 @@ class SourceHuntRunner:
                 windows.append(file_target)
                 continue
             for start_line in range(1, total_lines + 1, self._target_window_lines):
-                window = dict(file_target)
+                window = file_target.copy()
                 window["target_start_line"] = start_line
                 window["target_end_line"] = min(
                     total_lines, start_line + self._target_window_lines - 1
@@ -1711,7 +1720,7 @@ class SourceHuntRunner:
 
             digests: dict[str, str] = {p: _digest(ft) for p, ft in by_path.items()}
 
-            def unit_for_path(path: str):
+            def unit_for_path(path: str) -> HuntUnit | None:
                 if self._recursive_scope_excluded(path):
                     return None
                 ft = by_path.get(path)
@@ -1743,7 +1752,7 @@ class SourceHuntRunner:
             #    clients stay on the loop they were created on.
             main_loop = asyncio.get_running_loop()
 
-            def hunt_and_verify(unit):
+            def hunt_and_verify(unit: HuntUnit) -> UnitHuntResult:
                 ft = by_path.get(unit.file_path)
                 if ft is None:
                     from .recursive_hunt_adapter import UnitHuntResult
@@ -2984,6 +2993,7 @@ class SourceHuntRunner:
             if exploiter_llm is not None:
                 eligible = filter_by_evidence(result.verified, "crash_reproduced")
                 has_sandbox = self._sandbox_manager is not None or self.sandbox_factory is not None
+                exploiter: AgenticExploiter | Exploiter
                 if eligible and has_sandbox:
                     exploiter = AgenticExploiter(
                         llm=exploiter_llm,
@@ -3037,7 +3047,7 @@ class SourceHuntRunner:
         if factory is None:
             return None
 
-        requested_options = {
+        requested_options: dict[str, Any] = {
             "writable_workspace": True,
             "timeout_seconds": 600,
         }
@@ -3398,7 +3408,9 @@ class SourceHuntRunner:
         file_rel = str(finding.get("file") or "")
         return lambda diff: run_project_tests(sandbox, recipe, diff, file_rel)
 
-    async def _run_patch_oracle_v1(self, v, finding, repo_path, result):
+    async def _run_patch_oracle_v1(
+        self, v: Verifier, finding: Finding, repo_path: str, result: VerifierResult
+    ) -> VerifierResult:
         try:
             oracle_sandbox = None
             oracle_rerun_poc = None
@@ -3431,7 +3443,9 @@ class SourceHuntRunner:
             logger.debug("Patch-oracle pass failed", exc_info=True)
         return result
 
-    async def _run_patch_oracle_v2(self, val, finding, repo_path, verdict):
+    async def _run_patch_oracle_v2(
+        self, val: Validator, finding: Finding, repo_path: str, verdict: ValidatorVerdict
+    ) -> ValidatorVerdict:
         try:
             oracle_sandbox = None
             oracle_rerun_poc = None
@@ -3464,7 +3478,9 @@ class SourceHuntRunner:
             logger.debug("Patch-oracle pass failed", exc_info=True)
         return verdict
 
-    def _record_calibration(self, finding, verdict, discoverer_sev):
+    def _record_calibration(
+        self, finding: Finding, verdict: ValidatorVerdict, discoverer_sev: Severity
+    ) -> None:
         if self._calibration_store is None:
             return
         try:
@@ -3477,7 +3493,7 @@ class SourceHuntRunner:
                     finding_id=finding.get("id", ""),
                     session_id=self._session_id,
                     cwe=finding.get("cwe", ""),
-                    discoverer_severity=discoverer_sev or "unknown",
+                    discoverer_severity=discoverer_sev,
                     validator_severity=verdict.severity_validated,
                     axes={k: v.passed for k, v in verdict.axes.items()},
                     timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -4070,7 +4086,7 @@ class SourceHuntRunner:
         # Callgraph, reachability, and taint run by default at standard/deep
         # depths. Semgrep is an external subprocess and remains explicitly
         # opt-in at every depth.
-        options = {
+        options: dict[str, Any] = {
             "tag_files": True,
             "build_callgraph": self.depth != "quick" and self._preprocessing,
             "propagate_reachability": self.depth != "quick" and self._preprocessing,

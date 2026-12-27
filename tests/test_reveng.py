@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from clearwing.findings.types import Finding
 from clearwing.sandbox.backend import DockerSandboxBackend
 from clearwing.sourcehunt.reveng import RevengPipeline, RevengResult
 from clearwing.sourcehunt.reveng_decompiler import (
@@ -374,6 +375,25 @@ class TestRevengPipeline:
         pipeline = RevengPipeline(llm=MagicMock(), binary_path="/nonexistent")
         result = await pipeline.arun()
         assert result.status == "failed"
+
+    @pytest.mark.asyncio
+    async def test_hybrid_hunt_returns_recorded_findings(self, monkeypatch):
+        """A finding the hunter records must reach the pipeline, not abort it."""
+        recorded = Finding(id="f-1", file="reconstructed.c", evidence_level="crash_reproduced")
+
+        class _RecordingHunter:
+            def __init__(self, *, ctx, **_kwargs):
+                self._ctx = ctx
+
+            async def arun(self):
+                self._ctx.findings.append(recorded)
+
+        monkeypatch.setattr("clearwing.sourcehunt.hunter.NativeHunter", _RecordingHunter)
+        pipeline = RevengPipeline(llm=MagicMock(), binary_path="/bin/target")
+
+        findings = await pipeline._hybrid_hunt(MagicMock(), "target", "static summary")
+
+        assert findings == [recorded]
 
     def test_reveng_hunt_prompt_has_placeholders(self):
         from clearwing.sourcehunt.reveng import REVENG_HUNT_PROMPT

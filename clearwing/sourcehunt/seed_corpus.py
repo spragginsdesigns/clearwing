@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import re
 import subprocess
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from .state import FileTarget
@@ -148,7 +149,8 @@ def _extract_git_cve_history(
                 count = counts_per_file.get(file_path, 0)
                 if count >= max_entries_per_file:
                     continue
-                for cve_id in current_cves or [None]:
+                cve_ids: Sequence[str | None] = current_cves or [None]
+                for cve_id in cve_ids:
                     entries.append(
                         SeedCorpusEntry(
                             file_path=file_path,

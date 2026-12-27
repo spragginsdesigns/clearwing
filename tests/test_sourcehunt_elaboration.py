@@ -24,6 +24,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from clearwing.findings.types import Finding
 from clearwing.llm import ToolCall
 from clearwing.sourcehunt.elaboration import (
     ElaborationAgent,
@@ -487,6 +488,23 @@ class TestRunnerElaboration:
         # New finding is separate
         assert new_finding["id"] != "original-456"
         assert new_finding["severity_verified"] == "critical"
+
+    def test_apply_elaboration_returns_a_finding(self):
+        """The runner reads ``.id`` and ``.file`` of every finding after this stage."""
+        from clearwing.sourcehunt.runner import _apply_elaboration
+
+        original = Finding(id="original-789", file="src/codec_a.c", finding_type="memory_safety")
+        elab_result = ElaborationResult(
+            original_finding_id="original-789",
+            elaborated=True,
+            upgraded_impact="info_disclosure",
+        )
+        new_finding = _apply_elaboration(original, elab_result)
+        assert isinstance(new_finding, Finding)
+        assert new_finding.id.startswith("elab-")
+        assert new_finding.file == "src/codec_a.c"
+        assert new_finding.severity == "high"
+        assert new_finding["exploit_impact"] == "info_disclosure"
 
 
 # --- The --elaborate command line ---------------------------------------------

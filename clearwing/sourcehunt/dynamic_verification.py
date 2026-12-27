@@ -148,7 +148,7 @@ def _qualifies_as_product_crash(
 
 def _stored_arguments(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """Persist bounded, redacted tool inputs, including generated harnesses."""
-    safe = redact_tree(arguments)
+    safe: dict[str, Any] = redact_tree(arguments)
     if tool_name != "write_file":
         return safe
     contents = str(safe.get("contents") or "")

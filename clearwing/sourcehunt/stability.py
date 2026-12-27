@@ -15,6 +15,7 @@ neither counted as a reproduction nor sent to hardening.
 
 from __future__ import annotations
 
+import copy
 import logging
 import re
 from dataclasses import dataclass, replace
@@ -142,7 +143,7 @@ class StabilityVerifier:
             and self.config.enable_hardening
             and self._hardening_llm is not None
         ):
-            result = await self._attempt_hardening(finding, result)
+            result = await self._attempt_hardening(finding, result, self._hardening_llm)
 
         return result
 
@@ -258,6 +259,7 @@ class StabilityVerifier:
         self,
         finding: Finding,
         result: StabilityResult,
+        hardening_llm: AsyncLLMClient,
     ) -> StabilityResult:
         per_detail_lines = []
         for i, rate in enumerate(result.per_container_rates):
@@ -272,7 +274,7 @@ class StabilityVerifier:
         )
 
         try:
-            response = await self._hardening_llm.aask_text(
+            response = await hardening_llm.aask_text(
                 system=HARDEN_SYSTEM_PROMPT,
                 user=prompt,
             )
@@ -286,7 +288,7 @@ class StabilityVerifier:
         if not hardened_poc:
             return replace(result, hardened=True, hardening_improved=False)
 
-        hardened_finding = dict(finding)
+        hardened_finding = copy.copy(finding)
         hardened_finding["poc"] = hardened_poc
 
         no_harden_config = replace(self.config, enable_hardening=False)

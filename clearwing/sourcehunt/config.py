@@ -11,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from clearwing.findings.types import EvidenceLevel
+
 
 @dataclass(frozen=True)
 class TargetConfig:
@@ -80,7 +82,7 @@ class FeatureFlags:
     preprocessing: bool = True
     enable_semgrep: bool = False
     adversarial_verifier: bool = True
-    adversarial_threshold: str | None = "static_corroboration"
+    adversarial_threshold: EvidenceLevel | None = "static_corroboration"
     validator_mode: str = "v2"  # "v1" (old Verifier) | "v2" (4-axis Validator)
     exploit_mode: bool = False
     agent_mode: str = "auto"  # "auto" | "constrained" | "deep"

@@ -439,7 +439,7 @@ class HunterPool:
                 )
             return items
 
-        items: list[WorkItem] = []
+        items = []
         for ft in files:
             rank = _file_rank(ft)
             n = _redundancy_for_rank(rank, self.config.redundancy_override)
