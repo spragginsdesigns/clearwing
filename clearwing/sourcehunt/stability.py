@@ -24,6 +24,7 @@ from typing import Any
 from clearwing.llm import AsyncLLMClient, BudgetExceeded
 
 from .poc_runner import PocRunner
+from .reproducer import replace_poc
 from .state import Finding, StabilityResult
 
 logger = logging.getLogger(__name__)
@@ -288,8 +289,10 @@ class StabilityVerifier:
         if not hardened_poc:
             return replace(result, hardened=True, hardening_improved=False)
 
-        hardened_finding = copy.copy(finding)
-        hardened_finding["poc"] = hardened_poc
+        # A deep copy, because a Finding keeps its reproducer in the ``extra``
+        # dict, which a shallow copy would share with the original finding.
+        hardened_finding = copy.deepcopy(finding)
+        replace_poc(hardened_finding, hardened_poc)
 
         no_harden_config = replace(self.config, enable_hardening=False)
         retest = StabilityVerifier(
@@ -302,7 +305,10 @@ class StabilityVerifier:
             logger.warning("Hardening retest failed", exc_info=True)
             return replace(result, hardened=True, hardening_improved=False)
 
-        improved = retest_result.success_rate > result.success_rate
+        if retest_result.success_rate <= result.success_rate:
+            # The finding keeps its original PoC, so keep that PoC's numbers.
+            return replace(result, hardened=True, hardening_improved=False)
+
         return StabilityResult(
             finding_id=result.finding_id,
             total_runs=retest_result.total_runs,
@@ -311,10 +317,10 @@ class StabilityVerifier:
             per_container_rates=retest_result.per_container_rates,
             classification=retest_result.classification,
             hardened=True,
-            hardening_improved=improved,
+            hardening_improved=True,
             failure_analysis=retest_result.failure_analysis,
             original_poc=result.original_poc,
-            hardened_poc=hardened_poc if improved else None,
+            hardened_poc=hardened_poc,
         )
 
 
@@ -332,4 +338,4 @@ def apply_stability_result(finding: Finding, result: StabilityResult) -> None:
     if result.failure_analysis:
         finding["stability_failure_analysis"] = result.failure_analysis
     if result.hardened_poc:
-        finding["poc"] = result.hardened_poc
+        replace_poc(finding, result.hardened_poc)

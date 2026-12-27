@@ -24,7 +24,7 @@ import binascii
 import hashlib
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
 from typing import Any
 
 from .paths import safe_repo_relative_path
@@ -86,6 +86,23 @@ def reproducer_for(finding: Mapping[str, Any] | Any) -> dict | None:
         logger.warning("Reproducer for %s was changed after it was saved", target)
         return None
     return candidate
+
+
+def replace_poc(finding: MutableMapping[str, Any] | Any, poc: str) -> None:
+    """Give the finding a new PoC input, in its reproducer too if it has one.
+
+    PocRunner replays the reproducer and ignores ``poc`` when both are there, so
+    changing ``poc`` alone would keep replaying the old input. The harness is
+    kept: it is what lets a library function be reached at all.
+    """
+    reproducer = reproducer_for(finding)
+    finding["poc"] = poc
+    if reproducer is not None:
+        finding[REPRODUCER_KEY] = make_reproducer(
+            reproducer["harness_source"],
+            reproducer["target_file"],
+            poc.encode("utf-8", "replace"),
+        )
 
 
 def crash_input_of(reproducer: Mapping[str, Any]) -> bytes:

@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from clearwing.findings.types import Finding
+from clearwing.sourcehunt.reproducer import crash_input_of, make_reproducer, reproducer_for
 from clearwing.sourcehunt.stability import (
     StabilityConfig,
     StabilityVerifier,
@@ -68,7 +69,7 @@ class _FakeSandbox:
         cmd_str = command if isinstance(command, str) else " ".join(command)
         if "randomize_va_space" in cmd_str:
             return _FakeExecResult()
-        if "cc " in cmd_str or "gcc " in cmd_str:
+        if "cc " in cmd_str or "gcc " in cmd_str or "clang " in cmd_str:
             self.compile_attempts += 1
             if self._compile_error:
                 return _FakeExecResult(exit_code=1, stdout=self._compile_error)
@@ -488,6 +489,104 @@ class TestHardening:
         result = await sv.averify(_make_finding())
         assert result.hardened is True
         assert result.hardening_improved is False
+
+
+# --- Hardening a finding that has a saved reproducer --------------------------
+
+_HARNESS = "int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) { return decode(d, n); }"
+_SAVED_INPUT = b"R\x00\xffsaved"
+
+
+class _InputSandbox(_FakeSandbox):
+    """Crashes at a rate chosen by the input file the harness is run on."""
+
+    def __init__(self, crash_rates: dict[bytes, float]):
+        super().__init__()
+        self._crash_rates = crash_rates
+        self.inputs_run: list[bytes] = []
+        self._runs = 0
+
+    def write_file(self, path, data):
+        if path == "/scratch/repro_input":
+            self.inputs_run.append(data)
+            self._runs += 1
+            # Spread the crashes evenly so the rate is exact, not random.
+            rate = self._crash_rates.get(data, 0.0)
+            crashes = int(self._runs * rate) > int((self._runs - 1) * rate)
+            self._crash_rate = 1.0 if crashes else 0.0
+
+
+class _InputSandboxManager:
+    def __init__(self, crash_rates: dict[bytes, float]):
+        self._crash_rates = crash_rates
+        self.spawned: list[_InputSandbox] = []
+
+    def spawn(self, **kwargs):
+        self.spawned.append(_InputSandbox(self._crash_rates))
+        return self.spawned[-1]
+
+
+class TestHardeningWithReproducer:
+    def _finding(self) -> Finding:
+        """As the hunter saves it: the reproducer is in ``Finding.extra``."""
+        reproducer = make_reproducer(_HARNESS, "src/codec_a.c", _SAVED_INPUT)
+        return Finding(**_make_finding(poc="old poc"), extra={"reproducer": reproducer})
+
+    async def _verify(self, finding: Finding, crash_rates: dict[bytes, float]):
+        manager = _InputSandboxManager(crash_rates)
+        llm = AsyncMock()
+        llm.aask_text = AsyncMock(return_value=MagicMock(first_text="hardened"))
+        config = StabilityConfig(runs_per_container=4, num_containers=1)
+        result = await StabilityVerifier(manager, config=config, hardening_llm=llm).averify(finding)
+        return result, [sb.inputs_run for sb in manager.spawned], llm
+
+    @pytest.mark.asyncio
+    async def test_retest_runs_the_hardened_poc_and_saves_it_in_the_reproducer(self):
+        finding = self._finding()
+
+        result, inputs, _ = await self._verify(finding, {b"hardened": 1.0})
+
+        assert inputs == [[_SAVED_INPUT] * 4, [b"hardened"] * 4]
+        assert result.classification == "stable"
+        assert result.hardening_improved is True
+        # Nothing on the finding changes until the result is applied to it.
+        assert finding.poc == "old poc"
+        assert crash_input_of(reproducer_for(finding)) == _SAVED_INPUT
+
+        apply_stability_result(finding, result)
+
+        assert finding.poc == "hardened"
+        saved = reproducer_for(finding)
+        assert crash_input_of(saved) == b"hardened"
+        assert saved["harness_source"] == _HARNESS
+
+    @pytest.mark.asyncio
+    async def test_worse_hardened_poc_changes_neither_the_finding_nor_its_rate(self):
+        finding = self._finding()
+
+        result, inputs, _ = await self._verify(finding, {_SAVED_INPUT: 0.25, b"hardened": 0.0})
+        apply_stability_result(finding, result)
+
+        assert inputs == [[_SAVED_INPUT] * 4, [b"hardened"] * 4]
+        assert finding["stability_hardened"] is True
+        assert finding["stability_hardening_improved"] is False
+        assert finding["stability_success_rate"] == 0.25
+        assert finding.poc == "old poc"
+        assert crash_input_of(reproducer_for(finding)) == _SAVED_INPUT
+
+    @pytest.mark.asyncio
+    async def test_saved_reproducer_is_replayed_unchanged_without_hardening(self):
+        finding = self._finding()
+        before = dict(reproducer_for(finding))
+
+        result, inputs, llm = await self._verify(finding, {_SAVED_INPUT: 1.0})
+        apply_stability_result(finding, result)
+
+        assert inputs == [[_SAVED_INPUT] * 4]
+        assert result.classification == "stable"
+        llm.aask_text.assert_not_called()
+        assert finding.poc == "old poc"
+        assert reproducer_for(finding) == before
 
 
 # --- Runner integration -------------------------------------------------------
