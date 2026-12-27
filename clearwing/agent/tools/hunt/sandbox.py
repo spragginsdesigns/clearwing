@@ -15,10 +15,14 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from clearwing.sandbox.backend import SandboxInstance
 from clearwing.sourcehunt.state import Finding
+
+if TYPE_CHECKING:
+    from clearwing.sourcehunt.callgraph import CallGraph
+    from clearwing.sourcehunt.findings_pool import FindingsPool
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +61,7 @@ class HunterContext:
     sandbox_manager: object | None = None  # HunterSandbox (avoiding circular import)
     variant_sandboxes: dict = field(default_factory=dict)  # {variant_key: SandboxInstance}
     default_sanitizers: tuple = ("asan", "ubsan")
-    findings_pool: object | None = None  # FindingsPool (avoiding circular import)
+    findings_pool: FindingsPool | None = None
     trajectory_dir: object | None = None  # Path override for transcript output
     work_item_id: str | None = None  # Stable run-local join key for evaluation
     instrumentation: object | None = None  # SourceHuntInstrumentation, kept generic
@@ -68,7 +72,7 @@ class HunterContext:
     )  # investigation queue for flag_potential tool
     potential_history: list[dict] = field(default_factory=list)  # resolved leads retained for audit
     require_invariant_map: bool = False  # subsystem findings must promote a mapped potential
-    callgraph: object | None = None  # CallGraph from preprocessor (avoiding circular import)
+    callgraph: CallGraph | None = None  # from the preprocessor
     subsystem: object | None = None  # SubsystemSpec; set for subsystem hunters only
     llm: object | None = None  # AsyncLLMClient for sub-calls (threat context, etc.)
 

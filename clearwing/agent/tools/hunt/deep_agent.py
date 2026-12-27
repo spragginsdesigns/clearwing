@@ -22,7 +22,6 @@ import difflib
 import logging
 import re
 import shlex
-from typing import TYPE_CHECKING, cast
 
 from pydantic import Field
 
@@ -33,9 +32,6 @@ from .pool_query import build_pool_query_tools
 from .potentials import build_potential_tools
 from .reporting import build_reporting_tools
 from .sandbox import HunterContext
-
-if TYPE_CHECKING:
-    from clearwing.sourcehunt.callgraph import CallGraph
 
 logger = logging.getLogger(__name__)
 
@@ -116,11 +112,6 @@ def _matches(name: str, tokens: list[str]) -> bool:
     return all(t in low for t in tokens)
 
 
-def _callgraph(ctx: HunterContext) -> CallGraph | None:
-    # HunterContext types this as object to avoid a circular import.
-    return cast("CallGraph | None", ctx.callgraph)
-
-
 def build_deep_agent_tools(ctx: HunterContext) -> list[NativeToolSpec]:  # noqa: C901
     """Build the deep agent tool set: execute, read_file, write_file,
     plus the shared reporting + findings-pool tools.
@@ -192,7 +183,7 @@ def build_deep_agent_tools(ctx: HunterContext) -> list[NativeToolSpec]:  # noqa:
 
     def lookup_callers(func_name: str, **_: object) -> dict:
         """Return every function that calls func_name, grouped by file."""
-        cg = _callgraph(ctx)
+        cg = ctx.callgraph
         if cg is None:
             return {"error": "callgraph not available"}
         result = cg.callers_of(func_name)
@@ -218,7 +209,7 @@ def build_deep_agent_tools(ctx: HunterContext) -> list[NativeToolSpec]:  # noqa:
 
     def lookup_callees(func_name: str, **_: object) -> dict:
         """Return every function called by func_name, grouped by defining file."""
-        cg = _callgraph(ctx)
+        cg = ctx.callgraph
         if cg is None:
             return {"error": "callgraph not available"}
         result = cg.callees_of(func_name)
@@ -228,7 +219,7 @@ def build_deep_agent_tools(ctx: HunterContext) -> list[NativeToolSpec]:  # noqa:
 
     def list_functions(path: str, filter: str | None = None, **_: object) -> dict:
         """List all functions defined in a file with their line ranges."""
-        cg = _callgraph(ctx)
+        cg = ctx.callgraph
         if cg is None:
             return {"error": "callgraph not available"}
         infos = cg.function_info.get(path) or cg.function_info.get(path.removeprefix("/workspace/"))
@@ -252,7 +243,7 @@ def build_deep_agent_tools(ctx: HunterContext) -> list[NativeToolSpec]:  # noqa:
         list_functions(filter=...) → pick line range → read_file dance.
         On miss, returns did_you_mean suggestions.
         """
-        cg = _callgraph(ctx)
+        cg = ctx.callgraph
         if cg is None:
             return {"error": "callgraph not available"}
         hits = [(f, fi) for f, infos in cg.function_info.items() for fi in infos if fi.name == name]
