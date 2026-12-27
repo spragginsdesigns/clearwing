@@ -202,6 +202,52 @@ request itself, a server that only echoes its input passes; the outcome
 flags this (`expectation_text_in_request`) and reports say so. Only the
 first 5000 characters of a response body are searched.
 
+### API testing tools (JWT and GraphQL)
+
+Five tools in `clearwing/agent/tools/recon/` cover API testing. Each sends
+its requests through `proxy_request`, reports what it saw under `evidence`
+and `observations`, and reports a weakness only when the responses show it.
+
+| Tool | Sends | Reports |
+|------|-------|---------|
+| `jwt_inspect` | nothing | Header and claims decoded without verifying, the algorithm, key reference headers (`kid`, `jku`, `x5u`, `jwk`, `x5c`), where `exp`/`nbf`/`iat` stand, structural problems. |
+| `jwt_test_signature_checks` | up to 4 requests | Whether a forged token (one added claim with the original signature, or `alg: none`) gets the same status and body as the original. |
+| `jwt_crack_hmac_secret` | nothing | Whether a short built-in list or the caller's wordlist (at most 10000 entries) holds the HS256/384/512 secret. Other algorithms return `not_implemented`. |
+| `graphql_probe` | up to 4 requests | Whether the URL is a GraphQL endpoint, whether introspection is enabled, and a bounded summary of the schema. |
+| `graphql_test_limits` | up to 6 requests | Whether batching, aliases and a query nested 10 levels deep are accepted. |
+
+The rules that keep a result from overstating:
+
+- `jwt_test_signature_checks` needs the original token to get a 2xx
+  response and the request without a token to get a different status. If
+  the endpoint answers the same without a token, the status is
+  `endpoint_not_protected` and nothing is said about the JWT. A forged
+  token counts as accepted only when status and body both equal the
+  original's, because some servers answer a bad token with 200 and an
+  error message.
+- `jwt_crack_hmac_secret` reports a secret only when the signature
+  recomputed with it equals the token's.
+- `graphql_probe` requires `{__typename}` to return a type name and a JSON
+  request that is not GraphQL not to. A server that returns the same JSON
+  to everything is `not_graphql`. Introspection counts as enabled only when
+  the schema query returns a named root query type of kind `OBJECT`.
+- `graphql_test_limits` returns observations, not findings. Its depth test
+  first sends a shallow query on the same field, so a server that refuses
+  introspection is reported as "not tested" instead of "depth limited".
+
+`jwt_test_signature_checks` and `graphql_probe` return a `finding_check`
+when they find something: the arguments for `record_http_finding`, with
+the control request already chosen (no token; a plain `{__typename}`
+query). Recording it gives the finding the level `observed`, and
+`replay_finding` raises it to `reproduced`. The `api_testing` skill
+(`load_skills`) gives the agent this order: inspect, test, record, replay.
+
+Limits: only Bearer tokens and JSON POST GraphQL endpoints are tested.
+Responses are compared on the first 5000 characters that `proxy_request`
+returns, so a schema listing larger than that is reported as unread.
+Algorithm confusion, `kid`/`jku` injection and GraphQL field-level
+authorization have no tool and are described in the skill as manual tests.
+
 ## The sandbox layer
 
 `clearwing.sandbox` provides per-hunter disposable sandboxes with prepared
@@ -274,7 +320,7 @@ clearwing/agent/tools/
 ├── exploit/     # exploit_tools, exploit_search, payload_tools
 ├── hunt/        # sandbox, discovery, analysis, reporting — for
 │                  the source-hunt ReAct hunters, not the network agent
-├── recon/       # browser_tools, proxy_tools, pivot_tools
+├── recon/       # browser_tools, proxy_tools, pivot_tools, jwt_tools, graphql_tools
 ├── ops/         # kali_docker_tool, mcp_tools, dynamic_tool_creator, skill_tools
 ├── data/        # knowledge_tools, memory_tools, analysis_tools, cve_tools
 └── meta/        # utility_tools, remediation_tools, reporting_tools,

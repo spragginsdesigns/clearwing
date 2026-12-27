@@ -34,6 +34,7 @@ class TestSkillLoader:
             "privesc_windows",
             "command_injection",
             "file_upload",
+            "api_testing",
             "srp_attacks",
             "kdf_analysis",
             "padding_oracle",
@@ -144,6 +145,26 @@ class TestSkillContent:
         lower = content.lower()
         assert "union" in lower
         assert "blind" in lower
+
+    def test_api_testing_names_only_registered_tools(self):
+        """The playbook tells the agent which tools to call, so each must exist."""
+        from clearwing.agent.tools import get_all_tools
+
+        content = self.loader.load("api_testing")
+        registered = {registered_tool.name for registered_tool in get_all_tools()}
+        for name in (
+            "jwt_inspect",
+            "jwt_test_signature_checks",
+            "jwt_crack_hmac_secret",
+            "graphql_probe",
+            "graphql_test_limits",
+            "record_http_finding",
+            "replay_finding",
+            "proxy_request",
+            "proxy_get_history",
+        ):
+            assert name in content, f"api_testing does not mention {name}"
+            assert name in registered, f"{name} is not a registered tool"
 
     def test_xss_has_key_content(self):
         content = self.loader.load("xss")

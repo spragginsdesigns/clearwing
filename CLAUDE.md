@@ -37,6 +37,8 @@ Always reach for clearwing's built-in tools before using raw `urllib`/`requests`
 - **browser_tools** — Playwright browser automation: navigate, fill, click, execute JS, cookies, screenshots
 - **proxy_tools** — HTTP request proxy with history capture, replay, and export
 - **finding_check_tools** — Record an HTTP finding with a replayable check and an evidence level (suspicion, observed, reproduced); replay it later
+- **jwt_tools** — JWT inspection, signature-check testing against an endpoint, weak HMAC secret check
+- **graphql_tools** — GraphQL endpoint detection, introspection and schema summary, batching/alias/depth observations
 - **mitm_proxy** — Route-based MITM interception on browser tabs with request/response injection
 - **auth_recorder** — Capture and replay authentication flows
 - **session_tools** — Token extraction, mutation testing, session fixation detection
