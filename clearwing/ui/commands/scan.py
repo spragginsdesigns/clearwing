@@ -7,6 +7,7 @@ from rich.panel import Panel
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn
 
 from ...core import ScanConfig
+from ...reporting.report_generator import ReportGenerator
 
 
 def add_parser(subparsers):
@@ -80,10 +81,14 @@ def handle(cli, args):
         progress.update(task, completed=True)
 
     report = cli.engine.get_report(args.format)
-    cli.console.print(report)
+    # out(), not print(): print() wraps long lines, which breaks JSON, and raises
+    # on scan text such as "[/etc/passwd]" that looks like a Rich closing tag.
+    cli.console.out(report, highlight=False)
 
     if args.output:
-        cli.engine.save_results(args.output)
+        # Database first, so a bad output path does not lose the finished scan.
+        cli.engine.save_results()
+        ReportGenerator().save(cli.engine.scan_result, args.output, args.format)
         cli.console.print(f"[green]Report saved to {args.output}[/green]")
 
 
