@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field
 from typing_extensions import TypedDict
@@ -26,10 +26,14 @@ from clearwing.findings.types import (
     EVIDENCE_LEVELS,  # noqa: F401 — re-exported for backwards compatibility
     EvidenceLevel,
     Finding,
+    Severity,
     evidence_at_or_above,
     evidence_compare,  # noqa: F401 — re-exported for backwards compatibility
 )
 from clearwing.llm import BaseMessage
+
+if TYPE_CHECKING:
+    from clearwing.sourcehunt.verifier import VerifierResult
 
 # --- Evidence ladder ---------------------------------------------------------
 # Canonical definitions now live in clearwing.findings.types.
@@ -232,7 +236,7 @@ class ValidatorVerdict:
     finding_id: str
     axes: Axes
     advance: bool
-    severity_validated: str | None
+    severity_validated: Severity | None
     evidence_level: EvidenceLevel
     pro_argument: str
     counter_argument: str
@@ -251,7 +255,7 @@ class ValidatorVerdict:
     dynamic_evidence: list[dict[str, Any]] = field(default_factory=list)
     outcome: VerificationOutcome | None = None
 
-    def to_verifier_result(self):
+    def to_verifier_result(self) -> VerifierResult:
         from clearwing.sourcehunt.verifier import VerifierResult
 
         return VerifierResult(

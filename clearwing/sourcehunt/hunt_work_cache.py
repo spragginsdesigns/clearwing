@@ -28,7 +28,7 @@ import re
 import tempfile
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from clearwing.findings.types import Finding
 from clearwing.runners.parallel.executor import TargetResult
@@ -78,7 +78,9 @@ class HuntWorkCache:
                     for key, value in result.items()
                     if key in TargetResult.__dataclass_fields__ and key != "findings"
                 },
-                findings=[finding for finding in findings if finding is not None],
+                # TargetResult is shared with the network scanner and declares
+                # list[dict]; source hunts store Finding objects in it.
+                findings=cast(list[dict], findings),
             )
             if (
                 target_result.status != "completed"

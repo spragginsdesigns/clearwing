@@ -18,7 +18,7 @@ from typing import Any
 
 from clearwing.reporting.safety import redact_text, redact_tree
 
-from .state import DisclosureState
+from .state import DisclosureState, Finding
 
 logger = logging.getLogger(__name__)
 
@@ -131,7 +131,7 @@ def _default_db_path() -> Path:
     return clearwing_home() / "sourcehunt" / "disclosures.db"
 
 
-def _compute_priority(finding: dict) -> float:
+def _compute_priority(finding: Finding) -> float:
     sev = (finding.get("severity_verified") or finding.get("severity") or "info").lower()
     score = float(_SEVERITY_SCORES.get(sev, 20))
     if finding.get("severity_disagreement"):
@@ -141,7 +141,7 @@ def _compute_priority(finding: dict) -> float:
     return score
 
 
-def _batch_key_for(finding: dict, repo_url: str) -> str:
+def _batch_key_for(finding: Finding, repo_url: str) -> str:
     return redact_text(repo_url)
 
 
@@ -164,7 +164,7 @@ class DisclosureDB:
 
     def queue_findings(
         self,
-        findings: list[dict],
+        findings: list[Finding],
         repo_url: str,
         session_id: str,
     ) -> int:

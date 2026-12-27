@@ -11,6 +11,7 @@ import fcntl
 import json
 import logging
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Literal
 
@@ -30,7 +31,7 @@ Severity = Literal["critical", "high", "medium", "low", "info"]
 
 
 @contextlib.contextmanager
-def _calibration_lock(path: Path):
+def _calibration_lock(path: Path) -> Iterator[None]:
     """Serialize calibration-log reads/writes.
 
     Acquires the module-level threading lock (in-process) and an

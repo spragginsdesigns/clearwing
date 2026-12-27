@@ -14,7 +14,7 @@ import logging
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -102,7 +102,8 @@ class PreprocessResult(BaseModel):
             rebound = dict(target)
             rebound["path"] = relative.as_posix()
             rebound["absolute_path"] = str(absolute)
-            targets.append(rebound)
+            # model_validate below checks the fields against FileTarget.
+            targets.append(cast(FileTarget, rebound))
 
         # Restore callgraph from serialized dict
         callgraph = None
