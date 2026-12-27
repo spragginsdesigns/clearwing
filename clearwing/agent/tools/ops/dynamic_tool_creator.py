@@ -6,7 +6,10 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel, Field, create_model
+
 from clearwing.agent.tooling import AgentTool, interrupt, tool
+from clearwing.llm import ToolInputModel
 from clearwing.sandbox.seccomp_profiles import write_seccomp_profile
 
 _CUSTOM_TOOL_REGISTRY: dict = {}
@@ -21,7 +24,14 @@ CUSTOM_TOOLS_DIR = Path(tempfile.mkdtemp(prefix="clearwing_custom_tools_"))
 CUSTOM_TOOLS_DIR.chmod(0o711)
 
 _NAME_RE = re.compile(r"^[a-z_][a-z0-9_]{0,40}$")
-_ALLOWED_PARAM_TYPES = frozenset({"str", "int", "float", "bool", "dict", "list"})
+_ALLOWED_PARAM_TYPES: dict[str, type] = {
+    "str": str,
+    "int": int,
+    "float": float,
+    "bool": bool,
+    "dict": dict,
+    "list": list,
+}
 
 TOOL_TEMPLATE = '''"""Auto-generated custom tool: {tool_name}"""
 import asyncio
@@ -126,20 +136,38 @@ def _docker_run(file_path: Path, kwargs: dict, seccomp_profile: str) -> str:
     return proc.stdout
 
 
+def _build_input_model(tool_name: str, parameters: list[dict]) -> type[BaseModel]:
+    """Build the input schema the model sees from the declared parameters."""
+    fields: dict[str, Any] = {}
+    for index, p in enumerate(parameters):
+        param_type = _ALLOWED_PARAM_TYPES[p.get("type", "str")]
+        # The declared name is an alias because Pydantic rejects some valid
+        # parameter names (such as `_token` or `model_config`) as field names.
+        fields[f"param_{index}"] = (
+            param_type,
+            Field(alias=p["name"], description=p.get("description")),
+        )
+    return create_model(f"{tool_name}_input", __base__=ToolInputModel, **fields)
+
+
 def _make_stub(
     tool_name: str, description: str, parameters: list[dict], file_path: Path
 ) -> AgentTool:
-    """Build an @tool-decorated stub that runs the tool in a Docker sandbox."""
+    """Build an agent tool that runs the generated file in a Docker sandbox."""
     param_names = [p["name"] for p in parameters]
 
     async def _stub(**kwargs: Any) -> str:
         forwarded = {k: kwargs.get(k) for k in param_names}
         return _run_sandboxed(file_path, forwarded)
 
-    _stub.__name__ = tool_name
-    _stub.__doc__ = description
-    stub: AgentTool = tool(_stub)
-    return stub
+    # `@tool` reads parameters from the function signature, and `**kwargs` has
+    # none to read, so the input model is built from the declared parameters.
+    return AgentTool(
+        func=_stub,
+        name=tool_name,
+        description=description,
+        input_model=_build_input_model(tool_name, parameters),
+    )
 
 
 @tool
