@@ -23,7 +23,7 @@ from clearwing.agent.tools import get_all_tools
 
 # Locked baseline as of Phase 4 start. Update this only when deliberately
 # adding or removing a tool from the network-agent registry.
-EXPECTED_TOOL_COUNT = 129
+EXPECTED_TOOL_COUNT = 134
 
 
 EXPECTED_TOOL_NAMES: frozenset[str] = frozenset(
@@ -71,6 +71,13 @@ EXPECTED_TOOL_NAMES: frozenset[str] = frozenset(
         # finding_check_tools
         "record_http_finding",
         "replay_finding",
+        # jwt_tools
+        "jwt_inspect",
+        "jwt_test_signature_checks",
+        "jwt_crack_hmac_secret",
+        # graphql_tools
+        "graphql_probe",
+        "graphql_test_limits",
     }
 )
 

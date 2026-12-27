@@ -50,6 +50,24 @@ def _get_finding_check_tools() -> list[Any]:
         return []
 
 
+def _get_jwt_tools() -> list[Any]:
+    try:
+        from .recon.jwt_tools import get_jwt_tools
+
+        return get_jwt_tools()
+    except ImportError:
+        return []
+
+
+def _get_graphql_tools() -> list[Any]:
+    try:
+        from .recon.graphql_tools import get_graphql_tools
+
+        return get_graphql_tools()
+    except ImportError:
+        return []
+
+
 def _get_webcrypto_tools() -> list[Any]:
     try:
         from .recon.webcrypto_hooks import get_webcrypto_tools
@@ -270,6 +288,8 @@ def get_all_tools() -> list[Any]:
     tools.extend(_get_discovery_tools())
     tools.extend(_get_proxy_tools())
     tools.extend(_get_finding_check_tools())
+    tools.extend(_get_jwt_tools())
+    tools.extend(_get_graphql_tools())
     tools.extend(_get_webcrypto_tools())
     tools.extend(_get_auth_recorder_tools())
     tools.extend(_get_mitm_tools())
