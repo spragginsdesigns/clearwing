@@ -47,14 +47,15 @@ jobs:
 
       - name: Install package
         run: |
-          # Pin ruff and mypy to the versions uv.lock records. Without this
-          # the newest release of each is installed, and a tool release can
-          # fail a commit that passed the day before. Only these two are
-          # pinned: the lock cannot be installed whole on Python 3.10, where
-          # it asks for an onnxruntime release that has no cp310 wheel.
+          # Install the versions uv.lock records. A fresh resolve takes the
+          # newest release of everything, and a new ruff, mypy or numpy can
+          # then fail a commit that passed the day before.
+          # One locked pin is left out: on Python 3.10 the lock asks for an
+          # onnxruntime release that has no cp310 wheel, so that one package
+          # is resolved fresh there.
           uv export --frozen --extra dev --no-emit-project --no-hashes --quiet \
-            | grep -E '^(ruff|mypy)==' > "$RUNNER_TEMP/constraints.txt"
-          cat "$RUNNER_TEMP/constraints.txt"
+            | grep -vE "^onnxruntime==.*python_full_version < '3\.11'" \
+            > "$RUNNER_TEMP/constraints.txt"
           uv pip install --system -e '.[dev]' \
             --constraint "$RUNNER_TEMP/constraints.txt"
 
