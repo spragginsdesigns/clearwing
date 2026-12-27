@@ -34,7 +34,8 @@ from clearwing.sourcehunt.elaboration import (
     load_session_findings,
     prioritize_for_elaboration,
 )
-from clearwing.sourcehunt.state import ElaborationResult
+from clearwing.sourcehunt.reporter import write_sourcehunt_report
+from clearwing.sourcehunt.state import ElaborationResult, Finding
 
 
 def _make_finding(**kwargs) -> dict:
@@ -335,6 +336,33 @@ class TestFindingLoading:
 
             result = load_session_findings(tmpdir, "session-001")
             assert len(result) == 2
+
+    def test_partial_exploit_survives_the_written_report(self, tmp_path):
+        """A partial exploit is still eligible after a round trip through findings.json."""
+        finding = Finding(
+            id="f-partial",
+            file="src/codec_a.c",
+            severity="high",
+            verified=True,
+            evidence_level="crash_reproduced",
+        )
+        finding.mark_exploited(success=False, partial=True, primitive_type="bounded_write")
+        write_sourcehunt_report(
+            output_dir=str(tmp_path),
+            session_id="session-001",
+            repo_url="target",
+            findings=[finding],
+            verified_findings=[finding],
+            spent_per_tier={},
+            formats=["json"],
+        )
+
+        loaded = load_session_findings(str(tmp_path), "session-001")
+        assert [f["id"] for f in prioritize_for_elaboration(loaded)] == ["f-partial"]
+
+        single = load_finding_from_session(str(tmp_path), "session-001", "f-partial")
+        assert single == finding
+        assert "bounded_write" in _build_elaboration_prompt(single)
 
     def test_find_latest_session(self):
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -16,11 +16,12 @@ import logging
 import math
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from pydantic import Field
 
 from clearwing.llm import AsyncLLMClient, BudgetExceeded, NativeToolSpec, ToolInputModel
+from clearwing.sandbox.backend import SandboxInstance
 
 from .exploiter import EXPLOIT_BUDGET_BANDS
 from .state import (
@@ -275,6 +276,19 @@ def prioritize_for_elaboration(
 # --- Finding loading ---------------------------------------------------------
 
 
+def _finding_from_report(data: dict[str, Any]) -> Finding:
+    """Rebuild a Finding from its findings.json entry.
+
+    The report stores a Finding's extra keys (exploit_partial and the other
+    exploiter results) under "extra", where dict.get() on the raw entry would
+    miss them. Entries that were written as flat dicts keep their unknown keys.
+    """
+    known = Finding.__dataclass_fields__
+    fields = {key: value for key, value in data.items() if key in known and key != "extra"}
+    unknown = {key: value for key, value in data.items() if key not in known}
+    return Finding(**fields, extra={**(data.get("extra") or {}), **unknown})
+
+
 def load_finding_from_session(
     output_dir: str,
     session_id: str,
@@ -290,7 +304,7 @@ def load_finding_from_session(
     for f_data in data.get("findings", []) + data.get("verified_findings", []):
         fid = f_data.get("id", "") if isinstance(f_data, dict) else ""
         if fid == finding_id:
-            return f_data
+            return _finding_from_report(f_data)
     return None
 
 
@@ -305,7 +319,7 @@ def load_session_findings(
         data = json.loads(json_path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError):
         return []
-    return data.get("findings", [])
+    return [_finding_from_report(f_data) for f_data in data.get("findings", [])]
 
 
 def find_latest_session(output_dir: str) -> str | None:
@@ -458,7 +472,9 @@ class ElaborationAgent:
                     transcript_path = str(tp)
 
             if ctx.elaboration_result is not None:
-                result = ctx.elaboration_result
+                # The slot is declared `object` to avoid a circular import; only
+                # record_elaboration_result fills it, always with an ElaborationResult.
+                result = cast(ElaborationResult, ctx.elaboration_result)
                 result.cost = run_result.cost_usd if run_result else 0.0
                 result.transcript_path = transcript_path
                 return result
@@ -496,12 +512,13 @@ class ElaborationAgent:
                 except Exception:
                     pass
 
-    def _spawn_sandbox(self):
+    def _spawn_sandbox(self) -> SandboxInstance | None:
+        sandbox: SandboxInstance | None = None
         if self.sandbox_manager is not None:
-            return self.sandbox_manager.spawn(
+            sandbox = self.sandbox_manager.spawn(
                 writable_workspace=True,
                 timeout_seconds=self._band["timeout_seconds"],
             )
-        if self.sandbox_factory is not None:
-            return self.sandbox_factory()
-        return None
+        elif self.sandbox_factory is not None:
+            sandbox = self.sandbox_factory()
+        return sandbox
