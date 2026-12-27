@@ -38,6 +38,17 @@ class TestGenerateRecoveryCodes:
         result = generate_recovery_codes.invoke({"count": 20})
         assert len(set(result["codes"])) == 20
 
+    def test_works_when_from_bytes_requires_byteorder(self, monkeypatch):
+        # Python 3.10, which this project supports, has no default byteorder.
+        class Python310Int(int):
+            @classmethod
+            def from_bytes(cls, data, byteorder):
+                return int.from_bytes(data, byteorder)
+
+        monkeypatch.setattr(rec_mod, "int", Python310Int, raising=False)
+        result = generate_recovery_codes.invoke({"count": 1})
+        assert result["codes"][0].startswith("1PRK-")
+
     def test_format_info(self):
         result = generate_recovery_codes.invoke({})
         fmt = result["format"]
