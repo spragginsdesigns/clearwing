@@ -14,15 +14,17 @@ Critical assertions:
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import math
 import os
 import tempfile
 from dataclasses import asdict
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from genai_pyo3 import ChatResponse
 
 from clearwing.llm import ToolCall
 from clearwing.sourcehunt.elaboration import (
@@ -34,6 +36,7 @@ from clearwing.sourcehunt.elaboration import (
     load_session_findings,
     prioritize_for_elaboration,
 )
+from clearwing.sourcehunt.exploiter import Exploiter, apply_exploiter_result
 from clearwing.sourcehunt.reporter import write_sourcehunt_report
 from clearwing.sourcehunt.state import ElaborationResult, Finding
 
@@ -363,6 +366,37 @@ class TestFindingLoading:
         single = load_finding_from_session(str(tmp_path), "session-001", "f-partial")
         assert single == finding
         assert "bounded_write" in _build_elaboration_prompt(single)
+
+    def test_exploiter_impact_reaches_the_elaboration_prompt(self, tmp_path):
+        """The impact is in the prompt right after the exploiter ran and after a reload."""
+        finding = Finding(
+            id="f-impact",
+            file="src/codec_a.c",
+            severity="high",
+            verified=True,
+            evidence_level="crash_reproduced",
+        )
+        reply = {"exploit_success": True, "exploit": "./poc", "impact": "info_disclosure"}
+        llm = AsyncMock()
+        llm.aask_text.return_value = ChatResponse(content=[{"text": json.dumps(reply)}])
+        apply_exploiter_result(finding, asyncio.run(Exploiter(llm).aattempt(finding)))
+        assert "achieves info_disclosure." in _build_elaboration_prompt(finding)
+
+        write_sourcehunt_report(
+            output_dir=str(tmp_path),
+            session_id="session-001",
+            repo_url="target",
+            findings=[finding],
+            verified_findings=[finding],
+            spent_per_tier={},
+            formats=["json"],
+        )
+
+        [loaded] = load_session_findings(str(tmp_path), "session-001")
+        assert "achieves info_disclosure." in _build_elaboration_prompt(loaded)
+
+        single = load_finding_from_session(str(tmp_path), "session-001", "f-impact")
+        assert "achieves info_disclosure." in _build_elaboration_prompt(single)
 
     def test_find_latest_session(self):
         with tempfile.TemporaryDirectory() as tmpdir:
