@@ -31,7 +31,8 @@ class ScanResult:
     """Container for scan results."""
 
     target: str
-    start_time: datetime = field(default_factory=datetime.now)
+    # None only for a scan loaded from the database, which does not store the start.
+    start_time: datetime | None = field(default_factory=datetime.now)
     end_time: datetime | None = None
     open_ports: list[dict[str, Any]] = field(default_factory=list)
     services: list[dict[str, Any]] = field(default_factory=list)

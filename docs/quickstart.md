@@ -78,7 +78,7 @@ View history:
 
 ```bash
 clearwing history
-clearwing report --session <session_id>
+clearwing report <target>
 ```
 
 ## Run a source-hunt pass

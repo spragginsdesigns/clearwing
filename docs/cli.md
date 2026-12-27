@@ -684,8 +684,8 @@ gets denied by default.
 ```bash
 clearwing history                   # all sessions, newest first
 clearwing sessions                  # all interactive sessions
-clearwing report --session <id>    # full report for one session
-clearwing report --session <id> -o report.html
+clearwing report <target>           # text report of the target's latest stored scan
+clearwing report <target> -f html -o report.html  # -f text|json|html|markdown
 ```
 
 ## `graph` — attack-graph viewer

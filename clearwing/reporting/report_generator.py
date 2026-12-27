@@ -82,7 +82,7 @@ class ReportGenerator:
         lines.append("CLEARWING SCAN REPORT")
         lines.append("=" * 70)
         lines.append(f"Target: {scan_result.target}")
-        lines.append(f"Scan Start: {scan_result.start_time}")
+        lines.append(f"Scan Start: {scan_result.start_time or 'Unknown'}")
         lines.append(f"Scan End: {scan_result.end_time or 'In Progress'}")
         lines.append(f"OS Detected: {scan_result.os_info or 'Unknown'}")
         lines.append(f"State: {scan_result.state.value}")
@@ -169,7 +169,7 @@ class ReportGenerator:
         """Generate JSON report."""
         data = {
             "target": scan_result.target,
-            "scan_start": scan_result.start_time.isoformat(),
+            "scan_start": scan_result.start_time.isoformat() if scan_result.start_time else None,
             "scan_end": scan_result.end_time.isoformat() if scan_result.end_time else None,
             "os_info": scan_result.os_info,
             "state": scan_result.state.value,
@@ -188,7 +188,7 @@ class ReportGenerator:
     def _generate_html(self, scan_result: Any) -> str:
         """Generate HTML report."""
         target = html_escape(str(scan_result.target))
-        start_time = html_escape(str(scan_result.start_time))
+        start_time = html_escape(str(scan_result.start_time or "Unknown"))
         end_time = html_escape(str(scan_result.end_time or "In Progress"))
         os_info = html_escape(str(scan_result.os_info or "Unknown"))
         html = f"""
@@ -277,7 +277,7 @@ class ReportGenerator:
         md = f"""# Clearwing Scan Report
 
 **Target:** {markdown_inline(scan_result.target)}
-**Scan Time:** {markdown_inline(scan_result.start_time)} - {markdown_inline(scan_result.end_time or "In Progress")}
+**Scan Time:** {markdown_inline(scan_result.start_time or "Unknown")} - {markdown_inline(scan_result.end_time or "In Progress")}
 **OS Detected:** {markdown_inline(scan_result.os_info or "Unknown")}
 
 ## Open Ports
