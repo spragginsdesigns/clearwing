@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import asyncio
-import json
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -15,7 +13,6 @@ from clearwing.sourcehunt.pool import (
     BandBudget,
     HunterPool,
     HuntPoolConfig,
-    WorkItem,
     _extract_transcript,
     _file_rank,
     _redundancy_for_rank,
@@ -220,7 +217,6 @@ class TestHunterRunResult:
         from unittest.mock import patch as mock_patch
 
         from clearwing.agent.tools.hunt.sandbox import HunterContext
-        from clearwing.llm.native import NativeToolSpec
         from clearwing.sourcehunt.hunter import NativeHunter
 
         @dataclass

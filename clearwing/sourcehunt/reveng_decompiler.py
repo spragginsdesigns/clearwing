@@ -10,7 +10,6 @@ import hashlib
 import json
 import logging
 import os
-import platform
 import struct
 import tempfile
 from dataclasses import dataclass, field

@@ -4,14 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-import pytest
-
 from clearwing.sourcehunt.hunter import (
-    DISCOVERY_PROMPT,
-    EXPLOIT_EXTENSION,
-    HUNTER_EXECUTION_RULES,
-    MITIGATION_REASONING,
-    SELF_CHECK,
     _build_unconstrained_prompt,
     build_hunter_agent,
 )

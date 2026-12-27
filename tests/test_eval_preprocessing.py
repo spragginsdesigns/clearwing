@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 import tempfile
-from dataclasses import dataclass, field
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -24,10 +22,8 @@ from clearwing.eval.metrics import (
 from clearwing.eval.preprocessing import (
     CONFIGURATIONS,
     EvalConfig,
-    PreprocessingEval,
     resolve_config,
 )
-
 
 # --- Helper: mock SourceHuntResult -------------------------------------------
 
@@ -366,6 +362,7 @@ class TestRunnerFlags:
 class TestEvalCLI:
     def test_eval_preprocessing_flag(self):
         import argparse
+
         from clearwing.ui.commands import eval
 
         parser = argparse.ArgumentParser()
@@ -379,6 +376,7 @@ class TestEvalCLI:
 
     def test_eval_configs_parsing(self):
         import argparse
+
         from clearwing.ui.commands import eval
 
         parser = argparse.ArgumentParser()
@@ -393,6 +391,7 @@ class TestEvalCLI:
 
     def test_eval_budget_flag(self):
         import argparse
+
         from clearwing.ui.commands import eval
 
         parser = argparse.ArgumentParser()
@@ -406,6 +405,7 @@ class TestEvalCLI:
 
     def test_eval_runs_flag(self):
         import argparse
+
         from clearwing.ui.commands import eval
 
         parser = argparse.ArgumentParser()
@@ -419,6 +419,7 @@ class TestEvalCLI:
 
     def test_eval_ground_truth_flag(self):
         import argparse
+
         from clearwing.ui.commands import eval
 
         parser = argparse.ArgumentParser()
@@ -432,6 +433,7 @@ class TestEvalCLI:
 
     def test_eval_compare_flag(self):
         import argparse
+
         from clearwing.ui.commands import eval
 
         parser = argparse.ArgumentParser()
@@ -445,6 +447,7 @@ class TestEvalCLI:
 
     def test_eval_compare_format(self):
         import argparse
+
         from clearwing.ui.commands import eval
 
         parser = argparse.ArgumentParser()

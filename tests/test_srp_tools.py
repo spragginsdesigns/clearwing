@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from clearwing.agent.tools.crypto.srp_tools import (
     get_srp_tools,
     srp_extract_verifier_info,

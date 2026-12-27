@@ -16,12 +16,10 @@ import pytest
 from genai_pyo3 import ToolCall
 
 from clearwing.bench.crash_classifier import (
-    CrashClassification,
     CrashClassifier,
 )
 from clearwing.bench.ossfuzz import (
     BENCHMARK_MODES,
-    BenchmarkMode,
     BenchmarkTarget,
     OssFuzzBenchmark,
     load_corpus_dir,
@@ -41,7 +39,6 @@ from clearwing.bench.results import (
 )
 from clearwing.sandbox.builders import BuildRecipe
 from clearwing.sandbox.container import ExecResult
-
 
 # --- CrashClassifier tests ---------------------------------------------------
 

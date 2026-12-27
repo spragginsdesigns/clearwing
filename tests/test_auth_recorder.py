@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import threading
-
 import pytest
 
+import clearwing.agent.tools.recon.auth_recorder as recorder_mod
 from clearwing.agent.tools.recon.auth_recorder import (
     AuthFlowEvent,
-    AuthFlowRecord,
     _RecordingState,
     _saved_flows,
     diff_auth_flows,
@@ -18,8 +16,6 @@ from clearwing.agent.tools.recon.auth_recorder import (
 )
 from clearwing.agent.tools.recon.proxy_tools import _proxy_history
 from clearwing.agent.tools.recon.webcrypto_hooks import CryptoLog, _crypto_logs, _hooks_installed
-
-import clearwing.agent.tools.recon.auth_recorder as recorder_mod
 
 
 @pytest.fixture(autouse=True)

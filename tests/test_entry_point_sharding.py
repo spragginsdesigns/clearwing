@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
 from unittest.mock import MagicMock, patch
 
-import pytest
-
-from clearwing.sourcehunt.callgraph import CallGraph, CallGraphBuilder, FunctionInfo
+from clearwing.sourcehunt.callgraph import CallGraph, FunctionInfo
 from clearwing.sourcehunt.entry_points import (
     MAX_ENTRY_POINTS_PER_FILE,
     EntryPoint,
@@ -18,20 +15,17 @@ from clearwing.sourcehunt.entry_points import (
 from clearwing.sourcehunt.pool import (
     HunterPool,
     HuntPoolConfig,
-    WorkItem,
     _file_rank,
     _redundancy_for_rank,
 )
 from clearwing.sourcehunt.seed_corpus import (
     MAX_ENTRIES_PER_FILE,
     SeedCorpusEntry,
-    SeedCorpusResult,
     _extract_git_cve_history,
     format_seed_context,
     ingest_seed_corpus,
 )
 from clearwing.sourcehunt.state import FileTarget
-
 
 # --- Helpers ------------------------------------------------------------------
 

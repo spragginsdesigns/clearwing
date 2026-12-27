@@ -20,8 +20,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from rich.console import Console
 import yaml
+from rich.console import Console
 
 from clearwing.providers import KNOWN_PROVIDERS, preset_by_key
 from clearwing.ui.commands import doctor, setup
