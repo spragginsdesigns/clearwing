@@ -229,7 +229,8 @@ def add_parser(subparsers):
         "sourcehunt-cutover",
         help="Decide the cutover gate (exit 0: passed, 1: failed, 2: could not decide)",
         description=(
-            "Decide the legacy-to-proof cutover gate from a complete baseline. "
+            "Compare matched legacy and proof cases from a complete version 2 baseline. "
+            "Regressions are flagged for review. "
             "Exit status: 0 if the gate passed, 1 if it failed, 2 if it could not be decided."
         ),
     )
@@ -664,6 +665,15 @@ def _handle_sourcehunt_cutover(cli, args):
         sys.exit(2)
     for check, passed in report.decision.checks.items():
         cli.console.print(f"{'[green]pass[/green]' if passed else '[red]FAIL[/red]'}  {check}")
+    for line in report.case_summary():
+        cli.console.print(line)
+    for case in report.comparisons:
+        if case.needs_review:
+            cli.console.print(
+                f"[yellow]Review[/yellow] {case.model_tier} {escape(case.case_id)} "
+                f"(replicate {case.replicate}): {case.outcome}, "
+                f"false positives {case.legacy_false_positives} -> {case.proof_false_positives}"
+            )
     verdict = "[green]PASS[/green]" if report.decision.passed else "[red]FAIL[/red]"
     cli.console.print(f"Cutover gate: {verdict}; wrote {escape(f'{output} and {markdown}')}")
     if not report.decision.passed:

@@ -533,10 +533,14 @@ clearwing eval sourcehunt-cutover \
 | 1 | At least one check failed: do not cut over | written |
 | 2 | The gate could not be decided | JSON not written |
 
-Status 2 covers a baseline that is missing, malformed or incomplete, or that
-lacks one of the four Level-1 groups (legacy and proof, local and frontier), as
-well as invalid arguments and output files that cannot be written. Files from an
-earlier run are left in place, so check the exit status before reading them.
+Status 2 covers missing, malformed, incomplete or unmatched baselines, invalid
+arguments and output files that cannot be written. Check the exit status before
+reading a decision file. An earlier run's files may still be present.
+
+Use a version 2 baseline. If you have a version 1 summary, repeat the
+`sourcehunt-baseline` command in section 5 with the original plan and saved
+observations. This step makes no model calls. Totals alone cannot establish
+which cases the two workflows shared.
 
 Other levels in the baseline are ignored. `--markdown-output` defaults to
 `--output` with a `.md` suffix.
@@ -546,6 +550,22 @@ both tiers (total true positives over total claims), and mean cost is weighted
 by runs. This aggregation rule must be frozen before the campaign. The Markdown
 summary lists each check beside the counts it came from. The same decision is
 available in Python as `clearwing.eval.decide_cutover()`.
+
+### Review the paired cases
+
+Each tier must compare the same model on the same Level 1 cases, pinned
+inputs and replicate numbers. A missing or duplicate partner invalidates
+the comparison. Each repeat gets its own row. In the JSON decision, inspect
+`comparisons` and filter for `needs_review`. The Markdown table and terminal
+also flag lost hits and increases in false positives. Review flags do not
+change the four numeric checks.
+
+For example, consider ten positive cases. Legacy gets A and B right. Proof
+gets C, D, E and F right. Recall rises from 20% to 40%, yet A and B both
+need review. The summary shows four gains, two regressions, zero retained
+hits and four misses by both workflows. A negative control has no expected
+hit and stays outside the recall denominator. False positives on controls
+still count toward pooled precision.
 
 The threshold evaluator does not calculate statistical significance. Require
 the result to be stable across the pre-registered replicates and inspect

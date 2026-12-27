@@ -18,6 +18,8 @@ import tempfile
 from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable, Iterable
 from enum import IntEnum
+from fractions import Fraction
+from math import isclose
 from pathlib import Path
 from typing import Any, Literal
 
@@ -442,6 +444,30 @@ class RunObservation(_EvalModel):
         return self
 
 
+class CaseScore(_EvalModel):
+    """One blind run. Leave session paths and evidence in the observation file."""
+
+    case_id: str = Field(min_length=1)
+    context_id: str = Field(min_length=1)
+    replicate: int = Field(ge=1)
+    result: Literal["hit", "miss", "control"]
+    false_positives: int = Field(ge=0)
+    cost_usd: float = Field(ge=0, allow_inf_nan=False)
+
+    @classmethod
+    def from_observation(cls, run: RunObservation) -> CaseScore:
+        if run.true_positives + run.false_negatives > 1:
+            raise ValueError(f"Expected one scored case per run: {run.run_id}")
+        return cls(
+            case_id=run.case_id,
+            context_id=run.context_id,
+            replicate=run.replicate,
+            result="hit" if run.true_positives else "miss" if run.false_negatives else "control",
+            false_positives=run.false_positives,
+            cost_usd=run.cost_usd,
+        )
+
+
 class BaselineGroup(_EvalModel):
     flow: str
     model_tier: str
@@ -460,10 +486,32 @@ class BaselineGroup(_EvalModel):
     unsupported_claim_rate: float
     report_failure_rate: float
     failure_stage_counts: dict[str, int]
+    cases: list[CaseScore] = Field(default_factory=list)
+
+    def indexed_cases(self) -> dict[tuple[str, int], CaseScore]:
+        by_key = {(case.case_id, case.replicate): case for case in self.cases}
+        if not by_key or len(by_key) != len(self.cases) or len(by_key) != self.runs:
+            raise ValueError(f"Missing or duplicate cases for {self.flow}/{self.model_tier}")
+        hits = sum(case.result == "hit" for case in self.cases)
+        misses = sum(case.result == "miss" for case in self.cases)
+        alarms = sum(case.false_positives for case in self.cases)
+        cost = sum(case.cost_usd for case in self.cases) / self.runs
+        if (
+            (hits, misses, alarms)
+            != (self.true_positives, self.false_negatives, self.false_positives)
+            or hits + misses == 0
+            or self.recall != hits / (hits + misses)
+            or self.precision != (hits / (hits + alarms) if hits + alarms else 0.0)
+            or not isclose(cost, self.mean_cost_usd, rel_tol=1e-12)
+        ):
+            raise ValueError(
+                f"Unusable or inconsistent case totals for {self.flow}/{self.model_tier}"
+            )
+        return by_key
 
 
 class BaselineReport(_EvalModel):
-    schema_version: Literal[1] = 1
+    schema_version: Literal[1, 2] = 2
     plan_id: str
     complete: bool
     expected_runs: int
@@ -594,6 +642,11 @@ def aggregate_baseline(
                 report_failure_rate=sum(bool(item.report_failures) for item in values)
                 / len(values),
                 failure_stage_counts=dict(sorted(failures.items())),
+                cases=(
+                    [CaseScore.from_observation(item) for item in values]
+                    if level == AblationLevel.REPOSITORY
+                    else []
+                ),
             )
         )
     return BaselineReport(
@@ -607,14 +660,78 @@ def aggregate_baseline(
     )
 
 
+class CaseComparison(_EvalModel):
+    model_tier: str
+    model: str
+    case_id: str
+    context_id: str
+    replicate: int
+    outcome: str
+    legacy_false_positives: int
+    proof_false_positives: int
+    legacy_cost_usd: float
+    proof_cost_usd: float
+    needs_review: bool
+
+
+def _compare_cases(legacy: BaselineGroup, proof: BaselineGroup) -> list[CaseComparison]:
+    tier = legacy.model_tier
+    if not legacy.model or legacy.model != proof.model:
+        raise ValueError(f"Different or missing models for {tier}")
+    before, after = legacy.indexed_cases(), proof.indexed_cases()
+    if before.keys() != after.keys():
+        raise ValueError(f"Unmatched cases or replicates for {tier}")
+    outcomes = {
+        ("hit", "hit"): "retained",
+        ("hit", "miss"): "regressed",
+        ("miss", "hit"): "gained",
+        ("miss", "miss"): "missed",
+        ("control", "control"): "control",
+    }
+    rows = []
+    for key in sorted(before):
+        old, new = before[key], after[key]
+        outcome = outcomes.get((old.result, new.result))
+        if old.context_id != new.context_id or outcome is None:
+            raise ValueError(f"Different inputs or expected outcomes for {tier} case {key}")
+        rows.append(
+            CaseComparison(
+                model_tier=tier,
+                model=legacy.model,
+                case_id=old.case_id,
+                context_id=old.context_id,
+                replicate=old.replicate,
+                outcome=outcome,
+                legacy_false_positives=old.false_positives,
+                proof_false_positives=new.false_positives,
+                legacy_cost_usd=old.cost_usd,
+                proof_cost_usd=new.cost_usd,
+                needs_review=outcome == "regressed" or new.false_positives > old.false_positives,
+            )
+        )
+    return rows
+
+
 class CutoverReport(_EvalModel):
     """A cutover decision together with the Level-1 numbers behind it."""
 
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2] = 2
     plan_id: str
     metrics: CutoverMetrics
     decision: CutoverDecision
     groups: list[BaselineGroup]
+    comparisons: list[CaseComparison]
+
+    def case_summary(self) -> list[str]:
+        lines = []
+        for tier in ("local", "frontier"):
+            counts = Counter(row.outcome for row in self.comparisons if row.model_tier == tier)
+            lines.append(
+                f"{tier}: {counts['gained']} gained, {counts['regressed']} regressed, "
+                f"{counts['retained']} retained, {counts['missed']} missed by both, "
+                f"{counts['control']} controls"
+            )
+        return lines
 
     def write(self, path: str | Path) -> Path:
         target = Path(path).expanduser()
@@ -667,16 +784,45 @@ class CutoverReport(_EvalModel):
             "| Flow | Tier | Model | Runs | TP | FP | FN | Mean cost |",
             "|---|---|---|---:|---:|---:|---:|---:|",
             *(
-                f"| {group.flow} | {group.model_tier} | {group.model} | {group.runs} | "
+                f"| {group.flow} | {group.model_tier} | {_cell(group.model)} | {group.runs} | "
                 f"{group.true_positives} | {group.false_positives} | "
                 f"{group.false_negatives} | ${group.mean_cost_usd:.4f} |"
                 for group in self.groups
+            ),
+            "",
+            "## Paired cases",
+            "",
+            *(f"- {line}" for line in self.case_summary()),
+            "",
+            "Review lost hits and increases in false positives (FP), even on a numeric pass.",
+            "",
+            "| Tier | Model | Case | Replicate | Outcome | FP (legacy to proof) | Legacy cost | Proof cost | Review |",
+            "|---|---|---|---:|---|---|---:|---:|---|",
+            *(
+                f"| {row.model_tier} | {_cell(row.model)} | {_cell(row.case_id)} | "
+                f"{row.replicate} | {row.outcome} | {row.legacy_false_positives} to "
+                f"{row.proof_false_positives} | ${row.legacy_cost_usd:.4f} | "
+                f"${row.proof_cost_usd:.4f} | {'**Review**' if row.needs_review else ''} |"
+                for row in self.comparisons
             ),
             "",
             "Passing is necessary, not sufficient: see the go/no-go checklist in",
             "docs/eval_rollout.md.",
         ]
         return "\n".join(lines) + "\n"
+
+
+def _cell(value: str) -> str:
+    return " ".join(value.splitlines()).replace("|", r"\|")
+
+
+def _validate_case_labels(rows: list[CaseComparison]) -> None:
+    # A repeat or a different model cannot change the ground truth.
+    labels: dict[str, tuple[str, bool]] = {}
+    for row in rows:
+        label = (row.context_id, row.outcome == "control")
+        if labels.setdefault(row.case_id, label) != label:
+            raise ValueError(f"Inconsistent context or control label for {row.case_id}")
 
 
 def decide_cutover(baseline: BaselineReport) -> CutoverReport:
@@ -686,43 +832,74 @@ def decide_cutover(baseline: BaselineReport) -> CutoverReport:
     cost is weighted by runs.
     """
 
-    if not baseline.complete:
+    if baseline.schema_version == 1:
+        raise ValueError(
+            "Baseline has no case records. Rebuild with sourcehunt-baseline from the original plan and observations."
+        )
+    if (
+        not baseline.complete
+        or baseline.missing_run_ids
+        or baseline.unexpected_run_ids
+        or baseline.expected_runs != baseline.observed_runs
+    ):
         raise ValueError(
             f"Baseline is incomplete: {baseline.observed_runs}/{baseline.expected_runs} runs"
         )
     level_one = [group for group in baseline.groups if group.level == AblationLevel.REPOSITORY]
 
-    def recall(flow: str, tier: str) -> float:
+    def group_for(flow: str, tier: str) -> BaselineGroup:
         matches = [group for group in level_one if group.flow == flow and group.model_tier == tier]
         if len(matches) != 1:
             raise ValueError(f"Expected one Level-1 group for {flow}/{tier}, found {len(matches)}")
-        return matches[0].recall
+        return matches[0]
 
-    def pooled(flow: str) -> tuple[float, float]:
+    legacy_local = group_for("legacy", "local")
+    proof_local = group_for("proof", "local")
+    legacy_frontier = group_for("legacy", "frontier")
+    proof_frontier = group_for("proof", "frontier")
+    if (
+        len(level_one) != 4
+        or sum(group.runs for group in baseline.groups) != baseline.observed_runs
+    ):
+        raise ValueError("Baseline groups do not match the recorded runs")
+    comparisons = _compare_cases(legacy_local, proof_local) + _compare_cases(
+        legacy_frontier, proof_frontier
+    )
+    _validate_case_labels(comparisons)
+    local_gain = Fraction(
+        proof_local.true_positives - legacy_local.true_positives,
+        legacy_local.true_positives + legacy_local.false_negatives,
+    )
+
+    def pooled(flow: str) -> tuple[float, Fraction]:
         groups = [group for group in level_one if group.flow == flow]
         true_positives = sum(group.true_positives for group in groups)
         claims = true_positives + sum(group.false_positives for group in groups)
-        runs = sum(group.runs for group in groups)
-        cost = sum(group.mean_cost_usd * group.runs for group in groups)
-        return (true_positives / claims if claims else 0.0), (cost / runs if runs else 0.0)
+        cost = sum(
+            (Fraction(str(case.cost_usd)) for group in groups for case in group.cases), Fraction()
+        )
+        return (true_positives / claims if claims else 0.0), cost
 
     proof_precision, proof_cost = pooled("proof")
     legacy_precision, legacy_cost = pooled("legacy")
     metrics = CutoverMetrics(
-        frontier_recall=recall("proof", "frontier"),
-        legacy_frontier_recall=recall("legacy", "frontier"),
-        local_recall=recall("proof", "local"),
-        legacy_local_recall=recall("legacy", "local"),
+        frontier_recall=proof_frontier.recall,
+        legacy_frontier_recall=legacy_frontier.recall,
+        local_recall=proof_local.recall,
+        legacy_local_recall=legacy_local.recall,
         precision=proof_precision,
         legacy_precision=legacy_precision,
-        mean_cost=proof_cost,
-        legacy_mean_cost=legacy_cost,
+        mean_cost=float(proof_cost / len(comparisons)),
+        legacy_mean_cost=float(legacy_cost / len(comparisons)),
     )
     return CutoverReport(
         plan_id=baseline.plan_id,
         metrics=metrics,
-        decision=evaluate_cutover(metrics),
+        decision=evaluate_cutover(
+            metrics, local_recall_gain=local_gain, paired_costs=(legacy_cost, proof_cost)
+        ),
         groups=level_one,
+        comparisons=comparisons,
     )
 
 
