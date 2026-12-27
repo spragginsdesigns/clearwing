@@ -2023,18 +2023,14 @@ footer.colophon {
   const emptyBox = document.getElementById("filter-empty");
   const emptyTerm = document.getElementById("filter-empty-term");
   const emptyReset = document.getElementById("filter-reset-btn");
+  const atlasBody = document.getElementById("atlas-tbody");
 
   let activeTabId = "tab-overview";
+  let activeCliGroup = "all";
+  let sortState = { key: "loc", dir: "desc" };
 
-  function selectTab(nextTab, { focus = false } = {}) {
-    activeTabId = nextTab.id;
+  function syncPanelVisibility() {
     const showAll = activeTabId === "tab-all";
-    for (const t of tabs) {
-      const sel = t === nextTab;
-      t.setAttribute("aria-selected", sel ? "true" : "false");
-      t.tabIndex = sel ? 0 : -1;
-      t.toggleAttribute("focusgroupstart", sel);
-    }
     for (const p of panels) {
       const match = showAll || p.getAttribute("aria-labelledby") === activeTabId;
       if (match) {
@@ -2043,15 +2039,80 @@ footer.colophon {
         p.setAttribute("hidden", "until-found");
       }
     }
+  }
+
+  function applyFilter({ fromSearchInput = false } = {}) {
+    const q = searchInput.value.trim().toLowerCase();
+    searchClear.hidden = !q;
+    searchKbd.hidden = Boolean(q);
+
+    // Filter rows across the entire DOM first
+    const filterables = document.querySelectorAll("[data-filter-row], details.module-row");
+    let totalMatches = 0;
+    let activePanelMatches = 0;
+
+    for (const el of filterables) {
+      const cliGrp = el.getAttribute("data-cli-group");
+      const groupOk = !cliGrp || activeCliGroup === "all" || cliGrp === activeCliGroup;
+      const textOk = !q || el.textContent.toLowerCase().includes(q);
+      const show = groupOk && textOk;
+      el.hidden = !show;
+      if (show) {
+        totalMatches += 1;
+        const ownerPanel = el.closest('[role="tabpanel"]');
+        if (
+          activeTabId === "tab-all" ||
+          (ownerPanel && ownerPanel.getAttribute("aria-labelledby") === activeTabId)
+        ) {
+          activePanelMatches += 1;
+        }
+        if (q && el.tagName === "DETAILS") {
+          el.open = true;
+        }
+      }
+    }
+
+    // If typing a search query that has matches elsewhere but 0 on the current tab, switch cleanly to All
+    if (fromSearchInput && q && activeTabId !== "tab-all" && activePanelMatches === 0 && totalMatches > 0) {
+      const allTab = document.getElementById("tab-all");
+      if (allTab) {
+        activeTabId = "tab-all";
+        for (const t of tabs) {
+          const sel = t === allTab;
+          t.setAttribute("aria-selected", sel ? "true" : "false");
+          t.tabIndex = sel ? 0 : -1;
+          t.toggleAttribute("focusgroupstart", sel);
+        }
+        activePanelMatches = totalMatches;
+      }
+    }
+
+    syncPanelVisibility();
+
+    const visibleCount = activeTabId === "tab-all" ? totalMatches : activePanelMatches;
+    emptyBox.hidden = !(q && visibleCount === 0);
+    if (q && visibleCount === 0) {
+      emptyTerm.textContent = searchInput.value.trim();
+    }
+  }
+
+  function selectTab(nextTab, { focus = false, initial = false } = {}) {
+    if (!nextTab) return;
+    activeTabId = nextTab.id;
+    for (const t of tabs) {
+      const sel = t === nextTab;
+      t.setAttribute("aria-selected", sel ? "true" : "false");
+      t.tabIndex = sel ? 0 : -1;
+      t.toggleAttribute("focusgroupstart", sel);
+    }
     if (focus) {
       nextTab.focus();
     }
-    nextTab.scrollIntoView({ block: "nearest", inline: "nearest" });
-    applyFilter();
+    if (!initial) {
+      nextTab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    applyFilter({ fromSearchInput: false });
   }
-
-  // Initialize tabs cleanly
-  selectTab(document.getElementById("tab-overview"));
 
   for (const tab of tabs) {
     tab.addEventListener("click", () => selectTab(tab));
@@ -2088,51 +2149,14 @@ footer.colophon {
       searchInput.focus();
     } else if (e.key === "Escape" && document.activeElement === searchInput && searchInput.value) {
       searchInput.value = "";
-      applyFilter();
+      applyFilter({ fromSearchInput: true });
     }
   });
 
-  let activeCliGroup = "all";
-
-  function applyFilter() {
-    const q = searchInput.value.trim().toLowerCase();
-    searchClear.hidden = !q;
-    searchKbd.hidden = Boolean(q);
-
-    // If user types a query while on a single tab that has 0 matches, switch to All view automatically
-    if (q && activeTabId !== "tab-all") {
-      for (const p of panels) p.removeAttribute("hidden");
-    } else if (!q && activeTabId !== "tab-all") {
-      for (const p of panels) {
-        if (p.getAttribute("aria-labelledby") === activeTabId) p.removeAttribute("hidden");
-        else p.setAttribute("hidden", "until-found");
-      }
-    }
-
-    let matchCount = 0;
-    const filterables = document.querySelectorAll("[data-filter-row], details.module-row");
-    for (const el of filterables) {
-      const cliGrp = el.getAttribute("data-cli-group");
-      const groupOk = !cliGrp || activeCliGroup === "all" || cliGrp === activeCliGroup;
-      const textOk = !q || el.textContent.toLowerCase().includes(q);
-      const show = groupOk && textOk;
-      el.hidden = !show;
-      if (show) {
-        matchCount += 1;
-        if (q && el.tagName === "DETAILS") el.open = true;
-      }
-    }
-
-    emptyBox.hidden = !(q && matchCount === 0);
-    if (q && matchCount === 0) {
-      emptyTerm.textContent = searchInput.value.trim();
-    }
-  }
-
-  searchInput.addEventListener("input", applyFilter);
+  searchInput.addEventListener("input", () => applyFilter({ fromSearchInput: true }));
   searchClear.addEventListener("click", () => {
     searchInput.value = "";
-    applyFilter();
+    applyFilter({ fromSearchInput: true });
     searchInput.focus();
   });
   emptyReset.addEventListener("click", () => {
@@ -2151,7 +2175,7 @@ footer.colophon {
       for (const b of document.querySelectorAll("[data-cli-filter]")) {
         b.setAttribute("aria-pressed", b === btn ? "true" : "false");
       }
-      applyFilter();
+      applyFilter({ fromSearchInput: false });
     });
   }
 
@@ -2176,8 +2200,6 @@ footer.colophon {
   }
 
   // Package Atlas sorting
-  const atlasBody = document.getElementById("atlas-tbody");
-  let sortState = { key: "loc", dir: "desc" };
   for (const btn of document.querySelectorAll("[data-sort-atlas]")) {
     btn.addEventListener("click", () => {
       const key = btn.dataset.sortAtlas;
@@ -2211,6 +2233,9 @@ footer.colophon {
       } catch {}
     });
   }
+
+  // Initialize tabs after all state and listeners are ready
+  selectTab(document.getElementById("tab-overview"), { initial: true });
 })();
 
 </script>
