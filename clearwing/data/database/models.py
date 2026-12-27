@@ -183,6 +183,62 @@ class Database:
 
             return [dict(row) for row in cursor.fetchall()]
 
+    def get_target_findings(self, target_id: int) -> dict[str, list[dict[str, Any]]]:
+        """Get a target's ports, vulnerabilities and exploits, using ScanResult's keys.
+
+        SELECT DISTINCT because save_scan_result matches vulnerabilities to ports by
+        number and exploits to vulnerabilities by CVE, so one finding can be stored
+        under several parents.
+        """
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.cursor()
+
+            cursor.execute(
+                """
+                SELECT DISTINCT port, protocol, state, service
+                FROM ports
+                WHERE target_id = ?
+                ORDER BY port, protocol
+            """,
+                (target_id,),
+            )
+            open_ports = [dict(row) for row in cursor.fetchall()]
+
+            cursor.execute(
+                """
+                SELECT DISTINCT v.cve_id AS cve, v.description, v.cvss_score AS cvss,
+                                p.port, p.service
+                FROM vulnerabilities v
+                JOIN ports p ON v.port_id = p.id
+                WHERE p.target_id = ?
+                ORDER BY p.port, v.cve_id
+            """,
+                (target_id,),
+            )
+            vulnerabilities = [dict(row) for row in cursor.fetchall()]
+
+            cursor.execute(
+                """
+                SELECT DISTINCT v.cve_id AS cve, e.name AS exploit_name, e.success,
+                                e.output AS message
+                FROM exploits e
+                JOIN vulnerabilities v ON e.vuln_id = v.id
+                JOIN ports p ON v.port_id = p.id
+                WHERE p.target_id = ?
+                ORDER BY v.cve_id, e.name
+            """,
+                (target_id,),
+            )
+            # SQLite has no boolean type: success comes back as 0 or 1.
+            exploits = [{**dict(row), "success": bool(row["success"])} for row in cursor.fetchall()]
+
+        return {
+            "open_ports": open_ports,
+            "vulnerabilities": vulnerabilities,
+            "exploits": exploits,
+        }
+
     def get_all_targets(self) -> list[dict[str, Any]]:
         """Get all targets in database."""
         with sqlite3.connect(self.db_path) as conn:

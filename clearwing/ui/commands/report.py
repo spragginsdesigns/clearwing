@@ -1,6 +1,11 @@
 """Report subcommand."""
 
+from datetime import datetime
+from typing import Any
+
+from ...core.engine import ScanResult, ScanState
 from ...data.database import Database
+from ...reporting.report_generator import ReportGenerator
 
 
 def add_parser(subparsers):
@@ -26,6 +31,31 @@ def handle(cli, args):
         cli.console.print(f"[red]Target {args.target} not found in database[/red]")
         return
 
-    cli.console.print(f"[blue]Report for {args.target}[/blue]")
-    cli.console.print(f"OS: {target.get('os', 'Unknown')}")
-    cli.console.print(f"Last Scan: {target.get('last_scan', 'Unknown')}")
+    scan_result = _stored_scan_result(target, db.get_target_findings(target["id"]))
+    generator = ReportGenerator()
+
+    if args.output:
+        generator.save(scan_result, args.output, args.format)
+        cli.console.print(f"[green]Report written to {args.output}[/green]")
+        return
+
+    # out(), not print(): print() wraps long lines, which breaks JSON, and reads
+    # bracketed report text such as "[critical]" as Rich markup.
+    cli.console.out(generator.generate(scan_result, args.format), highlight=False)
+
+
+def _stored_scan_result(
+    target: dict[str, Any], findings: dict[str, list[dict[str, Any]]]
+) -> ScanResult:
+    """Rebuild a ScanResult from stored rows, leaving what is not stored empty."""
+    last_scan = target["last_scan"]
+    return ScanResult(
+        target=target["ip_address"],
+        start_time=None,
+        end_time=datetime.fromisoformat(last_scan) if last_scan else None,
+        os_info=target["os"],
+        state=ScanState.COMPLETED,
+        open_ports=findings["open_ports"],
+        vulnerabilities=findings["vulnerabilities"],
+        exploits=findings["exploits"],
+    )
