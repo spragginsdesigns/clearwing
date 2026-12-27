@@ -95,9 +95,7 @@ class InferenceProfile:
         """Return self with every set field of *override* applied on top."""
         if override is None:
             return self
-        changes = {
-            k: v for k, v in override.__dict__.items() if v is not None
-        }
+        changes = {k: v for k, v in override.__dict__.items() if v is not None}
         return replace(self, **changes)
 
     @classmethod
@@ -146,11 +144,7 @@ class AgentLimits:
 
     @property
     def is_empty(self) -> bool:
-        return (
-            self.max_steps is None
-            and self.max_tool_calls is None
-            and self.max_retries is None
-        )
+        return self.max_steps is None and self.max_tool_calls is None and self.max_retries is None
 
 
 def validate_agent_limits(route: str, d: Mapping | None) -> list[str]:
@@ -225,9 +219,7 @@ class ModelCapabilities:
         )
 
 
-def capabilities_for(
-    model: str, declared: ModelCapabilities | None = None
-) -> ModelCapabilities:
+def capabilities_for(model: str, declared: ModelCapabilities | None = None) -> ModelCapabilities:
     """Best-effort capabilities for *model*, merged over any *declared* facts.
 
     The only thing Clearwing infers on its own is reasoning support, which it
@@ -309,9 +301,7 @@ def validate_inference(
                 f"{model!r} supports only: {allowed}"
             )
     if r == "none" and not capabilities.reasoning.can_disable:
-        problems.append(
-            f"role {role!r} disables reasoning, but model {model!r} cannot disable it"
-        )
+        problems.append(f"role {role!r} disables reasoning, but model {model!r} cannot disable it")
 
     if (
         inference.max_output_tokens is not None

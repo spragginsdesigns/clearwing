@@ -228,7 +228,10 @@ class CallGraph:
             "calls_out": {k: sorted(v) for k, v in self.calls_out.items()},
             "defined_in": {k: sorted(v) for k, v in self.defined_in.items()},
             "function_info": {
-                k: [{"name": fi.name, "start_line": fi.start_line, "end_line": fi.end_line} for fi in v]
+                k: [
+                    {"name": fi.name, "start_line": fi.start_line, "end_line": fi.end_line}
+                    for fi in v
+                ]
                 for k, v in self.function_info.items()
             },
             "func_calls_out": {
@@ -255,6 +258,7 @@ class CallGraph:
         for file, func_map in data.get("func_calls_out", {}).items():
             cg.func_calls_out[file] = {func: set(callees) for func, callees in func_map.items()}
         return cg
+
 
 # --- Builder -----------------------------------------------------------------
 
@@ -315,7 +319,9 @@ class CallGraphBuilder:
 
         n_funcs = sum(len(v) for v in graph.functions.values())
         n_edges = sum(len(v) for v in graph.calls_out.values())
-        logger.info("Callgraph done  parsed=%d/%d  functions=%d  edges=%d", parsed, total, n_funcs, n_edges)
+        logger.info(
+            "Callgraph done  parsed=%d/%d  functions=%d  edges=%d", parsed, total, n_funcs, n_edges
+        )
         EventBus().emit_message(
             f"callgraph done  parsed={parsed}/{total}  functions={n_funcs}  edges={n_edges}",
             "info",
@@ -367,9 +373,7 @@ class CallGraphBuilder:
             for fname in filenames:
                 if os.path.splitext(fname)[1].lower() in _LANG_EXT_MAP:
                     candidate = os.path.join(dirpath, fname)
-                    safe_path = resolve_repo_file(
-                        repo_path, os.path.relpath(candidate, repo_path)
-                    )
+                    safe_path = resolve_repo_file(repo_path, os.path.relpath(candidate, repo_path))
                     if safe_path is not None:
                         yield candidate
 

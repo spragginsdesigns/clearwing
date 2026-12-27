@@ -511,12 +511,17 @@ class TaintAnalyzer:
             if (i + 1) % update_every == 0 and (i + 1) < total:
                 logger.info(
                     "Taint analysis progress  %d/%d files  paths=%d",
-                    i + 1, total, len(result.paths),
+                    i + 1,
+                    total,
+                    len(result.paths),
                 )
 
         logger.info(
             "Taint analysis done  analyzed=%d/%d  paths=%d  duration=%.1fs",
-            result.files_analyzed, total, len(result.paths), time.monotonic() - start,
+            result.files_analyzed,
+            total,
+            len(result.paths),
+            time.monotonic() - start,
         )
         result.duration_seconds = round(time.monotonic() - start, 2)
         return result
@@ -922,9 +927,7 @@ class TaintAnalyzer:
             dirnames[:] = [d for d in dirnames if d not in self.SKIP_DIRS]
             for fname in filenames:
                 candidate = os.path.join(dirpath, fname)
-                safe_path = resolve_repo_file(
-                    repo_path, os.path.relpath(candidate, repo_path)
-                )
+                safe_path = resolve_repo_file(repo_path, os.path.relpath(candidate, repo_path))
                 if safe_path is not None:
                     yield candidate
 

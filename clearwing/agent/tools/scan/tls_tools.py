@@ -361,13 +361,15 @@ def enumerate_cipher_suites(
         if cipher_name in excluded:
             break
 
-        accepted.append({
-            "name": cipher_name,
-            "bits": cipher_info[2],
-            "protocol": cipher_info[1],
-            "strength": _classify_cipher(cipher_name),
-            "preference_order": len(accepted) + 1,
-        })
+        accepted.append(
+            {
+                "name": cipher_name,
+                "bits": cipher_info[2],
+                "protocol": cipher_info[1],
+                "strength": _classify_cipher(cipher_name),
+                "preference_order": len(accepted) + 1,
+            }
+        )
         excluded.append(cipher_name)
 
     weak_count = sum(1 for c in accepted if c["strength"] in ("weak", "insecure"))

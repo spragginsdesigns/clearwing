@@ -180,16 +180,19 @@ class TestWithinTierPriorityOrder:
             class _StubHunter:
                 async def arun(self):
                     return _StubRunResult(
-                        findings=[], cost_usd=0.0, tokens_used=0,
+                        findings=[],
+                        cost_usd=0.0,
+                        tokens_used=0,
                         stop_reason="completed",
                     )
 
-            return _StubHunter(), MagicMock(findings=[], session_id=session_id,
-                                            cleanup_variants=MagicMock())
+            return _StubHunter(), MagicMock(
+                findings=[], session_id=session_id, cleanup_variants=MagicMock()
+            )
 
         # Both are tier A (priority >= 3.0). Low-priority listed first.
         files = [
-            _ft("aaa_low_priority.c", 4, 4),   # priority 3.7 → A (lower)
+            _ft("aaa_low_priority.c", 4, 4),  # priority 3.7 → A (lower)
             _ft("zzz_high_priority.c", 5, 5),  # priority 4.4 → A (highest)
         ]
         config = HuntPoolConfig(
@@ -217,7 +220,6 @@ class TestWithinTierPriorityOrder:
         assert dispatch_order.index("zzz_high_priority.c") < dispatch_order.index(
             "aaa_low_priority.c"
         )
-
 
 
 # --- Tier A spending --------------------------------------------------------

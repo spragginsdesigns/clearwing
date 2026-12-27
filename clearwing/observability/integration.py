@@ -139,7 +139,6 @@ class ObservabilityIntegration:
         self.metrics.increment("output_tokens_total", value=float(output_tokens))
         self.metrics.set_gauge("total_cost_usd", data.get("total_cost_usd", 0.0))
 
-
     def _on_flag_found(self, data: Any) -> None:
         self.metrics.increment("flags_found_total")
 

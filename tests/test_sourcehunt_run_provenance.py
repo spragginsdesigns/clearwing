@@ -4,9 +4,7 @@ from pathlib import Path
 from clearwing.sourcehunt.reporter import write_sourcehunt_report
 
 
-def test_json_report_includes_sourcehunt_trace_and_build_provenance(
-    tmp_path, monkeypatch
-) -> None:
+def test_json_report_includes_sourcehunt_trace_and_build_provenance(tmp_path, monkeypatch) -> None:
     trace_id = "656901efba4302f09db3999290711fb0"
     commit_sha = "a" * 40
     monkeypatch.setenv("CLEARWING_COMMIT_SHA", commit_sha)

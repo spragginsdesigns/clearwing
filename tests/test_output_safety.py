@@ -137,9 +137,7 @@ def test_source_tools_and_model_prompts_redact_before_dispatch(tmp_path: Path) -
         "code_snippet": f"api_key={secret}",
         "crash_evidence": f"api_key={secret}",
     }
-    prompt = AutoPatcher(llm=object())._build_user_message(
-        finding, f"const api_key={secret};"
-    )
+    prompt = AutoPatcher(llm=object())._build_user_message(finding, f"const api_key={secret};")
     assert secret not in prompt
     assert "[REDACTED-SECRET]" in prompt
 

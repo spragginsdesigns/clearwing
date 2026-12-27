@@ -632,9 +632,7 @@ def _run_test_invoke(
 
         client = ProviderManager.for_endpoint(endpoint).get_native_client("default")
         start = time.monotonic()
-        resp = asyncio.run(
-            client.aask_text(system="", user="Reply with exactly the word PONG.")
-        )
+        resp = asyncio.run(client.aask_text(system="", user="Reply with exactly the word PONG."))
         elapsed_ms = int((time.monotonic() - start) * 1000)
     except Exception as exc:
         console.print(f"\n[red]Test failed: {exc}[/red]")

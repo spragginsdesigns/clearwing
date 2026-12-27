@@ -11,17 +11,13 @@ _MCP_CLIENTS: dict[str, MCPClient] = {}
 
 
 def _allowed_commands() -> set[str]:
-    raw = os.environ.get(
-        "CLEARWING_MCP_ALLOWED_COMMANDS", "python,python3,node,npx,bun"
-    )
+    raw = os.environ.get("CLEARWING_MCP_ALLOWED_COMMANDS", "python,python3,node,npx,bun")
     return {c.strip() for c in raw.split(",") if c.strip()}
 
 
 def _servers_dir() -> Path:
     return Path(
-        os.environ.get(
-            "CLEARWING_MCP_SERVERS_DIR", str(Path.home() / ".clearwing" / "mcp_servers")
-        )
+        os.environ.get("CLEARWING_MCP_SERVERS_DIR", str(Path.home() / ".clearwing" / "mcp_servers"))
     ).resolve()
 
 
@@ -86,9 +82,7 @@ def connect_mcp_server(name: str, command: str, args: list[str] | None = None) -
     """
     args = list(args or [])
 
-    if not interrupt(
-        f"Approve launching MCP server '{name}' via `{command} {' '.join(args)}`?"
-    ):
+    if not interrupt(f"Approve launching MCP server '{name}' via `{command} {' '.join(args)}`?"):
         return {"status": "error", "message": "MCP server launch not approved."}
 
     error = _validate_launch_spec(command, args)

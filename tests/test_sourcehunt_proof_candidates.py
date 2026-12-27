@@ -108,24 +108,28 @@ def test_sentinel_generator_builds_composed_ffmpeg_style_candidate() -> None:
 
 
 def test_proof_plan_composition_builds_a_dag() -> None:
-    candidate = CandidatePipeline().generate(
-        "snapshot-1",
-        [
-            _fact(
-                "sentinel_use",
-                10,
-                expression="memset(h->owner_table, -1, size);",
-            ),
-            _fact(
-                "assignment",
-                20,
-                lhs="h->owner_table[index]",
-                rhs="state_id",
-                excerpt="h->owner_table[index] = state_id;",
-            ),
-            _fact("memory_access", 30, expression="h->owner_table[neighbor]"),
-        ],
-    ).candidates[0]
+    candidate = (
+        CandidatePipeline()
+        .generate(
+            "snapshot-1",
+            [
+                _fact(
+                    "sentinel_use",
+                    10,
+                    expression="memset(h->owner_table, -1, size);",
+                ),
+                _fact(
+                    "assignment",
+                    20,
+                    lhs="h->owner_table[index]",
+                    rhs="state_id",
+                    excerpt="h->owner_table[index] = state_id;",
+                ),
+                _fact("memory_access", 30, expression="h->owner_table[neighbor]"),
+            ],
+        )
+        .candidates[0]
+    )
     registry = ProofPlanRegistry()
     plans = registry.select(candidate)
     obligations = registry.instantiate(candidate, plans)
@@ -141,9 +145,7 @@ def test_proof_plan_composition_builds_a_dag() -> None:
 
 def test_default_registry_covers_every_planned_invariant_family() -> None:
     registry = ProofPlanRegistry()
-    covered = set().union(
-        *(plan.invariant_families for plan in registry.plans.values())
-    )
+    covered = set().union(*(plan.invariant_families for plan in registry.plans.values()))
 
     assert {
         "representation_domain_safety",
@@ -179,9 +181,7 @@ def test_threat_model_is_conservative_about_remote_reachability() -> None:
 
     assert threat.attacker_principal == "untrusted_input_supplier"
     assert "remote" not in " ".join(threat.attacker_capabilities).lower()
-    assert threat.capability_gained == [
-        "unknown until impact obligations are resolved"
-    ]
+    assert threat.capability_gained == ["unknown until impact obligations are resolved"]
 
 
 def test_injection_generator_requires_an_interpreter_sink() -> None:

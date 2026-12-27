@@ -140,9 +140,7 @@ def _current_assignments(
         # bindings, overrides, validation).
         from clearwing.providers.manager import ProviderManager
 
-        assignments, presets_by_key, _problems = ProviderManager.resolve_role_assignments(
-            roles_cfg
-        )
+        assignments, presets_by_key, _problems = ProviderManager.resolve_role_assignments(roles_cfg)
         presets = list(presets_by_key.values())
         return assignments, presets, "active", "config model_roles:"
 
@@ -280,9 +278,7 @@ def _print_table(
             )
         if a.constraints.get("fallback_used"):
             model_cell += "  [yellow](failover)[/yellow]"
-            warnings.append(
-                f"{name}: primary binding unavailable — failed over to {a.model}"
-            )
+            warnings.append(f"{name}: primary binding unavailable — failed over to {a.model}")
         if a.constraints.get("available") is False:
             model_cell += "  [red](unavailable)[/red]"
             warnings.append(f"{name}: no binding in the fallback chain is available")

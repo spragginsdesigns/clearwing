@@ -367,9 +367,7 @@ def test_update_potential_closes_active_lead_as_unresolved(tmp_path) -> None:
     assert "Closed potential" in result
     assert ctx.potentials == []
     assert ctx.potential_history[0]["status"] == "unresolved"
-    assert ctx.potential_history[0]["missing_evidence"] == [
-        "Caller validation at dispatch"
-    ]
+    assert ctx.potential_history[0]["missing_evidence"] == ["Caller validation at dispatch"]
 
 
 def test_flag_potential_returns_existing_active_duplicate(tmp_path) -> None:

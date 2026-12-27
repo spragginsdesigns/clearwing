@@ -53,10 +53,12 @@ class ActivityFeed(RichLog):
         axes_str = " ".join(parts) if parts else "no axes"
         outcome = "advanced" if payload.get("advance") else "rejected"
         sev = payload.get("severity") or "n/a"
-        self.write(Text(
-            plain_text(f"[VALIDATOR] {fid}: {axes_str} \u2192 {outcome} (severity={sev})"),
-            style="bold cyan" if payload.get("advance") else "dim yellow",
-        ))
+        self.write(
+            Text(
+                plain_text(f"[VALIDATOR] {fid}: {axes_str} \u2192 {outcome} (severity={sev})"),
+                style="bold cyan" if payload.get("advance") else "dim yellow",
+            )
+        )
 
     def add_finding(self, finding: dict) -> None:
         """Add a finding banner to the feed."""

@@ -165,9 +165,7 @@ class TestProviderManagerFromRoles:
         assert "anthropic" in mgr.list_providers()
 
     def test_from_config_model_roles_block(self):
-        mgr = ProviderManager.from_config(
-            {"model_roles": {"providers": ["deepseek", "anthropic"]}}
-        )
+        mgr = ProviderManager.from_config({"model_roles": {"providers": ["deepseek", "anthropic"]}})
         # reviewer independence -> second provider
         assert mgr._route_for_task("verifier").provider == "anthropic"
         assert mgr._route_for_task("hunter").provider == "deepseek"

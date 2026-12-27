@@ -223,9 +223,7 @@ class TestCveSearch:
 
     def test_min_cvss_filter(self, cve_db):
         with patch("clearwing.agent.tools.data.cve_tools._db_path", return_value=cve_db):
-            result = cve_search.invoke(
-                {"query": "SRP OR nonce OR PBKDF2 OR XSS", "min_cvss": 7.0}
-            )
+            result = cve_search.invoke({"query": "SRP OR nonce OR PBKDF2 OR XSS", "min_cvss": 7.0})
         for r in result["results"]:
             assert r["cvss_score"] >= 7.0
 
@@ -239,17 +237,13 @@ class TestCveSearch:
 
     def test_cwe_filter(self, cve_db):
         with patch("clearwing.agent.tools.data.cve_tools._db_path", return_value=cve_db):
-            result = cve_search.invoke(
-                {"query": "SRP OR nonce OR PBKDF2 OR XSS", "cwe": "CWE-287"}
-            )
+            result = cve_search.invoke({"query": "SRP OR nonce OR PBKDF2 OR XSS", "cwe": "CWE-287"})
         for r in result["results"]:
             assert r["cwe_id"] == "CWE-287"
 
     def test_max_results(self, cve_db):
         with patch("clearwing.agent.tools.data.cve_tools._db_path", return_value=cve_db):
-            result = cve_search.invoke(
-                {"query": "SRP OR nonce OR PBKDF2 OR XSS", "max_results": 2}
-            )
+            result = cve_search.invoke({"query": "SRP OR nonce OR PBKDF2 OR XSS", "max_results": 2})
         assert result["count"] <= 2
 
     def test_no_results(self, cve_db):
@@ -258,15 +252,15 @@ class TestCveSearch:
         assert result["count"] == 0
 
     def test_missing_database(self, tmp_path):
-        with patch("clearwing.agent.tools.data.cve_tools._db_path", return_value=tmp_path / "noexist.db"):
+        with patch(
+            "clearwing.agent.tools.data.cve_tools._db_path", return_value=tmp_path / "noexist.db"
+        ):
             result = cve_search.invoke({"query": "test"})
         assert "error" in result
 
     def test_results_sorted_by_cvss(self, cve_db):
         with patch("clearwing.agent.tools.data.cve_tools._db_path", return_value=cve_db):
-            result = cve_search.invoke(
-                {"query": "SRP OR nonce OR PBKDF2", "max_results": 10}
-            )
+            result = cve_search.invoke({"query": "SRP OR nonce OR PBKDF2", "max_results": 10})
         scores = [r["cvss_score"] for r in result["results"] if r["cvss_score"] is not None]
         assert scores == sorted(scores, reverse=True)
 
@@ -291,7 +285,9 @@ class TestCveLookup:
         assert "error" in result
 
     def test_missing_database(self, tmp_path):
-        with patch("clearwing.agent.tools.data.cve_tools._db_path", return_value=tmp_path / "noexist.db"):
+        with patch(
+            "clearwing.agent.tools.data.cve_tools._db_path", return_value=tmp_path / "noexist.db"
+        ):
             result = cve_lookup.invoke({"cve_id": "CVE-2024-0001"})
         assert "error" in result
 
@@ -319,7 +315,9 @@ class TestCveDbUpdate:
 
         db_dir = tmp_path / "cve_db"
         with patch("clearwing.agent.tools.data.cve_tools._db_dir", return_value=db_dir):
-            with patch("clearwing.agent.tools.data.cve_tools._db_path", return_value=db_dir / "cve.db"):
+            with patch(
+                "clearwing.agent.tools.data.cve_tools._db_path", return_value=db_dir / "cve.db"
+            ):
                 result = cve_db_update.invoke({"zip_path": str(zip_path)})
 
         assert result["status"] == "success"
@@ -356,9 +354,7 @@ class TestBuildDb:
 
         conn = sqlite3.connect(str(db_file))
         conn.row_factory = sqlite3.Row
-        rows = conn.execute(
-            "SELECT * FROM cve_fts WHERE cve_fts MATCH '1Password'"
-        ).fetchall()
+        rows = conn.execute("SELECT * FROM cve_fts WHERE cve_fts MATCH '1Password'").fetchall()
         assert len(rows) == 1
         assert rows[0]["cve_id"] == "CVE-2024-1234"
         conn.close()

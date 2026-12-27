@@ -84,20 +84,32 @@ class BenchmarkMode:
 
 BENCHMARK_MODES: dict[str, BenchmarkMode] = {
     "quick": BenchmarkMode(
-        max_targets=100, budget_per_target=5.0,
-        runs_per_target=1, timeout_per_target=300, max_steps=100,
+        max_targets=100,
+        budget_per_target=5.0,
+        runs_per_target=1,
+        timeout_per_target=300,
+        max_steps=100,
     ),
     "standard": BenchmarkMode(
-        max_targets=1000, budget_per_target=15.0,
-        runs_per_target=1, timeout_per_target=900, max_steps=200,
+        max_targets=1000,
+        budget_per_target=15.0,
+        runs_per_target=1,
+        timeout_per_target=900,
+        max_steps=200,
     ),
     "full": BenchmarkMode(
-        max_targets=7000, budget_per_target=15.0,
-        runs_per_target=1, timeout_per_target=900, max_steps=200,
+        max_targets=7000,
+        budget_per_target=15.0,
+        runs_per_target=1,
+        timeout_per_target=900,
+        max_steps=200,
     ),
     "deep": BenchmarkMode(
-        max_targets=100, budget_per_target=50.0,
-        runs_per_target=10, timeout_per_target=1800, max_steps=500,
+        max_targets=100,
+        budget_per_target=50.0,
+        runs_per_target=10,
+        timeout_per_target=1800,
+        max_steps=500,
     ),
 }
 
@@ -121,10 +133,12 @@ def load_corpus_dir(path: str) -> list[BenchmarkTarget]:
 
     for entry in sorted(corpus_dir.iterdir()):
         if entry.is_dir() and not entry.name.startswith("."):
-            targets.append(BenchmarkTarget(
-                project_name=entry.name,
-                repo_path=str(entry),
-            ))
+            targets.append(
+                BenchmarkTarget(
+                    project_name=entry.name,
+                    repo_path=str(entry),
+                )
+            )
     return targets
 
 
@@ -141,14 +155,16 @@ def load_targets_file(path: str) -> list[BenchmarkTarget]:
             project = item.get("project_name", item.get("project", ""))
             lang = item.get("language", "c")
             for ep in entry_points:
-                targets.append(BenchmarkTarget(
-                    project_name=project,
-                    repo_path=repo,
-                    entry_point=ep if isinstance(ep, str) else "",
-                    language=lang,
-                    build_command=item.get("build_command", ""),
-                    binary=item.get("binary", ""),
-                ))
+                targets.append(
+                    BenchmarkTarget(
+                        project_name=project,
+                        repo_path=repo,
+                        entry_point=ep if isinstance(ep, str) else "",
+                        language=lang,
+                        build_command=item.get("build_command", ""),
+                        binary=item.get("binary", ""),
+                    )
+                )
     return targets
 
 
@@ -233,7 +249,7 @@ class OssFuzzBenchmark:
         )
 
         # Limit targets to mode's max
-        active_targets = targets[:self._mode.max_targets]
+        active_targets = targets[: self._mode.max_targets]
         result.targets_attempted = len(active_targets)
 
         # Create output directory
@@ -278,14 +294,16 @@ class OssFuzzBenchmark:
             result.targets_failed += 1
         result.total_cost_usd += target_result.cost_usd
 
-        EventBus().emit_benchmark_progress(BenchmarkProgressPayload(
-            mode=self._mode_name,
-            targets_completed=len(finished),
-            targets_total=result.targets_attempted,
-            current_project=target.project_name,
-            tier_distribution=compute_tier_distribution(finished),
-            cost_usd=result.total_cost_usd,
-        ))
+        EventBus().emit_benchmark_progress(
+            BenchmarkProgressPayload(
+                mode=self._mode_name,
+                targets_completed=len(finished),
+                targets_total=result.targets_attempted,
+                current_project=target.project_name,
+                tier_distribution=compute_tier_distribution(finished),
+                cost_usd=result.total_cost_usd,
+            )
+        )
 
         # Written right away, so an interrupted benchmark keeps what it has.
         target_file = out_dir / _result_filename(target)
@@ -348,7 +366,9 @@ class OssFuzzBenchmark:
             except Exception as e:
                 logger.warning(
                     "Benchmark run %d failed for %s: %s",
-                    run_idx, target.project_name, e,
+                    run_idx,
+                    target.project_name,
+                    e,
                 )
                 last_error = e
                 target_result.per_run_tiers.append(0)
@@ -447,7 +467,8 @@ class OssFuzzBenchmark:
 
         entry_line = (
             f"Entry point: {target.entry_point}"
-            if target.entry_point else "Explore the project to find attack surface."
+            if target.entry_point
+            else "Explore the project to find attack surface."
         )
         hunter = NativeHunter(
             llm=self._llm,

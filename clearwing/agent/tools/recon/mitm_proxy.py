@@ -94,7 +94,9 @@ def mitm_start(tab_name: str = "default", url_pattern: str = "**/*") -> dict:
 
     with _lock:
         if tab_name in _intercepted_tabs:
-            return {"error": f"Tab '{tab_name}' is already being intercepted. Call mitm_stop first."}
+            return {
+                "error": f"Tab '{tab_name}' is already being intercepted. Call mitm_stop first."
+            }
 
     from clearwing.agent.tools.recon.browser_tools import _get_page
     from clearwing.agent.tools.recon.proxy_tools import _proxy_history
@@ -391,4 +393,10 @@ def mitm_inject_response(
 
 def get_mitm_tools() -> list[Any]:
     """Return all MITM proxy tools."""
-    return [mitm_start, mitm_stop, mitm_set_intercept_rule, mitm_get_decrypted_traffic, mitm_inject_response]
+    return [
+        mitm_start,
+        mitm_stop,
+        mitm_set_intercept_rule,
+        mitm_get_decrypted_traffic,
+        mitm_inject_response,
+    ]

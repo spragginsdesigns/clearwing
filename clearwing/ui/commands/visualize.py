@@ -72,9 +72,7 @@ def handle(cli, args):
     n_files = len(cg.functions)
     n_funcs = sum(len(fns) for fns in cg.functions.values())
     n_edges = sum(
-        len(callees)
-        for func_map in cg.func_calls_out.values()
-        for callees in func_map.values()
+        len(callees) for func_map in cg.func_calls_out.values() for callees in func_map.values()
     )
 
     cli.console.print(
@@ -108,9 +106,7 @@ def _write_and_open(cli, html: str, args) -> None:
         output_path.write_text(html, encoding="utf-8")
         cli.console.print(f"[green]Saved to {output_path}[/green]")
     else:
-        with tempfile.NamedTemporaryFile(
-            "w", delete=False, suffix=".html", encoding="utf-8"
-        ) as f:
+        with tempfile.NamedTemporaryFile("w", delete=False, suffix=".html", encoding="utf-8") as f:
             f.write(html)
             output_path = Path(f.name)
         cli.console.print(f"[green]Rendered to {output_path}[/green]")
@@ -129,8 +125,16 @@ def _render_html(cg, max_nodes: int = 500) -> str:
 
     # Assign colors per file (cycle through palette)
     palette = [
-        "#4fc3f7", "#81c784", "#ffb74d", "#e57373", "#ba68c8",
-        "#4dd0e1", "#aed581", "#ff8a65", "#f06292", "#7986cb",
+        "#4fc3f7",
+        "#81c784",
+        "#ffb74d",
+        "#e57373",
+        "#ba68c8",
+        "#4dd0e1",
+        "#aed581",
+        "#ff8a65",
+        "#f06292",
+        "#7986cb",
     ]
     file_color: dict[str, str] = {}
     color_idx = 0
@@ -144,13 +148,15 @@ def _render_html(cg, max_nodes: int = 500) -> str:
             caller_key = f"{file_path}::{caller}"
             if caller_key not in node_ids:
                 node_ids[caller_key] = next_id
-                nodes.append({
-                    "id": next_id,
-                    "label": caller,
-                    "title": f"{file_path}:{caller}",
-                    "color": file_color[file_path],
-                    "file": file_path,
-                })
+                nodes.append(
+                    {
+                        "id": next_id,
+                        "label": caller,
+                        "title": f"{file_path}:{caller}",
+                        "color": file_color[file_path],
+                        "file": file_path,
+                    }
+                )
                 next_id += 1
 
             for callee in callees:
@@ -161,13 +167,15 @@ def _render_html(cg, max_nodes: int = 500) -> str:
                     callee_key = f"?::{callee}"
                     if callee_key not in node_ids:
                         node_ids[callee_key] = next_id
-                        nodes.append({
-                            "id": next_id,
-                            "label": callee,
-                            "title": f"(unresolved) {callee}",
-                            "color": "#616161",
-                            "file": "",
-                        })
+                        nodes.append(
+                            {
+                                "id": next_id,
+                                "label": callee,
+                                "title": f"(unresolved) {callee}",
+                                "color": "#616161",
+                                "file": "",
+                            }
+                        )
                         next_id += 1
                     edges.append({"from": node_ids[caller_key], "to": node_ids[callee_key]})
                 else:
@@ -178,13 +186,15 @@ def _render_html(cg, max_nodes: int = 500) -> str:
                                 file_color[cf] = palette[color_idx % len(palette)]
                                 color_idx += 1
                             node_ids[callee_key] = next_id
-                            nodes.append({
-                                "id": next_id,
-                                "label": callee,
-                                "title": f"{cf}:{callee}",
-                                "color": file_color[cf],
-                                "file": cf,
-                            })
+                            nodes.append(
+                                {
+                                    "id": next_id,
+                                    "label": callee,
+                                    "title": f"{cf}:{callee}",
+                                    "color": file_color[cf],
+                                    "file": cf,
+                                }
+                            )
                             next_id += 1
                         edges.append({"from": node_ids[caller_key], "to": node_ids[callee_key]})
 
