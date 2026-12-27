@@ -1938,8 +1938,7 @@ def _run_elaborate_auto(cli, args, targets, session_id, provider_manager):
     import json
 
     from ...sourcehunt.elaboration import ElaborationAgent
-
-    cli.console.print(f"\n[bold blue]Autonomous elaboration: {len(targets)} findings[/bold blue]")
+    from ...sourcehunt.runner import SourceHuntRunner
 
     try:
         llm = provider_manager.get_native_client("default")
@@ -1947,8 +1946,30 @@ def _run_elaborate_auto(cli, args, targets, session_id, provider_manager):
         cli.console.print(f"[red]Could not build LLM: {e}[/red]")
         sys.exit(1)
 
+    cli.console.print("[dim]Preparing the sandbox...[/dim]")
+    try:
+        # --depth is not passed on: quick depth would mean no sandbox.
+        runner = SourceHuntRunner(
+            repo_url=args.repo,
+            branch=args.branch,
+            local_path=args.local_path,
+            output_dir=args.output_dir,
+            resume_session_id=session_id,
+            respect_gitignore=args.respect_gitignore,
+            gvisor_runtime="runsc" if args.gvisor else None,
+            sandbox_cpus=args.sandbox_cpus,
+            sandbox_memory_mb=args.sandbox_memory_mb,
+        )
+        sandbox_manager = runner.prepare_sandbox()
+    except Exception as e:
+        cli.console.print(f"[red]Elaboration was not attempted: {e}[/red]")
+        sys.exit(1)
+
+    cli.console.print(f"\n[bold blue]Autonomous elaboration: {len(targets)} findings[/bold blue]")
+
     agent = ElaborationAgent(
         llm=llm,
+        sandbox_manager=sandbox_manager,
         output_dir=args.output_dir,
         project_name=args.repo.split("/")[-1] if args.repo else "target",
     )
@@ -1972,7 +1993,10 @@ def _run_elaborate_auto(cli, args, targets, session_id, provider_manager):
                 cli.console.print(f"  Blocking: {', '.join(result.blocking_mitigations)}")
         return results
 
-    results = asyncio.run(_run_all())
+    try:
+        results = asyncio.run(_run_all())
+    finally:
+        runner.release_sandbox()
 
     out_dir = os.path.join(args.output_dir, session_id, "elaborations")
     os.makedirs(out_dir, exist_ok=True)

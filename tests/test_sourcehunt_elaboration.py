@@ -27,6 +27,7 @@ import pytest
 from genai_pyo3 import ChatResponse
 
 from clearwing.llm import ToolCall
+from clearwing.sandbox.container import ExecResult
 from clearwing.sourcehunt.elaboration import (
     ElaborationAgent,
     _build_elaboration_prompt,
@@ -38,6 +39,7 @@ from clearwing.sourcehunt.elaboration import (
 )
 from clearwing.sourcehunt.exploiter import Exploiter, apply_exploiter_result
 from clearwing.sourcehunt.reporter import write_sourcehunt_report
+from clearwing.sourcehunt.runner import SourceHuntRunner
 from clearwing.sourcehunt.state import ElaborationResult, Finding
 
 
@@ -543,6 +545,20 @@ class TestRunnerElaboration:
 # --- The --elaborate command line ---------------------------------------------
 
 
+@pytest.fixture
+def sandbox_class(monkeypatch):
+    """Replace HunterSandbox, so that no test needs Docker."""
+    sandbox_class = MagicMock()
+    manager = sandbox_class.return_value
+    manager.default_cpu_limit = 1.0
+    manager.available_cpus = 8.0
+    manager.spawn.return_value.exec.return_value = ExecResult(
+        exit_code=0, stdout="uid=0(root)", stderr=""
+    )
+    monkeypatch.setattr("clearwing.sourcehunt.runner.HunterSandbox", sandbox_class)
+    return sandbox_class
+
+
 class TestElaborateCommand:
     @staticmethod
     def _run_cli(tmp_path, monkeypatch, typed: list[str], *options: str) -> tuple[int, str]:
@@ -582,7 +598,9 @@ class TestElaborateCommand:
             (["--elaborate-auto"], "Autonomous elaboration: 1 findings"),
         ],
     )
-    def test_starts_with_a_multi_provider_config(self, tmp_path, monkeypatch, options, expected):
+    def test_starts_with_a_multi_provider_config(
+        self, tmp_path, monkeypatch, sandbox_class, options, expected
+    ):
         code, output = self._run_cli(tmp_path, monkeypatch, ["quit"], *options)
 
         assert code == 0
@@ -620,3 +638,100 @@ class TestElaborateCommand:
         assert [call.call_id for call in second[2].tool_calls] == ["call-1", "call-2"]
         assert [result.tool_response_call_id for result in second[3:5]] == ["call-1", "call-2"]
         assert all(expected in result.content for result in second[3:5])
+
+
+class TestElaborateAutoSandbox:
+    """``--elaborate-auto`` runs its agent in the same sandbox a hunt uses."""
+
+    @staticmethod
+    def _fake_llm(monkeypatch, *turns: list[ToolCall]) -> list:
+        """Answer each model request with the next list of tool calls."""
+        replies = iter(turns)
+        requests = []
+
+        class FakeLLM:
+            model_name = "test-model"
+
+            async def achat(self, *, messages, **_kwargs):
+                requests.append(list(messages))
+                return SimpleNamespace(
+                    first_text="ok",
+                    texts=["ok"],
+                    tool_calls=next(replies),
+                    reasoning_content=None,
+                    provider_model_name="test-model",
+                    usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1, total_tokens=2),
+                )
+
+        monkeypatch.setattr(
+            "clearwing.providers.ProviderManager.get_native_client", lambda *_args: FakeLLM()
+        )
+        return requests
+
+    # Quick depth hunts without a sandbox, but elaboration always needs one.
+    @pytest.mark.parametrize("depth", ["standard", "quick"])
+    def test_agent_runs_commands_and_can_upgrade(self, tmp_path, monkeypatch, sandbox_class, depth):
+        (tmp_path / "codec.c").write_text("int main(void) { return 0; }\n")
+        upgrade = {"elaborated": True, "upgraded_impact": "code_execution"}
+        self._fake_llm(
+            monkeypatch,
+            [ToolCall("call-1", "execute", json.dumps({"command": "id"}))],
+            [ToolCall("call-2", "record_elaboration_result", json.dumps(upgrade))],
+            [],
+        )
+
+        code, output = TestElaborateCommand._run_cli(
+            tmp_path, monkeypatch, [], "--elaborate-auto", "--depth", depth
+        )
+
+        assert code == 0
+        assert "1/1 upgraded" in output
+        assert sandbox_class.call_args.kwargs["repo_path"] == str(tmp_path)
+        assert sandbox_class.call_args.kwargs["languages"] == ["c"]
+        manager = sandbox_class.return_value
+        assert manager.spawn.return_value.exec.call_args.args == ("id",)
+        manager.cleanup.assert_called_once_with(remove_image=False)
+        saved = tmp_path / "out" / "session-1" / "elaborations" / "hunter-abc.json"
+        assert json.loads(saved.read_text())["upgraded_impact"] == "code_execution"
+
+    def test_reports_why_there_is_no_sandbox(self, tmp_path, monkeypatch, sandbox_class):
+        sandbox_class.return_value.prepare_environment.side_effect = RuntimeError(
+            "cannot reach the Docker daemon"
+        )
+        requests = self._fake_llm(monkeypatch)
+
+        code, output = TestElaborateCommand._run_cli(tmp_path, monkeypatch, [], "--elaborate-auto")
+
+        assert code == 1
+        assert "Elaboration was not attempted" in output
+        assert "cannot reach the Docker daemon" in output
+        assert "Elaborating" not in output
+        assert "Elaboration complete" not in output
+        assert requests == []
+        assert not (tmp_path / "out" / "session-1" / "elaborations").exists()
+
+    def test_sandbox_is_cleaned_up_when_the_agent_fails(self, tmp_path, monkeypatch, sandbox_class):
+        async def fail(_agent, _finding):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(ElaborationAgent, "aattempt", fail)
+        self._fake_llm(monkeypatch)
+
+        with pytest.raises(KeyboardInterrupt):
+            TestElaborateCommand._run_cli(tmp_path, monkeypatch, [], "--elaborate-auto")
+
+        sandbox_class.return_value.cleanup.assert_called_once_with(remove_image=False)
+
+    def test_clone_is_removed_when_the_sandbox_fails(self, tmp_path, sandbox_class, monkeypatch):
+        sandbox_class.return_value.prepare_environment.side_effect = RuntimeError("no Docker")
+        preprocessor = MagicMock()
+        preprocessor.run.return_value.file_targets = []
+        monkeypatch.setattr(
+            "clearwing.sourcehunt.runner.Preprocessor", lambda **_kwargs: preprocessor
+        )
+        runner = SourceHuntRunner(repo_url="unused", output_dir=str(tmp_path))
+
+        with pytest.raises(RuntimeError, match="no Docker"):
+            runner.prepare_sandbox()
+
+        preprocessor.cleanup.assert_called_once_with()
