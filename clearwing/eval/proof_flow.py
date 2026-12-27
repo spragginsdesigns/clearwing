@@ -6,6 +6,8 @@ import json
 import os
 import tempfile
 from dataclasses import dataclass, field
+from fractions import Fraction
+from math import inf, nextafter
 from pathlib import Path
 from typing import Any
 
@@ -378,16 +380,28 @@ def evaluate_counterfactual_sessions(
     )
 
 
-def evaluate_cutover(metrics: CutoverMetrics) -> CutoverDecision:
+def evaluate_cutover(
+    metrics: CutoverMetrics,
+    *,
+    local_recall_gain: Fraction | None = None,
+    paired_costs: tuple[Fraction, Fraction] | None = None,
+) -> CutoverDecision:
+    if local_recall_gain is None:
+        # Rates alone can round a boundary up by one float, e.g. 0.2 + 0.1.
+        required = metrics.legacy_local_recall + 0.10
+        local_passed = metrics.local_recall >= nextafter(required, -inf)
+    else:
+        local_passed = local_recall_gain >= Fraction(1, 10)
+    # Paired cohorts have equal sizes, so comparing totals avoids rounded means.
+    legacy_cost, proof_cost = paired_costs or (
+        Fraction(str(metrics.legacy_mean_cost)),
+        Fraction(str(metrics.mean_cost)),
+    )
     checks = {
         "frontier_recall_not_worse": (metrics.frontier_recall >= metrics.legacy_frontier_recall),
-        "local_recall_plus_10pp": (metrics.local_recall >= metrics.legacy_local_recall + 0.10),
+        "local_recall_plus_10pp": local_passed,
         "precision_not_worse": metrics.precision >= metrics.legacy_precision,
-        "cost_within_1_25x": (
-            metrics.mean_cost <= metrics.legacy_mean_cost * 1.25
-            if metrics.legacy_mean_cost > 0
-            else metrics.mean_cost == 0
-        ),
+        "cost_within_1_25x": proof_cost <= legacy_cost * Fraction(5, 4),
     }
     return CutoverDecision(passed=all(checks.values()), checks=checks)
 
