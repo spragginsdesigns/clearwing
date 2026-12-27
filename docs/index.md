@@ -35,7 +35,7 @@ Clearwing is a dual-mode offensive-security tool:
 | [**API reference**](api.md) | `clearwing.findings.Finding`, the sourcehunt runner, auto-generated from docstrings |
 | [**Web API (WebSocket)**](web-api.md) | `/ws/agent` client/server message schema for the event-streaming web UI backend |
 | [**Crypto tools**](crypto-tools.md) | TLS, SRP, KDF, vault encryption, timing, WebCrypto, and credential attack tools — full reference |
-| [**1Password CTF**](1password_ctf.md) | CTF runbook: target analysis, toolchain mapping, step-by-step attack procedures, decision tree |
+| [**1Password CTF**](../projects/1password/1password_ctf.md) | CTF runbook: target analysis, toolchain mapping, step-by-step attack procedures, decision tree |
 
 ## Project status
 

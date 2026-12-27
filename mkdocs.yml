@@ -1,5 +1,5 @@
 site_name: Clearwing
-site_description: Autonomous vulnerability scanner and source-code hunter built on LangGraph
+site_description: Autonomous vulnerability scanner and source-code hunter
 site_url: https://lazarus-ai.github.io/clearwing/
 repo_url: https://github.com/Lazarus-AI/clearwing
 repo_name: Lazarus-AI/clearwing
