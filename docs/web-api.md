@@ -79,7 +79,7 @@ and tool-call totals that `/api/metrics` reports.
 2. **Start.** Client sends a `start` frame to create an agent and a
    session id. Server replies with a `started` frame.
 3. **Stream.** Client sends `message` and `approve` frames; server
-   streams `agent_message` frames from the LangGraph `astream` loop
+   streams `agent_message` frames from the agent runtime's `astream` loop
    **plus** any bus-emitted events produced by the agent's tools,
    the sourcehunt pipeline, the validator, etc. Events are drained
    from an internal `asyncio.Queue` every ~100 ms between client
@@ -178,7 +178,7 @@ Payload:
 ```
 
 Note: the inline non-bus `agent_message` frame produced by the
-LangGraph streaming loop has a different payload — see
+agent runtime's streaming loop has a different payload — see
 [Inline server frames](#inline-server-frames).
 
 ### `tool_start`
@@ -524,7 +524,8 @@ Sent exactly once in response to a client `start` frame.
 
 ### `agent_message` (inline)
 
-Produced by the LangGraph streaming loop after each `message` turn.
+Produced by the agent runtime's streaming loop (`NativeAgentGraph.astream`
+in `clearwing/agent/runtime.py`) after each `message` turn.
 Carries only the final assistant text; intermediate tool turns reach
 the client as `tool_start` / `tool_result` bus frames.
 
