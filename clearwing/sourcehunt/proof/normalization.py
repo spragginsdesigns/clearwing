@@ -12,7 +12,7 @@ import re
 from collections import defaultdict
 from typing import Any
 
-from .models import Fact, Provenance
+from .models import Fact, Provenance, SourceLocation
 
 NORMALIZATION_SCHEMA_VERSION = 1
 
@@ -194,11 +194,7 @@ class FactNormalizer:
                         "integer_widths": widths,
                         "source_fact_ids": sorted(details["source_fact_ids"]),
                     },
-                    location={
-                        "file": file,
-                        "line": line,
-                        "function": function,
-                    },
+                    location=SourceLocation(file=file, line=line, function=function),
                     provenance=Provenance(
                         producer=self.producer,
                         producer_version=self.version,
@@ -354,7 +350,7 @@ def _strip_declaration(value: str) -> str:
 
 
 def _first_call(expression: str) -> str:
-    calls = re.findall(r"\b([A-Za-z_]\w*(?:\.\w+)*)\s*\(", expression)
+    calls: list[str] = re.findall(r"\b([A-Za-z_]\w*(?:\.\w+)*)\s*\(", expression)
     for call in calls:
         if call not in {"if", "for", "while", "sizeof", "return"}:
             return call

@@ -7,7 +7,7 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -16,7 +16,7 @@ from clearwing.findings.types import Finding
 from .preprocessor import PreprocessResult
 from .state import FileTarget
 
-CHECKPOINT_SCHEMA_VERSION = 1
+CHECKPOINT_SCHEMA_VERSION: Final = 1
 
 logger = logging.getLogger(__name__)
 
@@ -82,9 +82,9 @@ class RankCheckpoint(BaseModel):
         *,
         options: dict[str, Any],
     ) -> RankCheckpoint:
-        ranked_targets = []
+        ranked_targets: list[FileTarget] = []
         for target in files:
-            portable = dict(target)
+            portable = target.copy()
             portable.pop("absolute_path", None)
             ranked_targets.append(portable)
         return cls(
@@ -110,7 +110,7 @@ class RankCheckpoint(BaseModel):
             if current.get("path") != saved.get("path"):
                 logger.error("Rank checkpoint files do not match preprocessing")
                 return None
-            rebound = dict(saved)
+            rebound = saved.copy()
             if "absolute_path" in current:
                 rebound["absolute_path"] = current["absolute_path"]
             restored.append(rebound)

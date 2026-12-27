@@ -24,7 +24,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from clearwing.findings.types import Finding
 from clearwing.llm import ToolCall
 from clearwing.sourcehunt.elaboration import (
     ElaborationAgent,

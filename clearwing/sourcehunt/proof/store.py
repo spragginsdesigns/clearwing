@@ -9,7 +9,7 @@ import tempfile
 import threading
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from .models import (
     Action,
@@ -25,9 +25,11 @@ from .models import (
     RepositorySnapshot,
     StrictModel,
     ThreatModel,
+    VersionedRecord,
 )
 
-RecordT = TypeVar("RecordT", bound=StrictModel)
+# Every record type in _COLLECTIONS is one of these two, and both have an `id`.
+RecordT = TypeVar("RecordT", bound=VersionedRecord | RepositorySnapshot)
 
 _COLLECTIONS: dict[type[StrictModel], Path] = {
     RepositorySnapshot: Path("snapshots/snapshots.jsonl"),
@@ -129,7 +131,9 @@ class ProofStore:
                 if index == len(lines) - 1:
                     break
                 raise
-            records.append(model_type.model_validate(payload))
+            # model_validate returns an instance of model_type; mypy loses that for a
+            # TypeVar bound to a union.
+            records.append(cast(RecordT, model_type.model_validate(payload)))
         return records
 
     def latest(self, model_type: type[RecordT]) -> dict[str, RecordT]:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Literal
 
 from .graph import ProofGraph
 from .models import (
@@ -384,7 +385,7 @@ class CertificateCompiler:
         return None
 
 
-def _severity(candidate: Candidate, evidence_ids: set[str]) -> str:
+def _severity(candidate: Candidate, evidence_ids: set[str]) -> Literal["high", "medium"]:
     del evidence_ids
     if "authority_safety" in candidate.invariant_families:
         return "high"
