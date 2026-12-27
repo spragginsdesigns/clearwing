@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import AsyncIterator
 
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -296,9 +297,6 @@ class ClearwingApp(App):
 
     async def _agent_loop(self) -> None:
         """Read from the input queue, drive the agent, display responses."""
-        from clearwing.agent.runtime import Command
-        from clearwing.llm.chat import extract_text_content
-
         initial_state: dict = {}
         if self.target:
             initial_state["target"] = self.target
@@ -315,70 +313,65 @@ class ClearwingApp(App):
             initial_state = {}
 
             try:
-                got_response = False
-                last_seen = None
-                async for event in self._agent_graph.astream(
-                    input_msg, self._agent_config, stream_mode="values"
-                ):
-                    msgs = event.get("messages", [])
-                    # Compare the last message, not the message count: context
-                    # compaction shortens the history in the middle of a turn.
-                    if not msgs or msgs[-1] is last_seen:
-                        continue
-                    last_seen = last = msgs[-1]
-                    if (
-                        hasattr(last, "content")
-                        and last.content
-                        and getattr(last, "type", None) == "ai"
-                    ):
-                        text = extract_text_content(last.content)
-                        if text:
-                            feed.add_message(text, "success")
-                            got_response = True
-
+                got_response = await self._show_replies(
+                    self._agent_graph.astream(input_msg, self._agent_config, stream_mode="values"),
+                    feed,
+                )
                 if not got_response:
                     feed.add_message("(no response from agent)", "warning")
 
-                # Drain pending approvals; the agent can chain them (each
-                # resume may surface another interrupt). Re-check state after
-                # every resume so subsequent interrupts are prompted instead
-                # of leaking a dangling tool_use when the outer loop consumes
-                # the next keystroke.
-                while True:
-                    state = self._agent_graph.get_state(self._agent_config)
-                    if not (state.next and state.tasks):
-                        break
-                    for task in state.tasks:
-                        if hasattr(task, "interrupts") and task.interrupts:
-                            for intr in task.interrupts:
-                                prompt = str(intr.value)
-                                feed.add_message(
-                                    f"APPROVAL NEEDED: {prompt}  (type 'yes' or 'no')",
-                                    "warning",
-                                )
-                                answer = await self._user_input_queue.get()
-                                approved = answer.strip().lower() in ("yes", "y", "approve")
-                                resume_input = Command(resume=approved)
-                                last_seen = None
-                                async for ev in self._agent_graph.astream(
-                                    resume_input, self._agent_config
-                                ):
-                                    msgs = ev.get("messages", [])
-                                    if not msgs or msgs[-1] is last_seen:
-                                        continue
-                                    last_seen = last = msgs[-1]
-                                    if (
-                                        hasattr(last, "content")
-                                        and last.content
-                                        and getattr(last, "type", None) == "ai"
-                                    ):
-                                        text = extract_text_content(last.content)
-                                        if text:
-                                            feed.add_message(text, "success")
+                await self._drain_approvals(feed)
 
             except Exception as exc:
                 logger.exception("Agent loop error")
                 feed.add_message(f"Error: {exc}", "error")
+
+    async def _show_replies(self, events: AsyncIterator[dict], feed: ActivityFeed) -> bool:
+        """Show each agent reply in *events*; return whether there was one."""
+        from clearwing.llm.chat import extract_text_content
+
+        got_response = False
+        last_seen = None
+        async for event in events:
+            msgs = event.get("messages", [])
+            # Compare the last message, not the message count: context
+            # compaction shortens the history in the middle of a turn.
+            if not msgs or msgs[-1] is last_seen:
+                continue
+            last_seen = last = msgs[-1]
+            if hasattr(last, "content") and last.content and getattr(last, "type", None) == "ai":
+                text = extract_text_content(last.content)
+                if text:
+                    feed.add_message(text, "success")
+                    got_response = True
+        return got_response
+
+    async def _drain_approvals(self, feed: ActivityFeed) -> None:
+        """Ask the user about each pending approval and resume the agent."""
+        from clearwing.agent.runtime import Command
+
+        # The agent can chain approvals (each resume may surface another
+        # interrupt). Re-check state after every resume so subsequent
+        # interrupts are prompted instead of leaking a dangling tool_use when
+        # the outer loop consumes the next keystroke.
+        while True:
+            state = self._agent_graph.get_state(self._agent_config)
+            if not (state.next and state.tasks):
+                break
+            for task in state.tasks:
+                if hasattr(task, "interrupts") and task.interrupts:
+                    for intr in task.interrupts:
+                        prompt = str(intr.value)
+                        feed.add_message(
+                            f"APPROVAL NEEDED: {prompt}  (type 'yes' or 'no')",
+                            "warning",
+                        )
+                        answer = await self._user_input_queue.get()
+                        approved = answer.strip().lower() in ("yes", "y", "approve")
+                        await self._show_replies(
+                            self._agent_graph.astream(Command(resume=approved), self._agent_config),
+                            feed,
+                        )
 
     # ------------------------------------------------------------------
     # Key binding actions
