@@ -238,6 +238,11 @@ How a finding is replayed depends on what it carries:
   and the text is piped to it on stdin. This needs a file with a
   `main()`.
 
+Hardening replaces the input that is replayed. For a finding with a
+`reproducer`, the hardened PoC is run through the saved harness. If it
+crashes more often, it replaces both `poc` and the reproducer's input;
+otherwise the finding keeps its original PoC and that PoC's rate.
+
 Both builds try the finding's file alone first. If the linker reports
 functions defined in other files, the project's other C/C++ sources are
 compiled with the same sanitizers and linked in. The project's own build
