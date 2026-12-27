@@ -54,6 +54,26 @@ def _findings_from_nmap(output: str) -> list[dict]:
     return findings
 
 
+def _with_finding_replaced(findings: list[dict], updated: dict) -> list[dict]:
+    """Return the findings with the one that shares ``updated``'s id swapped for it.
+
+    A replayed finding carries a new evidence level and check outcome, so it
+    replaces the recorded one instead of being listed twice. If state does not
+    hold it (it was recorded in another session), it is added.
+    """
+    replaced = False
+    result = []
+    for finding in findings:
+        if isinstance(finding, dict) and finding.get("id") == updated.get("id"):
+            result.append(updated)
+            replaced = True
+        else:
+            result.append(finding)
+    if not replaced:
+        result.append(updated)
+    return result
+
+
 def _default_pentest_state_updater(tool_name: str, data: Any, state: dict) -> dict:
     if tool_name == "scan_ports" and isinstance(data, list):
         return {"open_ports": state.get("open_ports", []) + data}
@@ -63,6 +83,12 @@ def _default_pentest_state_updater(tool_name: str, data: Any, state: dict) -> di
         return {"vulnerabilities": state.get("vulnerabilities", []) + data}
     if tool_name == "record_finding" and isinstance(data, dict):
         return {"vulnerabilities": state.get("vulnerabilities", []) + [data]}
+    # Both tools return the finding itself, or {"error": ...} when nothing was
+    # recorded or replayed. An error must not turn into a finding.
+    if tool_name == "record_http_finding" and isinstance(data, dict) and "error" not in data:
+        return {"vulnerabilities": state.get("vulnerabilities", []) + [data]}
+    if tool_name == "replay_finding" and isinstance(data, dict) and "error" not in data:
+        return {"vulnerabilities": _with_finding_replaced(state.get("vulnerabilities", []), data)}
     if tool_name == "kali_execute" and isinstance(data, dict):
         output = data.get("output")
         if isinstance(output, str):

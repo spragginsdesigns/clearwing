@@ -23,6 +23,7 @@ from typing import Any
 from clearwing.agent.graph import _create_llm, create_agent
 from clearwing.agent.runtime import Command
 from clearwing.exploitation.exploit_findings import confirmed_exploit_findings
+from clearwing.findings.live_checks import with_evidence_level
 from clearwing.llm.messages import AIMessage
 from clearwing.providers import ProviderManager
 from clearwing.safety.guardrails import OutputGuardrail
@@ -599,13 +600,18 @@ class OperatorAgent:
         state = graph.get_state(config)
         sv = state.values if hasattr(state, "values") else {}
 
+        findings = sv.get("vulnerabilities", []) + confirmed_exploit_findings(
+            sv.get("exploit_results", [])
+        )
+
         result = OperatorResult(
             goals=self.config.goals,
             target=self.config.target,
             status=status,
             turns=self._turns,
-            findings=sv.get("vulnerabilities", [])
-            + confirmed_exploit_findings(sv.get("exploit_results", [])),
+            # Every finding leaves here saying how strongly it was proven, so a
+            # banner match cannot be read as a reproduced issue.
+            findings=[with_evidence_level(f) if isinstance(f, dict) else f for f in findings],
             flags_found=sv.get("flags_found", []),
             cost_usd=sv.get("total_cost_usd", 0.0),
             tokens_used=sv.get("total_tokens", 0),

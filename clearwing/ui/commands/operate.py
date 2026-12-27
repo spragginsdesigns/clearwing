@@ -187,6 +187,7 @@ def handle(cli, args):
             sev_style = {"critical": "red", "high": "red", "medium": "yellow"}.get(sev, "white")
             cli.console.print(
                 f"  [{sev_style}][{sev.upper()}][/{sev_style}] {f.get('description', 'N/A')}"
+                f" (evidence: {f.get('evidence_level', 'suspicion')})"
             )
 
     if result.flags_found:
