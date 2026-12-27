@@ -222,3 +222,11 @@ dev = [
     "inspect-ai>=0.3.246",
     "openai>=2.45.0",
 ]
+
+[tool.uv]
+# chromadb requires onnxruntime. Its 1.24.1-1.24.3 releases declare
+# Python >=3.10 but ship no cp310 wheel (and no sdist), so an unconstrained
+# lock picks a version Python 3.10 cannot install. 1.23.2 is the last with one.
+constraint-dependencies = [
+    "onnxruntime<1.24; python_full_version < '3.11'",
+]
