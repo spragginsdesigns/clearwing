@@ -22,12 +22,14 @@ from rich.table import Table
 
 from ...sandbox.image_prestage import DEFAULT_BASE_IMAGE_TAGS, ImagePinStore, run_prestage
 
-ALIASES = ("preload-images",)
+#: Subcommand aliases recognized by the CLI dispatcher.
+ALIASES: tuple[str, ...] = ("preload-images",)
 
 
 def add_parser(subparsers):
     parser = subparsers.add_parser(
         "prestage",
+        aliases=list(ALIASES),
         help="Pre-pull and digest-pin sandbox base images for offline hunting",
         description=(
             "Pull each language-profile base image once and freeze it to its "
