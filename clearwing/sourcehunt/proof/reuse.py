@@ -598,12 +598,17 @@ def carry_forward(
     source = plan.previous
     old = proof.certificate
     for record in _supporting_records(source, proof):
-        if isinstance(record, Evidence) and record.artifact_digest:
-            graph.store.store_artifact(
-                source.store.read_artifact(record.artifact_digest),
-                name=f"carried-{record.logical_id}",
-                metadata={"carried_from_session": source.session_id},
-            )
+        if isinstance(record, Evidence):
+            # The report, and the crashing input a self-witness run points to.
+            # Without the input a carried finding could not be replayed.
+            crash_input = record.reliability.get("crash_input_uri")
+            for artifact in (record.artifact_digest, crash_input):
+                if artifact:
+                    graph.store.store_artifact(
+                        source.store.read_artifact(str(artifact)),
+                        name=f"carried-{record.logical_id}",
+                        metadata={"carried_from_session": source.session_id},
+                    )
         graph.store.append(record)
     for obligation in graph.candidate_obligations(candidate.logical_id):
         settled = proof.obligations[_obligation_key(obligation)]
