@@ -304,6 +304,7 @@ def _handle_timeline(cli, args, db, workflow):
             str(remaining),
             a["deadline"],
             a["state"],
+            style=style,
         )
 
     cli.console.print(table)
