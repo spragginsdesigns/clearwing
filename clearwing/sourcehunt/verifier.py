@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from itertools import islice
 from typing import Any, cast
 
+from clearwing.findings.types import Severity
 from clearwing.llm import (
     AsyncLLMClient,
     BudgetExceeded,
@@ -140,7 +141,7 @@ class VerifierResult:
 
     finding_id: str
     is_real: bool
-    severity_verified: str | None
+    severity_verified: Severity | None
     evidence_level: EvidenceLevel
     pro_argument: str
     counter_argument: str
@@ -542,28 +543,28 @@ def apply_verifier_result(
             finding["verification_evidence"] = result.dynamic_evidence
     else:
         # Legacy dict path
-        finding["verified"] = result.is_real  # type: ignore[index]
-        finding["severity_verified"] = result.severity_verified  # type: ignore[index]
-        finding["verifier_pro_argument"] = result.pro_argument  # type: ignore[index]
-        finding["verifier_counter_argument"] = result.counter_argument  # type: ignore[index]
-        finding["verifier_tie_breaker"] = result.tie_breaker  # type: ignore[index]
-        finding["verifier_session_id"] = session_id  # type: ignore[index]
-        current = finding.get("evidence_level", "suspicion")  # type: ignore[union-attr]
+        finding["verified"] = result.is_real
+        finding["severity_verified"] = result.severity_verified
+        finding["verifier_pro_argument"] = result.pro_argument
+        finding["verifier_counter_argument"] = result.counter_argument
+        finding["verifier_tie_breaker"] = result.tie_breaker
+        finding["verifier_session_id"] = session_id
+        current = finding.get("evidence_level", "suspicion")
         if current not in EVIDENCE_LEVELS:
             current = "suspicion"
         new = result.evidence_level
         if new not in EVIDENCE_LEVELS:
             new = "suspicion"
         if EVIDENCE_LEVELS.index(new) > EVIDENCE_LEVELS.index(current):
-            finding["evidence_level"] = new  # type: ignore[index]
+            finding["evidence_level"] = new
         if result.patch_oracle_attempted:
-            finding["patch_oracle_passed"] = result.patch_oracle_passed  # type: ignore[index]
+            finding["patch_oracle_passed"] = result.patch_oracle_passed
             if result.patch_oracle_passed:
-                level = finding.get("evidence_level", "suspicion")  # type: ignore[union-attr]
+                level = finding.get("evidence_level", "suspicion")
                 if level not in EVIDENCE_LEVELS:
                     level = "suspicion"
                 if EVIDENCE_LEVELS.index("root_cause_explained") > EVIDENCE_LEVELS.index(level):
-                    finding["evidence_level"] = "root_cause_explained"  # type: ignore[index]
+                    finding["evidence_level"] = "root_cause_explained"
         if result.dynamic_evidence:
-            finding["verification_evidence"] = result.dynamic_evidence  # type: ignore[index]
+            finding["verification_evidence"] = result.dynamic_evidence
     return finding

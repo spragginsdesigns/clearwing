@@ -335,16 +335,14 @@ def apply_patch_attempt(
         )
     else:
         # Legacy dict path
-        finding["auto_patch"] = attempt.diff if attempt.diff else None  # type: ignore[index]
-        finding["auto_patch_validated"] = (  # type: ignore[index]
-            attempt.validated if attempt.attempted else None
-        )
+        finding["auto_patch"] = attempt.diff if attempt.diff else None
+        finding["auto_patch_validated"] = attempt.validated if attempt.attempted else None
         if attempt.validated:
             from clearwing.findings.types import EVIDENCE_LEVELS as _EL
 
-            current = finding.get("evidence_level", "suspicion")  # type: ignore[union-attr]
+            current = finding.get("evidence_level", "suspicion")
             if _EL.index("patch_validated") > _EL.index(current):
-                finding["evidence_level"] = "patch_validated"  # type: ignore[index]
+                finding["evidence_level"] = "patch_validated"
     if attempt.attempted:
         # Kept with the finding so a report can say why a patch was rejected
         # and whether the project's tests were part of the evidence.
