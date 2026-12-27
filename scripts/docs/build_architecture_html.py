@@ -5,16 +5,26 @@ with fonts embedded so it opens offline. Run from anywhere:
 
     python scripts/docs/build_architecture_html.py
 
-Every number and claim in the text is typed by hand: after changing it,
-check it against the code at the commit named in the page footer.
+Repository totals and links come from a single commit. Descriptions and
+examples are editorial and require separate review.
 """
 
+import argparse
 import pathlib
+from collections import Counter
+from html import escape
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING or __package__:
+    from .guide_metrics import Snapshot, measure
+else:
+    from guide_metrics import Snapshot, measure
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
 FONTS_CSS = HERE / "fonts.css"
 OUT_HTML = REPO_ROOT / "docs" / "research" / "clearwing-architecture-2026-12-24.report.html"
+COMMIT_URL = "https://github.com/spragginsdesigns/clearwing/commit/"
 
 
 def extract_embedded_fonts() -> str:
@@ -53,7 +63,7 @@ SVG_TOPOLOGY = """
   <!-- Surfaces -->
   <g>
     <rect x="96" y="12" width="166" height="46" rx="8" fill="#161224" stroke="#362B57"/>
-    <text x="110" y="31" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#F5F3FF">CLI (25 Subcommands)</text>
+    <text x="110" y="31" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#F5F3FF">CLI ({commands} Subcommands)</text>
     <text x="110" y="47" font-family="JetBrains Mono, monospace" font-size="9.2" fill="#C084FC">clearwing/ui/cli.py</text>
 
     <rect x="276" y="12" width="162" height="46" rx="8" fill="#161224" stroke="#362B57"/>
@@ -84,7 +94,7 @@ SVG_TOPOLOGY = """
     <rect x="96" y="92" width="170" height="62" rx="8" fill="#17112B" stroke="#A855F7" stroke-width="1.35"/>
     <text x="110" y="113" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#FFFFFF">ReAct Pentest Agent</text>
     <text x="110" y="129" font-family="JetBrains Mono, monospace" font-size="9" fill="#E9D5FF">NativeAgentGraph</text>
-    <text x="110" y="144" font-family="Inter, sans-serif" font-size="9.5" fill="#CBC2E6">Operator + 134 live tools</text>
+    <text x="110" y="144" font-family="Inter, sans-serif" font-size="9.5" fill="#CBC2E6">Operator + {builtin} live tools</text>
 
     <rect x="280" y="92" width="174" height="62" rx="8" fill="#17112B" stroke="#A855F7" stroke-width="1.35"/>
     <text x="294" y="113" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#FFFFFF">Legacy SourceHunt</text>
@@ -322,28 +332,28 @@ SVG_LEGACY = """
 
 
 PACKAGES = [
-    ("sourcehunt", 95, 44980, "runner.py, proof/engine.py, proof/guard_structure.py", "6-stage legacy hunter, N-day, Ghidra RevEng, campaigns, recursive, proof-carrying engine + AST guard refutation"),
-    ("agent", 75, 18885, "runtime.py, operator.py, tools/__init__.py", "NativeAgentGraph ReAct runtime, OperatorAgent supervisor, 5 specialists, 161 registered tools"),
-    ("ui", 47, 11002, "cli.py, tui/app.py, web/app.py, proof_explorer.py", "25 CLI subcommands, Rich 4 Hz live panel, Textual TUI, API-key Web UI, visual Proof Explorer"),
-    ("providers", 10, 4618, "manager.py, router.py, roles.py, openai_oauth.py", "15 presets, 5-tier env cascade, 6 roles across 26 tasks, AdaptiveRoutingPolicy + CircuitBreaker, PKCE OAuth"),
-    ("sandbox", 13, 4200, "backend.py, container.py, seccomp_profiles.py", "Docker (default-deny seccomp, fail-closed gVisor, digest pinning), Unix/FD JSON-RPC, Kubernetes, offline bundles"),
-    ("llm", 6, 3385, "native.py, budget.py, json_extract.py", "Rust genai-pyo3 async streaming client, SpendLedger pre-call USD reservation, bounded JSON extraction"),
-    ("eval", 5, 2540, "sourcehunt.py, proof_flow.py, preprocessing.py", "A/B preprocessing eval, Phase-0 paired ablations, calibration, counterfactuals, cutover gate CLI"),
-    ("data", 12, 1987, "knowledge/graph.py, knowledge/reasoner.py", "SQLite scan DB, 19-entity NetworkX KnowledgeGraph + Yen's shortest-path GraphReasoner, FTS5 memory"),
-    ("remediation", 8, 1578, "policy.py, workflow.py, transaction.py, panel.py", "Host-gated fix DTOs, kill switch, git apply + AES-256-GCM rollback, sandboxed PoC check, 3-persona panel"),
-    ("safety", 13, 1556, "guardrails/, audit/logger.py, scoring/cvss.py", "60-pattern prompt-injection input guardrails, 40-pattern output command blocking, JSONL cost/approval audit, CVSS 3.1"),
-    ("exploitation", 14, 1447, "exploiters/, payloads/", "Metasploit JSON-RPC 2.0, async SSH/SMB/HTTP/FTP/Telnet crackers, 90 payloads, HMAC watermarking, C2"),
-    ("runners", 8, 1300, "cicd/runner.py, parallel/, workflow/engine.py", "Headless CI/CD runner + SARIF v2.1.0, flat/tiered ParallelExecutor, checkpointed DAG workflows"),
-    ("bench", 5, 1289, "ossfuzz.py, crash_classifier.py", "OSS-Fuzz 5-tier sandboxed crash severity ladder and baseline run comparison"),
-    ("core", 11, 1282, "config.py, events.py, engine.py, skills/loader.py", "Config precedence, classic CoreEngine, 23-event singleton EventBus, 21 built-in markdown playbooks"),
-    ("asm", 10, 1235, "discovery.py, monitor.py, threatintel.py", "Passive-first external discovery (crt.sh, Wayback, DNS), SQLite delta inventory, CISA KEV + FIRST EPSS"),
-    ("analysis", 3, 1068, "source_analyzer.py, taint_tracker.py", "8-language static regex + Python AST scanner and intra-procedural Python AST taint tracker"),
-    ("findings", 3, 1007, "types.py, live_checks.py", "Canonical cross-pipeline Finding dataclass and monotonic 10-rung EVIDENCE_LEVELS contract; live-target findings carry suspicion/observed/reproduced levels and a replayable HTTP check"),
-    ("observability", 6, 1000, "otel.py, telemetry.py", "Privacy-safe OpenTelemetry + OpenInference LLM spans, Arize Phoenix aliases, Prometheus metrics"),
-    ("reporting", 5, 877, "report_generator.py, templates/attack_graph.html, safety.py", "Text/JSON/HTML/Markdown reports, interactive D3 attack graph, outbound secret/PII redaction"),
-    ("scanning", 6, 770, "port_scanner.py, vulnerability_scanner.py, ot_scanner.py", "Rust libpnet-pyo3 raw SYN/OS fingerprinting, 9 banner probes, NVD REST v2.0, 6 ICS/OT TCP ports"),
-    ("crypto", 3, 513, "srp.py, stats.py", "Pure-Python RFC 2945/5054 SRP-6a + 1Password 2SKD and Welch t-test timing statistics"),
-    ("mcp", 3, 346, "server.py, client.py", "JSON-RPC 2.0 stdio MCP server exposing up to 131 tools and external MCP subprocess client (confinement lives in ops/mcp_tools.py)"),
+    ("sourcehunt", "runner.py, proof/engine.py, proof/guard_structure.py", "6-stage legacy hunter, N-day, Ghidra RevEng, campaigns, recursive, proof-carrying engine + AST guard refutation"),
+    ("agent", "runtime.py, operator.py, tools/__init__.py", "NativeAgentGraph ReAct runtime, OperatorAgent supervisor, 5 specialists, {tools} declared tools"),
+    ("ui", "cli.py, tui/app.py, web/app.py, proof_explorer.py", "{commands} CLI subcommands, Rich 4 Hz live panel, Textual TUI, API-key Web UI, visual Proof Explorer"),
+    ("providers", "manager.py, router.py, roles.py, openai_oauth.py", "15 presets, 5-tier env cascade, 6 roles across 26 tasks, AdaptiveRoutingPolicy + CircuitBreaker, PKCE OAuth"),
+    ("sandbox", "backend.py, container.py, seccomp_profiles.py", "Docker (default-deny seccomp, fail-closed gVisor, digest pinning), Unix/FD JSON-RPC, Kubernetes, offline bundles"),
+    ("llm", "native.py, budget.py, json_extract.py", "Rust genai-pyo3 async streaming client, SpendLedger pre-call USD reservation, bounded JSON extraction"),
+    ("eval", "sourcehunt.py, proof_flow.py, preprocessing.py", "A/B preprocessing eval, Phase-0 paired ablations, calibration, counterfactuals, cutover gate CLI"),
+    ("data", "knowledge/graph.py, knowledge/reasoner.py", "SQLite scan DB, 19-entity NetworkX KnowledgeGraph + Yen's shortest-path GraphReasoner, FTS5 memory"),
+    ("remediation", "policy.py, workflow.py, transaction.py, panel.py", "Host-gated fix DTOs, kill switch, git apply + AES-256-GCM rollback, sandboxed PoC check, 3-persona panel"),
+    ("safety", "guardrails/, audit/logger.py, scoring/cvss.py", "60-pattern prompt-injection input guardrails, 40-pattern output command blocking, JSONL cost/approval audit, CVSS 3.1"),
+    ("exploitation", "exploiters/, payloads/", "Metasploit JSON-RPC 2.0, async SSH/SMB/HTTP/FTP/Telnet crackers, 90 payloads, HMAC watermarking, C2"),
+    ("runners", "cicd/runner.py, parallel/, workflow/engine.py", "Headless CI/CD runner + SARIF v2.1.0, flat/tiered ParallelExecutor, checkpointed DAG workflows"),
+    ("bench", "ossfuzz.py, crash_classifier.py", "OSS-Fuzz 5-tier sandboxed crash severity ladder and baseline run comparison"),
+    ("core", "config.py, events.py, engine.py, skills/loader.py", "Config precedence, classic CoreEngine, 23-event singleton EventBus, 21 built-in markdown playbooks"),
+    ("asm", "discovery.py, monitor.py, threatintel.py", "Passive-first external discovery (crt.sh, Wayback, DNS), SQLite delta inventory, CISA KEV + FIRST EPSS"),
+    ("analysis", "source_analyzer.py, taint_tracker.py", "8-language static regex + Python AST scanner and intra-procedural Python AST taint tracker"),
+    ("findings", "types.py, live_checks.py", "Canonical cross-pipeline Finding dataclass and monotonic 10-rung EVIDENCE_LEVELS contract; live-target findings carry suspicion/observed/reproduced levels and a replayable HTTP check"),
+    ("observability", "otel.py, telemetry.py", "Privacy-safe OpenTelemetry + OpenInference LLM spans, Arize Phoenix aliases, Prometheus metrics"),
+    ("reporting", "report_generator.py, templates/attack_graph.html, safety.py", "Text/JSON/HTML/Markdown reports, interactive D3 attack graph, outbound secret/PII redaction"),
+    ("scanning", "port_scanner.py, vulnerability_scanner.py, ot_scanner.py", "Rust libpnet-pyo3 raw SYN/OS fingerprinting, 9 banner probes, NVD REST v2.0, 6 ICS/OT TCP ports"),
+    ("crypto", "srp.py, stats.py", "Pure-Python RFC 2945/5054 SRP-6a + 1Password 2SKD and Welch t-test timing statistics"),
+    ("mcp", "server.py, client.py", "JSON-RPC 2.0 stdio MCP server exposing up to 131 tools and external MCP subprocess client (confinement lives in ops/mcp_tools.py)"),
 ]
 
 CLI_COMMANDS = [
@@ -375,14 +385,14 @@ CLI_COMMANDS = [
 ]
 
 TOOL_CATEGORIES = [
-    ("recon/", 13, 53, 9, "Playwright browser (11), passive discovery (6), HTTP proxy (6), MITM proxy (5), WebCrypto hooks (5), auth recorder (3), JS bundle miner (3), session tester (3), JWT checks (3), confidential-compute fuzzer (2), SSH/Chisel pivot (2), GraphQL probes (2), replayable finding checks (2)"),
-    ("hunt/", 9, 27, 0, "SourceHunt-only NativeToolSpec tools (24 unique names): shell/callgraph deep agent (7), discovery/Semgrep (5), ASan/fuzz analysis (4), potentials (4), bounded verification (3), reporting (2), pool query (1), exploit tools"),
-    ("crypto/", 7, 26, 15, "SRP-6a handshake/fuzz/timing (4), 2SKD credential analysis (4), KDF benchmark/oracle (4), JWE/vault key hierarchy (4), Mycelium device pairing (4), 1Password recovery codes (3), statistical HTTP timing probes (3)"),
-    ("ops/", 5, 13, 3, "Isolated Kali container lifecycle (4), OOB HTTP callback listener (3), external MCP bridge (3), Docker-sandboxed dynamic tool creator (2), markdown skill loader (1)"),
-    ("meta/", 6, 12, 0, "Report generation & history (4), remediation patch helpers (2), SourceHunt bridge (2), target/CVSS utilities (2), OT/ICS scanner (1), CTF wargame simulator (1)"),
-    ("exploit/", 3, 11, 5, "RCE, privesc, credential cracking & Metasploit RPC (6), payload obfuscation/watermark/C2 beacon (3), Exploit-DB search & download (2)"),
-    ("data/", 4, 10, 1, "Static source & taint analysis (3), NVD CVE search/update (3), episodic/semantic FTS5 memory (3), KnowledgeGraph & GraphReasoner attack-path query (1)"),
-    ("scan/", 2, 9, 2, "Port, service, vuln, OS scanners & finding recorder (5), TLS cert/cipher/downgrade suite (4)"),
+    ("recon/", 9, "Playwright browser (11), passive discovery (6), HTTP proxy (6), MITM proxy (5), WebCrypto hooks (5), auth recorder (3), JS bundle miner (3), session tester (3), JWT checks (3), confidential-compute fuzzer (2), SSH/Chisel pivot (2), GraphQL probes (2), replayable finding checks (2)"),
+    ("hunt/", 0, "SourceHunt-only NativeToolSpec tools (24 unique names): shell/callgraph deep agent (7), discovery/Semgrep (5), ASan/fuzz analysis (4), potentials (4), bounded verification (3), reporting (2), pool query (1), exploit tools"),
+    ("crypto/", 15, "SRP-6a handshake/fuzz/timing (4), 2SKD credential analysis (4), KDF benchmark/oracle (4), JWE/vault key hierarchy (4), Mycelium device pairing (4), 1Password recovery codes (3), statistical HTTP timing probes (3)"),
+    ("ops/", 3, "Isolated Kali container lifecycle (4), OOB HTTP callback listener (3), external MCP bridge (3), Docker-sandboxed dynamic tool creator (2), markdown skill loader (1)"),
+    ("meta/", 0, "Report generation & history (4), remediation patch helpers (2), SourceHunt bridge (2), target/CVSS utilities (2), OT/ICS scanner (1), CTF wargame simulator (1)"),
+    ("exploit/", 5, "RCE, privesc, credential cracking & Metasploit RPC (6), payload obfuscation/watermark/C2 beacon (3), Exploit-DB search & download (2)"),
+    ("data/", 1, "Static source & taint analysis (3), NVD CVE search/update (3), episodic/semantic FTS5 memory (3), KnowledgeGraph & GraphReasoner attack-path query (1)"),
+    ("scan/", 2, "Port, service, vuln, OS scanners & finding recorder (5), TLS cert/cipher/downgrade suite (4)"),
 ]
 
 
@@ -404,18 +414,18 @@ CSS = """
   --bg: #07060C;
   --bg-elev: #0D0B16;
   --surface: #120F1E;
-  --surface-2: #19142A;
+  --surface-2: #1B162C;
   --surface-hover: #201A36;
-  --border: #27203F;
-  --border-strong: #3C3060;
+  --border: #322A46;
+  --border-strong: #48395F;
   --accent: #A855F7;
   --accent-bright: #C084FC;
   --accent-soft: #E9D5FF;
   --accent-tint: rgba(168, 85, 247, 0.12);
   --accent-tint-strong: rgba(168, 85, 247, 0.2);
   --ink: #F5F3FF;
-  --ink-2: #CBC2E6;
-  --ink-3: #9E92C2;
+  --ink-2: #D8D3EC;
+  --ink-3: #B7AFCF;
   --ok: #4ADE80;
   --warn: #FBBF24;
   --danger: #FB7185;
@@ -449,7 +459,9 @@ html {
   background: var(--bg);
   color: var(--ink);
   font-family: "Inter", system-ui, -apple-system, sans-serif;
-  font-size: 15px;
+  font-size: 112.5%;
+  scroll-padding-top: 5rem;
+  overflow-wrap: anywhere;
   line-height: 1.6;
   scroll-behavior: smooth;
   -webkit-text-size-adjust: 100%;
@@ -467,7 +479,13 @@ body {
     radial-gradient(70% 340px at 50% 0%, rgba(147, 51, 234, 0.13), transparent 75%),
     var(--bg);
   color: var(--ink);
-  overflow-x: clip;
+}
+
+@media (max-width: 51.25rem) {
+  html {
+    font-size: 106.25%;
+    scroll-padding-top: 7.5rem;
+  }
 }
 
 ::selection {
@@ -497,7 +515,7 @@ code, pre, .mono {
 }
 
 code {
-  font-size: 0.84em;
+  font-size: max(.85rem, .88em);
   color: var(--accent-soft);
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -523,14 +541,14 @@ html[data-js] .no-js-only {
 }
 
 .shell {
-  max-width: 1200px;
+  max-width: 1460px;
   margin-inline: auto;
   padding-inline: clamp(1rem, 2.6vw, 2rem);
 }
 
 /* Masthead */
 .masthead {
-  padding-block: clamp(1.75rem, 4vw, 2.75rem) 1.35rem;
+  padding-block: clamp(1.5rem, 3vw, 2.6rem) 1.4rem;
   border-block-end: 1px solid var(--border);
 }
 
@@ -548,7 +566,7 @@ html[data-js] .no-js-only {
 .masthead h1 {
   font-family: "Newsreader", Georgia, serif;
   font-weight: 500;
-  font-size: clamp(1.85rem, 3.6vw, 2.65rem);
+  font-size: clamp(1.9rem, 3.65vw, 2.9rem);
   line-height: 1.1;
   letter-spacing: -0.026em;
   color: var(--ink);
@@ -557,39 +575,124 @@ html[data-js] .no-js-only {
 
 .masthead-sub {
   margin-block-start: 0.55rem;
-  font-size: clamp(0.96rem, 1.35vw, 1.06rem);
+  font-size: 1.05rem;
   line-height: 1.55;
   color: var(--ink-2);
-  max-width: 68ch;
+  max-width: 85ch;
   text-wrap: pretty;
 }
 
 .vitals-bar {
-  margin-block-start: 1.15rem;
-  padding-block-start: 0.9rem;
-  border-block-start: 1px solid var(--border);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem 1.1rem;
-  align-items: baseline;
-  font-family: "JetBrains Mono", monospace;
-  font-size: 0.78rem;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-3);
+  display: grid;
+  grid-template-columns: 1.05fr 1.2fr .85fr .8fr 1fr .95fr 1.15fr;
+  gap: .7rem;
+  margin-block-start: 1.55rem;
 }
 
 .vital-item {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.35rem;
-  color: var(--ink-2);
-  white-space: nowrap;
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto 1fr;
+  align-items: center;
+  gap: .65rem .55rem;
+  padding: 1rem .9rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: .8rem;
 }
 
-.vital-item strong {
-  color: var(--accent-soft);
-  font-weight: 600;
+.vital-item svg {
+  inline-size: 1.55rem;
+  block-size: 1.55rem;
+  color: var(--accent-bright);
 }
+
+.vital-item:nth-child(3) svg { color: #7EC8FF; }
+.vital-item:nth-child(4) svg { color: #FFC787; }
+.vital-item:nth-child(5) svg { color: #7AE4C1; }
+
+.vital-item dt {
+  display: contents;
+}
+
+.vital-item .label {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  align-self: start;
+  font-size: .88rem;
+  font-weight: 500;
+  color: var(--ink-2);
+  line-height: 1.4;
+}
+
+.vital-item dd {
+  font-size: clamp(1.25rem, 1.85vw, 1.45rem);
+  font-weight: 650;
+  letter-spacing: -.035em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  line-height: 1.15;
+}
+
+.vital-item small {
+  display: block;
+  color: var(--ink-3);
+  font-size: .82rem;
+  font-weight: 450;
+}
+
+.vital-item:last-child dd {
+  font: 600 1.12rem "JetBrains Mono", monospace;
+}
+
+.vital-item:last-child small {
+  display: block;
+}
+
+.vital-item a {
+  text-underline-offset: .18em;
+  text-decoration-color: var(--accent-bright);
+}
+
+.vital-item small a {
+  color: var(--accent-bright);
+  display: inline-block;
+  padding-block: .15rem;
+}
+
+@media (max-width: 86rem) {
+  .vital-item { padding-inline: .75rem; gap: .6rem .45rem; }
+  .vital-item:last-child dd { font-size: 1rem; }
+}
+
+@media (max-width: 78rem) {
+  .vitals-bar { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .vital-item:nth-child(6) { grid-column: span 2; }
+  .vital-item small { display: inline; }
+}
+
+@media (max-width: 46rem) {
+  .vitals-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
+  .vital-item { padding: .8rem; gap: .4rem .5rem; }
+  .vital-item:nth-child(6) { grid-column: auto; }
+  .vital-item small { display: block; }
+  .vital-item:last-child { grid-column: 1 / -1; grid-template-rows: auto; grid-template-columns: auto 1fr auto; }
+  .vital-item:last-child .label { grid-area: 1 / 2; align-self: center; }
+  .vital-item:last-child dd { grid-column: 3; }
+  .masthead-row { display: block; }
+  .brand-mark { float: left; margin: 0 .6rem 0 0; line-height: 0; }
+  .brand-mark svg { width: 1.8rem; height: 1.8rem; }
+  .masthead h1 { text-wrap: pretty; }
+  .masthead-sub { margin-block-start: .8rem; }
+}
+
+@media (max-width: 24rem) {
+  .vital-item { padding: .65rem; gap: .4rem; }
+  .vital-item dd { font-size: 1.18rem; }
+  .vital-item svg { inline-size: 1.25rem; block-size: 1.25rem; }
+}
+
 
 /* Sticky Navigation & Search Bar */
 .control-bar {
@@ -658,9 +761,9 @@ html[data-js] .no-js-only {
   border: none;
   color: var(--ink-3);
   font-family: "Inter", sans-serif;
-  font-size: 0.84rem;
+  font-size: .9rem;
   font-weight: 500;
-  padding: 0.82rem 0.68rem;
+  padding: .85rem .65rem;
   min-block-size: 44px;
   cursor: pointer;
   white-space: nowrap;
@@ -697,7 +800,7 @@ html[data-js] .no-js-only {
 
 .tab-count {
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.71rem;
+  font-size: .82rem;
   font-variant-numeric: tabular-nums;
   padding: 0.08rem 0.38rem;
   border-radius: 999px;
@@ -715,7 +818,7 @@ html[data-js] .no-js-only {
 /* Search Box */
 .search-wrap {
   position: relative;
-  flex: 0 0 236px;
+  flex: 0 0 15rem;
   display: flex;
   align-items: center;
 }
@@ -729,14 +832,14 @@ html[data-js] .no-js-only {
 
 .search-input {
   inline-size: 100%;
-  min-block-size: 36px;
+  min-block-size: 44px;
   padding: 0.38rem 2rem 0.38rem 2rem;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--ink);
   font-family: "Inter", sans-serif;
-  font-size: 0.83rem;
+  font-size: max(.9rem, 16px);
 }
 
 .search-input::placeholder {
@@ -824,7 +927,7 @@ main {
 h2 {
   font-family: "Newsreader", Georgia, serif;
   font-weight: 500;
-  font-size: clamp(1.4rem, 2.3vw, 1.78rem);
+  font-size: clamp(1.65rem, 2.7vw, 2.1rem);
   line-height: 1.2;
   letter-spacing: -0.02em;
   color: var(--ink);
@@ -834,7 +937,7 @@ h2 {
 h3 {
   font-family: "Newsreader", Georgia, serif;
   font-weight: 500;
-  font-size: 1.18rem;
+  font-size: 1.4rem;
   line-height: 1.28;
   letter-spacing: -0.014em;
   color: var(--ink);
@@ -845,7 +948,7 @@ h3 {
 .section-lead {
   color: var(--ink-2);
   max-width: 70ch;
-  font-size: 0.96rem;
+  font-size: 1rem;
   margin-block-end: 1.25rem;
   text-wrap: pretty;
 }
@@ -866,16 +969,34 @@ h3 {
 .diagram-scroll svg {
   display: block;
   inline-size: 100%;
-  min-inline-size: 660px;
+  min-inline-size: 70rem;
   block-size: auto;
+}
+
+.diagram-frame { container-type: inline-size; }
+.diagram-scroll.fit svg { min-inline-size: 0; }
+.diagram-controls { display: none; }
+
+@container (width < 70rem) {
+  .diagram-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    font-size: .88rem;
+    color: var(--ink-2);
+    margin-block-end: .5rem;
+  }
+
+  .diagram-controls button { flex-shrink: 0; }
 }
 
 .diagram-caption {
   margin-block-start: 0.7rem;
   padding-block-start: 0.6rem;
   border-block-start: 1px solid var(--border);
-  font-size: 0.83rem;
-  color: var(--ink-3);
+  font-size: .94rem;
+  color: var(--ink-2);
 }
 
 .diagram-caption strong {
@@ -886,7 +1007,7 @@ h3 {
 /* Editorial Split Layout (Asymmetric rail + reading column) */
 .split-band {
   display: grid;
-  grid-template-columns: minmax(210px, 260px) minmax(0, 1fr);
+  grid-template-columns: minmax(245px, 18rem) minmax(0, 1fr);
   gap: 1.5rem;
   align-items: start;
   margin-block: 1.25rem;
@@ -904,13 +1025,13 @@ h3 {
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 0.95rem 1.05rem;
-  font-size: 0.84rem;
+  font-size: .9rem;
   color: var(--ink-2);
 }
 
 .rail-note-title {
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.74rem;
+  font-size: .82rem;
   font-weight: 600;
   color: var(--accent-bright);
   margin-block-end: 0.4rem;
@@ -928,7 +1049,7 @@ h3 {
   background: transparent;
   border: none;
   padding: 0;
-  font-size: 0.78rem;
+  font-size: .88rem;
 }
 
 .prose p {
@@ -954,7 +1075,7 @@ h3 {
 
 .reading-ledger li {
   display: grid;
-  grid-template-columns: 2.2rem minmax(210px, 275px) minmax(0, 1fr);
+  grid-template-columns: 2.2rem minmax(245px, 18rem) minmax(0, 1fr);
   gap: 0.85rem;
   align-items: baseline;
   padding: 0.8rem 1.05rem;
@@ -975,12 +1096,12 @@ h3 {
 
 .step-path {
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.83rem;
+  font-size: .88rem;
   color: var(--accent-soft);
 }
 
 .step-why {
-  font-size: 0.9rem;
+  font-size: .97rem;
   color: var(--ink-2);
 }
 
@@ -1008,9 +1129,9 @@ h3 {
   color: var(--ink-2);
   border-radius: 999px;
   padding: 0.35rem 0.8rem;
-  min-block-size: 34px;
+  min-block-size: 44px;
   font-family: "Inter", sans-serif;
-  font-size: 0.8rem;
+  font-size: .9rem;
   font-weight: 500;
   cursor: pointer;
   display: inline-flex;
@@ -1105,7 +1226,7 @@ details.module-row:not([open])::details-content {
 
 .row-tag {
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.72rem;
+  font-size: .82rem;
   font-weight: 500;
   padding: 0.14rem 0.5rem;
   border-radius: 999px;
@@ -1118,22 +1239,25 @@ details.module-row:not([open])::details-content {
 .row-title {
   font-weight: 600;
   color: var(--ink);
-  font-size: 0.94rem;
+  font-size: 1rem;
   flex: 1 1 auto;
 }
 
 .row-where {
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.76rem;
+  font-size: .82rem;
   color: var(--ink-3);
   margin-inline-start: auto;
+  max-width: 40%;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 65rem) {
   details.module-row > summary {
     flex-wrap: wrap;
   }
+  .row-title { flex-basis: 60%; }
   .row-where {
+    max-width: none;
     flex-basis: 100%;
     margin-inline-start: 1.65rem;
   }
@@ -1144,7 +1268,7 @@ details.module-row:not([open])::details-content {
   border-block-start: 1px solid var(--border);
   padding-block-start: 0.85rem;
   color: var(--ink-2);
-  font-size: 0.9rem;
+  font-size: .97rem;
 }
 
 @media (max-width: 640px) {
@@ -1162,11 +1286,19 @@ details.module-row:not([open])::details-content {
   margin-inline-start: 1.15rem;
   display: flex;
   flex-direction: column;
-  gap: 0.42rem;
+  gap: .8rem;
+  max-width: 84ch;
 }
 
 .details-body li::marker {
   color: var(--accent-bright);
+}
+
+@media (max-width: 36rem) {
+  details.module-row > summary { display: grid; grid-template-columns: 1rem minmax(0, 1fr); }
+  .row-tag { justify-self: start; }
+  .row-title, .row-where { grid-column: 1 / -1; margin: 0; }
+  .details-body ul { margin-inline-start: 1rem; }
 }
 
 /* Responsive Data Tables with Container Queries per modern-web-guidance */
@@ -1183,8 +1315,8 @@ table.data-table {
   inline-size: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  font-size: 0.87rem;
-  line-height: 1.45;
+  font-size: .94rem;
+  line-height: 1.55;
 }
 
 table.data-table caption {
@@ -1205,7 +1337,7 @@ table.data-table thead {
 table.data-table thead th {
   text-align: left;
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.72rem;
+  font-size: .82rem;
   font-weight: 600;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -1218,7 +1350,7 @@ table.data-table thead th {
 
 table.data-table tbody th,
 table.data-table tbody td {
-  padding: 0.62rem 0.9rem;
+  padding: .85rem .9rem;
   border-block-end: 1px solid var(--border);
   vertical-align: top;
   text-align: left;
@@ -1237,7 +1369,7 @@ table.data-table tbody tr:hover td {
 table.data-table tbody th {
   font-family: "JetBrains Mono", monospace;
   font-weight: 600;
-  font-size: 0.82rem;
+  font-size: .88rem;
   color: var(--accent-soft);
   white-space: nowrap;
   background: var(--surface);
@@ -1252,7 +1384,7 @@ th.num, td.num {
 
 td.path-cell {
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.78rem;
+  font-size: .88rem;
   color: var(--ink-2);
 }
 
@@ -1296,8 +1428,10 @@ td.desc-cell {
   border-radius: 999px;
 }
 
-/* Stacked mobile table transformation when container < 620px */
-@container (width < 620px) {
+/* Keep filters authoritative even when table rows become blocks. */
+[data-filter-row][hidden] { display: none !important; }
+
+@container (width < 52rem) {
   table.data-table.stackable,
   table.data-table.stackable thead,
   table.data-table.stackable tbody,
@@ -1311,6 +1445,23 @@ td.desc-cell {
     display: none;
   }
 
+  /* Keep package sorting available when the other column headings collapse. */
+  html[data-js] #panel-atlas table.stackable thead,
+  #panel-atlas table.stackable thead tr {
+    display: flex;
+    flex-wrap: wrap;
+    background: var(--surface-2);
+  }
+
+  #panel-atlas table.stackable thead th { display: none; }
+  #panel-atlas table.stackable thead th:has(.sort-btn) {
+    display: block;
+    padding: 0;
+    border: none;
+  }
+
+  .sort-btn { min-height: 44px; padding: .4rem .6rem; }
+
   table.data-table.stackable tbody tr {
     padding: 0.75rem 0.9rem;
     border-block-end: 1px solid var(--border);
@@ -1319,7 +1470,8 @@ td.desc-cell {
   table.data-table.stackable tbody th {
     padding: 0 0 0.35rem 0;
     border: none;
-    font-size: 0.9rem;
+    font-size: 1rem;
+    white-space: normal;
     background: transparent;
   }
 
@@ -1331,9 +1483,11 @@ td.desc-cell {
   }
 
   table.data-table.stackable tbody td[data-label]::before {
-    content: attr(data-label) ": ";
+    content: attr(data-label);
+    display: block;
+    margin-bottom: .125rem;
     font-family: "JetBrains Mono", monospace;
-    font-size: 0.73rem;
+    font-size: .82rem;
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--ink-3);
@@ -1362,18 +1516,20 @@ td.desc-cell {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem;
   padding: 0.5rem 0.9rem;
   background: var(--surface);
   border-block-end: 1px solid var(--border);
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.75rem;
+  font-size: .82rem;
   color: var(--ink-3);
 }
 
 .code-panel pre {
   padding: 0.95rem 1.1rem;
   overflow-x: auto;
-  font-size: 0.82rem;
+  font-size: .88rem;
   line-height: 1.55;
   color: var(--ink);
 }
@@ -1386,7 +1542,7 @@ td.desc-cell {
   display: inline-flex;
   align-items: center;
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.72rem;
+  font-size: .82rem;
   padding: 0.1rem 0.48rem;
   border-radius: 999px;
   border: 1px solid var(--border-strong);
@@ -1430,7 +1586,7 @@ footer.colophon {
   border-block-start: 1px solid var(--border);
   padding-block: 1.4rem 2.4rem;
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.77rem;
+  font-size: .82rem;
   color: var(--ink-3);
   display: flex;
   flex-wrap: wrap;
@@ -1440,10 +1596,16 @@ footer.colophon {
 """
 
 
-def build_package_rows() -> str:
-    max_loc = PACKAGES[0][2]
+def build_package_rows(snapshot: Snapshot) -> str:
+    notes = {name: (entry, desc) for name, entry, desc in PACKAGES}
+    ordered = sorted(snapshot.packages.items(), key=lambda item: -item[1].lines)
+    max_loc = ordered[0][1].lines or 1
     rows = []
-    for pkg, files, loc, entry, desc in PACKAGES:
+    for name, counts in ordered:
+        pkg = escape(name)
+        files, loc = counts.files, counts.lines
+        entry, desc = notes.get(name, ("", "Description pending review"))
+        desc = desc.format(tools=snapshot.tools, commands=len(snapshot.commands))
         pct = max(3, round(100 * loc / max_loc))
         rows.append(
             f'<tr data-filter-row data-pkg="{pkg}" data-files="{files}" data-loc="{loc}">'
@@ -1458,9 +1620,17 @@ def build_package_rows() -> str:
     return "\n".join(rows)
 
 
-def build_cli_rows() -> str:
+def build_cli_rows(snapshot: Snapshot) -> tuple[str, str]:
+    notes = {cmd: (group, flags, desc) for group, cmd, flags, desc in CLI_COMMANDS}
     rows = []
-    for group, cmd, flags, desc in CLI_COMMANDS:
+    groups: Counter[str] = Counter()
+    ordered = [cmd for cmd in notes if cmd in snapshot.commands]
+    ordered.extend(cmd for cmd in snapshot.commands if cmd not in notes)
+    for cmd in ordered:
+        group, flags, desc = notes.get(cmd, ("Other", "", "Description pending review"))
+        groups[group] += 1
+        group = escape(group)
+        cmd = escape(cmd)
         rows.append(
             f'<tr data-filter-row data-cli-group="{group}">'
             f'<th>{cmd}</th>'
@@ -1469,12 +1639,21 @@ def build_cli_rows() -> str:
             f'<td class="desc-cell" data-label="Behavior">{desc}</td>'
             f'</tr>'
         )
-    return "\n".join(rows)
+    buttons = [
+        f'<button type="button" class="ghost-btn" data-cli-filter="{escape(group)}" '
+        f'aria-pressed="false">{escape(group)} ({count})</button>'
+        for group, count in groups.items()
+    ]
+    return "\n".join(rows), "\n          ".join(buttons)
 
 
-def build_tool_rows() -> str:
+def build_tool_rows(snapshot: Snapshot) -> str:
+    notes = {cat.rstrip("/"): (gated, desc) for cat, gated, desc in TOOL_CATEGORIES}
     rows = []
-    for cat, mods, tools, gated, desc in TOOL_CATEGORIES:
+    for name, counts in sorted(snapshot.categories.items(), key=lambda item: -item[1].tools):
+        cat = escape(name) + "/"
+        mods, tools = counts.modules, counts.tools
+        gated, desc = notes.get(name, ("?", "Description pending review"))
         rows.append(
             f'<tr data-filter-row data-tool-cat="{cat.rstrip("/")}">'
             f'<th>{cat}</th>'
@@ -1693,6 +1872,13 @@ JS = """
         return sortState.dir === "asc" ? cmp : -cmp;
       });
       atlasBody.append(...rows);
+      for (const other of document.querySelectorAll("[data-sort-atlas]")) {
+        const selected = other === btn;
+        const direction = sortState.dir === "asc" ? "ascending" : "descending";
+        other.closest("th").setAttribute("aria-sort", selected ? direction : "none");
+        const arrow = sortState.dir === "asc" ? "↑" : "↓";
+        other.querySelector("span").textContent = selected ? arrow : "↕";
+      }
     });
   }
 
@@ -1711,17 +1897,70 @@ JS = """
     });
   }
 
+  // Keep diagram labels legible on narrow screens, with an optional full view.
+  for (const diagram of document.querySelectorAll(".diagram-scroll")) {
+    diagram.tabIndex = 0;
+    const controls = document.createElement("div");
+    controls.className = "diagram-controls";
+    const hint = document.createElement("span");
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "ghost-btn";
+    function setFit(fit) {
+      diagram.classList.toggle("fit", fit);
+      hint.textContent = fit ? "Full diagram" : "Scroll sideways to explore";
+      toggle.textContent = fit ? "Enlarge" : "Fit to width";
+    }
+    setFit(false);
+    toggle.onclick = () => setFit(!diagram.classList.contains("fit"));
+    controls.append(hint, toggle);
+    diagram.before(controls);
+  }
+
   // Initialize tabs after all state and listeners are ready
   selectTab(document.getElementById("tab-overview"), { initial: true });
 })();
 """
 
 
-def build_html() -> str:
+def commit_link(ref: str, label: str) -> str:
+    return f'<a href="{COMMIT_URL}{ref}" target="_blank" rel="noopener noreferrer">{label}</a>'
+
+
+def build_vitals(snapshot: Snapshot) -> str:
+    latest = commit_link("main", "Latest on main")
+    metrics = [
+        ("python", f"{snapshot.source.files:,}", "Python modules"),
+        ("code", f"{snapshot.source.lines:,}", "Lines of code"),
+        ("package", str(len(snapshot.packages)), "Packages"),
+        ("tools", str(snapshot.tools), "Tools"),
+        ("terminal", str(len(snapshot.commands)), "CLI commands"),
+        ("pytest", f"{snapshot.tests.files:,}", f"Test files <small>{snapshot.tests.lines:,} lines</small>"),
+        ("git", commit_link(snapshot.commit, snapshot.commit[:7]), f"Main snapshot <small>{latest}</small>"),
+    ]
+    return "\n".join(
+        f"""        <div class="vital-item">
+          <dt>
+            <svg aria-hidden="true"><use href="#metric-{icon}"/></svg>
+            <span class="label">{label}</span>
+          </dt>
+          <dd>{value}</dd>
+        </div>"""
+        for icon, value, label in metrics
+    )
+
+
+def build_html(snapshot: Snapshot) -> str:
     fonts_css = extract_embedded_fonts()
-    pkg_rows = build_package_rows()
-    cli_rows = build_cli_rows()
-    tool_rows = build_tool_rows()
+    icons = (HERE / "guide-icons.svg").read_text(encoding="utf-8").strip()
+    pkg_rows = build_package_rows(snapshot)
+    cli_rows, cli_filters = build_cli_rows(snapshot)
+    tool_rows = build_tool_rows(snapshot)
+    commands = len(snapshot.commands)
+    packages = len(snapshot.packages)
+    builtin = snapshot.tools - snapshot.hunt
+    topology = SVG_TOPOLOGY.format(commands=commands, builtin=builtin)
+    sourcehunt = snapshot.packages["sourcehunt"]
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -1729,6 +1968,7 @@ def build_html() -> str:
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="dark" />
+<meta name="clearwing-snapshot" content="{snapshot.commit}" />
 <title>Clearwing Architecture &amp; Onboarding Guide</title>
 <style>
 {fonts_css}
@@ -1736,6 +1976,7 @@ def build_html() -> str:
 </style>
 </head>
 <body>
+{icons}
   <header class="masthead">
     <div class="shell">
       <div class="masthead-row">
@@ -1743,21 +1984,15 @@ def build_html() -> str:
         <div>
           <h1>Clearwing Architecture &amp; Onboarding Guide</h1>
           <p class="masthead-sub">
-            Interactive reference to Clearwing&rsquo;s dual-engine security platform: a live 134-tool ReAct
+            Interactive reference to Clearwing&rsquo;s dual-engine security platform: a live {builtin}-tool ReAct
             pentest agent paired with legacy and proof-carrying SourceHunt engines over one Rust
             <code>genai-pyo3</code> runtime, sandbox isolation boundary, and 10-rung evidence model.
           </p>
         </div>
       </div>
-      <div class="vitals-bar" aria-label="Verified repository vitals">
-        <span class="vital-item"><strong>363</strong> Python modules</span>
-        <span class="vital-item"><strong>106,984</strong> lines</span>
-        <span class="vital-item"><strong>22</strong> packages</span>
-        <span class="vital-item"><strong>161</strong> tools</span>
-        <span class="vital-item"><strong>25</strong> CLI commands</span>
-        <span class="vital-item"><strong>220</strong> test suites (75,593 lines)</span>
-        <span class="vital-item">commit <strong>1197e63</strong></span>
-      </div>
+      <dl class="vitals-bar" aria-label="Verified repository vitals">
+{build_vitals(snapshot)}
+      </dl>
     </div>
   </header>
 
@@ -1767,10 +2002,10 @@ def build_html() -> str:
         <button type="button" role="tab" id="tab-overview" aria-selected="true" focusgroupstart>Overview</button>
         <button type="button" role="tab" id="tab-boot" aria-selected="false" tabindex="-1">Boot &amp; UI <span class="tab-count">4</span></button>
         <button type="button" role="tab" id="tab-agent" aria-selected="false" tabindex="-1">Agent &amp; LLM <span class="tab-count">15</span></button>
-        <button type="button" role="tab" id="tab-tools" aria-selected="false" tabindex="-1">Tools <span class="tab-count">161</span></button>
+        <button type="button" role="tab" id="tab-tools" aria-selected="false" tabindex="-1">Tools <span class="tab-count">{snapshot.tools}</span></button>
         <button type="button" role="tab" id="tab-hunt" aria-selected="false" tabindex="-1">SourceHunt &amp; Proof</button>
-        <button type="button" role="tab" id="tab-atlas" aria-selected="false" tabindex="-1">Packages <span class="tab-count">22</span></button>
-        <button type="button" role="tab" id="tab-cli" aria-selected="false" tabindex="-1">CLI &amp; Runbook <span class="tab-count">25</span></button>
+        <button type="button" role="tab" id="tab-atlas" aria-selected="false" tabindex="-1">Packages <span class="tab-count">{packages}</span></button>
+        <button type="button" role="tab" id="tab-cli" aria-selected="false" tabindex="-1">CLI &amp; Runbook <span class="tab-count">{commands}</span></button>
         <button type="button" role="tab" id="tab-all" aria-selected="false" tabindex="-1">All</button>
       </div>
 
@@ -1778,10 +2013,10 @@ def build_html() -> str:
         <a class="anchor-pill" href="#panel-overview">Overview</a>
         <a class="anchor-pill" href="#panel-boot">Boot &amp; UI</a>
         <a class="anchor-pill" href="#panel-agent">Agent &amp; LLM</a>
-        <a class="anchor-pill" href="#panel-tools">161 Tools</a>
+        <a class="anchor-pill" href="#panel-tools">{snapshot.tools} Tools</a>
         <a class="anchor-pill" href="#panel-hunt">SourceHunt &amp; Proof</a>
-        <a class="anchor-pill" href="#panel-atlas">22 Packages</a>
-        <a class="anchor-pill" href="#panel-cli">25 CLI &amp; Runbook</a>
+        <a class="anchor-pill" href="#panel-atlas">{packages} Packages</a>
+        <a class="anchor-pill" href="#panel-cli">{commands} CLI &amp; Runbook</a>
       </nav>
 
       <div class="search-wrap js-only">
@@ -1817,13 +2052,14 @@ def build_html() -> str:
         </p>
 
         <figure class="diagram-frame">
-          <div class="diagram-scroll">{SVG_TOPOLOGY}</div>
+          <div class="diagram-scroll">{topology}</div>
           <figcaption class="diagram-caption">
             <strong>System Topology.</strong> The CLI reaches all four engines. The TUI and Web UI drive the
             ReAct agent (the Web UI also serves read-only ASM and proof views and the disclosure queue); the MCP server
             calls that agent&rsquo;s registry tools directly, with no agent loop. All share one LLM, sandbox, safety, and
-            <code>Finding</code> substrate. <code>sourcehunt/</code> (42%),
-            <code>agent/</code> (18%), and <code>ui/</code> (10%) account for 70% of the repository.
+            <code>Finding</code> substrate. <code>sourcehunt/</code> ({snapshot.share("sourcehunt")}%),
+            <code>agent/</code> ({snapshot.share("agent")}%), and <code>ui/</code> ({snapshot.share("ui")}%)
+            account for {snapshot.share("sourcehunt", "agent", "ui")}% of the Python source lines.
           </figcaption>
         </figure>
 
@@ -1832,7 +2068,7 @@ def build_html() -> str:
           <li data-filter-row>
             <span class="step-idx">01</span>
             <span class="step-path">clearwing/ui/cli.py</span>
-            <span class="step-why">Lazy <code>Config</code> and <code>CoreEngine</code> boot, <code>ALL_COMMANDS</code> registration across 25 subcommands; <code>--machine-fd</code> IPC is in <code>ui/machine.py</code>.</span>
+            <span class="step-why">Lazy <code>Config</code> and <code>CoreEngine</code> boot, <code>ALL_COMMANDS</code> registration across {commands} subcommands; <code>--machine-fd</code> IPC is in <code>ui/machine.py</code>.</span>
           </li>
           <li data-filter-row>
             <span class="step-idx">02</span>
@@ -1883,7 +2119,7 @@ def build_html() -> str:
             <div class="details-body">
               <p><code>pyproject.toml</code> wires <code>clearwing = "clearwing:main"</code> (running root <code>clearwing.py</code> directly skips OTel bootstrap). <code>CLI</code> keeps <code>Config</code> and <code>CoreEngine</code> lazy so <code>doctor</code>, <code>models</code>, and <code>config</code> run instantaneously.</p>
               <ul>
-                <li><strong>25 Command Modules (<code>ui/commands/</code>):</strong> Registered in <code>ALL_COMMANDS</code> plus the aliases <code>init</code> (&rarr; <code>setup</code>) and <code>preload-images</code> (&rarr; <code>prestage</code>).</li>
+                <li><strong>{commands} Command Modules (<code>ui/commands/</code>):</strong> Registered in <code>ALL_COMMANDS</code> plus the aliases <code>init</code> (&rarr; <code>setup</code>) and <code>preload-images</code> (&rarr; <code>prestage</code>).</li>
                 <li><strong>Machine Mode (<code>ui/machine.py</code>):</strong> Hidden <code>--machine-fd &lt;int&gt;</code> on <code>sourcehunt</code>, <code>operate</code>, <code>tool catalog</code>, and <code>tool call</code> emits v1 newline-delimited JSON envelopes over an inherited file descriptor while keeping human stdout/stderr clean.</li>
                 <li><strong>Capability Probing (<code>capabilities.py</code>):</strong> Import-time detection of 6 optional subsystems (<code>guardrails</code>, <code>memory</code>, <code>telemetry</code>, <code>events</code>, <code>audit</code>, <code>knowledge</code>).</li>
               </ul>
@@ -2009,21 +2245,23 @@ def build_html() -> str:
       </div>
     </section>
 
-    <!-- PANEL 4: 161 TOOLS -->
+    <!-- PANEL 4: TOOLS -->
     <section id="panel-tools" role="tabpanel" aria-labelledby="tab-tools">
       <div class="panel-inner">
         <div class="section-head">
-          <h2>The 161-Tool Arsenal &amp; Domain Backends</h2>
+          <h2>The {snapshot.tools}-Tool Arsenal &amp; Domain Backends</h2>
         </div>
         <p class="section-lead">
-          <code>clearwing/agent/tools/__init__.py</code> lazily registers <strong>134 built-in tools</strong>
-          across seven categories (35 gated by human approval). The eighth directory, <code>hunt/</code>,
-          constructs <strong>27 sandboxed tools</strong> (24 unique names) exclusively for SourceHunt workers.
+          The source declares <strong>{builtin} built-in tools</strong>
+          across {len(snapshot.categories) - 1} categories. The separate directory, <code>hunt/</code>,
+          declares <strong>{snapshot.hunt} sandboxed tools</strong> exclusively for SourceHunt workers.
+          Counts include repeated declarations. Approval counts and descriptions reflect the manual review at
+          <code>1197e63</code>.
         </p>
 
         <div tabindex="0" role="region" aria-labelledby="tools-caption" class="table-wrapper">
           <table class="data-table stackable">
-            <caption id="tools-caption">All eight Clearwing tool categories and module counts</caption>
+            <caption id="tools-caption">All Clearwing tool categories and module counts</caption>
             <thead>
               <tr>
                 <th>Category</th>
@@ -2071,7 +2309,7 @@ def build_html() -> str:
           </button>
         </div>
         <p class="section-lead">
-          Accounting for 42% of the codebase (44,980 lines across 95 modules), <code>clearwing/sourcehunt/</code>
+          Accounting for {snapshot.share("sourcehunt")}% of the codebase ({sourcehunt.lines:,} lines across {sourcehunt.files} modules), <code>clearwing/sourcehunt/</code>
           runs two distinct offline discovery engines inside network-disabled sanitizer sandboxes, feeding a
           host-gated remediation workflow and Yen&rsquo;s shortest-path attack-graph reasoner.
         </p>
@@ -2159,26 +2397,25 @@ def build_html() -> str:
       </div>
     </section>
 
-    <!-- PANEL 6: 22-PACKAGE ATLAS -->
+    <!-- PANEL 6: PACKAGE ATLAS -->
     <section id="panel-atlas" role="tabpanel" aria-labelledby="tab-atlas">
       <div class="panel-inner">
         <div class="section-head">
-          <h2>Complete 22-Package Atlas</h2>
+          <h2>Complete {packages}-Package Atlas</h2>
         </div>
         <p class="section-lead">
-          Every package under <code>clearwing/</code> measured at commit <code>1197e63</code> (plus root
-          <code>__init__.py</code> and <code>capabilities.py</code>, totaling <strong>363 files</strong> and
-          <strong>106,984 lines</strong>). Click column headers to sort by package name, file count, or lines.
+          Every package under <code>clearwing/</code> measured at commit <code>{commit_link(snapshot.commit, snapshot.commit[:7])}</code> (including root modules, totaling <strong>{snapshot.source.files:,} files</strong> and
+          <strong>{snapshot.source.lines:,} lines</strong>). Click column headers to sort by package name, file count, or lines.
         </p>
 
         <div tabindex="0" role="region" aria-labelledby="atlas-caption" class="table-wrapper">
           <table class="data-table stackable">
-            <caption id="atlas-caption">All 22 packages under clearwing/ ranked by physical line count</caption>
+            <caption id="atlas-caption">All {packages} packages under clearwing/ ranked by physical line count</caption>
             <thead>
               <tr>
-                <th><button type="button" class="sort-btn js-only" data-sort-atlas="pkg">Package &#8597;</button><span class="no-js-only">Package</span></th>
-                <th class="num"><button type="button" class="sort-btn js-only" data-sort-atlas="files">Files &#8597;</button><span class="no-js-only">Files</span></th>
-                <th class="num"><button type="button" class="sort-btn js-only" data-sort-atlas="loc">Lines &#8597;</button><span class="no-js-only">Lines</span></th>
+                <th><button type="button" class="sort-btn js-only" data-sort-atlas="pkg">Package <span aria-hidden="true">↕</span></button><span class="no-js-only">Package</span></th>
+                <th class="num"><button type="button" class="sort-btn js-only" data-sort-atlas="files">Files <span aria-hidden="true">↕</span></button><span class="no-js-only">Files</span></th>
+                <th class="num" aria-sort="descending"><button type="button" class="sort-btn js-only" data-sort-atlas="loc">Lines <span aria-hidden="true">↓</span></button><span class="no-js-only">Lines</span></th>
                 <th>Scale</th>
                 <th>Start here</th>
                 <th>Responsibility</th>
@@ -2192,11 +2429,11 @@ def build_html() -> str:
       </div>
     </section>
 
-    <!-- PANEL 7: 25 CLI COMMANDS & DAY-ONE RUNBOOK -->
+    <!-- PANEL 7: CLI COMMANDS & DAY-ONE RUNBOOK -->
     <section id="panel-cli" role="tabpanel" aria-labelledby="tab-cli">
       <div class="panel-inner">
         <div class="section-head">
-          <h2>All 25 CLI Subcommands &amp; Day-One Runbook</h2>
+          <h2>All {commands} CLI Subcommands &amp; Day-One Runbook</h2>
         </div>
         <p class="section-lead">
           Filter subcommands by operational workflow, grab the five-minute verification commands, and review the
@@ -2204,16 +2441,13 @@ def build_html() -> str:
         </p>
 
         <div class="filter-strip js-only" role="group" aria-label="Filter CLI commands by workflow">
-          <button type="button" class="ghost-btn" data-cli-filter="all" aria-pressed="true">All 25</button>
-          <button type="button" class="ghost-btn" data-cli-filter="Setup & Config" aria-pressed="false">Setup &amp; Config (5)</button>
-          <button type="button" class="ghost-btn" data-cli-filter="Pentest & ASM" aria-pressed="false">Pentest &amp; ASM (5)</button>
-          <button type="button" class="ghost-btn" data-cli-filter="SourceHunt & Fixes" aria-pressed="false">SourceHunt &amp; Fixes (4)</button>
-          <button type="button" class="ghost-btn" data-cli-filter="CI, Eval & Views" aria-pressed="false">CI, Eval &amp; Views (11)</button>
+          <button type="button" class="ghost-btn" data-cli-filter="all" aria-pressed="true">All {commands}</button>
+          {cli_filters}
         </div>
 
         <div tabindex="0" role="region" aria-labelledby="cli-caption" class="table-wrapper">
           <table class="data-table stackable">
-            <caption id="cli-caption">All 25 Clearwing CLI subcommands grouped by operational workflow</caption>
+            <caption id="cli-caption">All {commands} Clearwing CLI subcommands grouped by operational workflow</caption>
             <thead>
               <tr>
                 <th>Command</th>
@@ -2232,7 +2466,7 @@ def build_html() -> str:
         <div class="code-panel">
           <div class="code-bar">
             <span>shell · uv + quality gates + Proof Explorer</span>
-            <button type="button" class="ghost-btn js-only" data-copy-target="quickstart-pre" style="min-block-size:28px;padding:0.15rem 0.65rem;font-size:0.74rem">
+            <button type="button" class="ghost-btn js-only" data-copy-target="quickstart-pre">
               <span class="copy-label">Copy commands</span>
             </button>
           </div>
@@ -2268,7 +2502,7 @@ def build_html() -> str:
               <tr data-filter-row>
                 <th>Legacy docs drift</th>
                 <td data-label="Status"><span class="badge badge-warn">Drift</span></td>
-                <td class="desc-cell" data-label="Details">The code registers 134 built-in + 27 hunt tools (161); check any other tool count you read against <code>get_all_tools()</code>. <code>mkdocs.yml</code> still says &ldquo;built on LangGraph&rdquo;, and <code>docs/index.md</code> links to <code>1password_ctf.md</code>, which lives at the repository root under <code>projects/1password/</code>.</td>
+                <td class="desc-cell" data-label="Details">The code registers {builtin} built-in + {snapshot.hunt} hunt tools ({snapshot.tools}); check any other tool count you read against <code>get_all_tools()</code>. <code>mkdocs.yml</code> still says &ldquo;built on LangGraph&rdquo;, and <code>docs/index.md</code> links to <code>1password_ctf.md</code>, which lives at the repository root under <code>projects/1password/</code>.</td>
               </tr>
               <tr data-filter-row>
                 <th>Specialist callers</th>
@@ -2298,7 +2532,7 @@ def build_html() -> str:
   </main>
 
   <footer class="shell colophon">
-    <span>Clearwing v1.0.0 · Code verified against commit 1197e63 · December 27, 2026</span>
+    <span>Repository counts at commit {commit_link(snapshot.commit, snapshot.commit[:7])} · {snapshot.date}</span>
     <span>Companion docs: clearwing-onboarding-guide.pdf · clearwing-codebase-guide.md</span>
   </footer>
 
@@ -2311,9 +2545,14 @@ def build_html() -> str:
 
 
 def main() -> None:
-    html = build_html()
-    OUT_HTML.write_text(html, encoding="utf-8", newline="\n")
-    print(f"Wrote sleek HTML: {OUT_HTML} ({OUT_HTML.stat().st_size:,} bytes)")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ref", default="origin/main", help="Local Git revision to measure")
+    parser.add_argument("--output", type=pathlib.Path, default=OUT_HTML)
+    args = parser.parse_args()
+    snapshot = measure(REPO_ROOT, args.ref)
+    html = build_html(snapshot)
+    args.output.write_text(html, encoding="utf-8", newline="\n")
+    print(f"Wrote {args.output} at {snapshot.commit}")
 
 
 if __name__ == "__main__":

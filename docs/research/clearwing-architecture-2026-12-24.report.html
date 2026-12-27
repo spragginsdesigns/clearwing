@@ -4,6 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="dark" />
+<meta name="clearwing-snapshot" content="91fb8a6c925225e81ee241b2223eaa7ec3568b19" />
 <title>Clearwing Architecture &amp; Onboarding Guide</title>
 <style>
 @font-face {
@@ -72,18 +73,18 @@
   --bg: #07060C;
   --bg-elev: #0D0B16;
   --surface: #120F1E;
-  --surface-2: #19142A;
+  --surface-2: #1B162C;
   --surface-hover: #201A36;
-  --border: #27203F;
-  --border-strong: #3C3060;
+  --border: #322A46;
+  --border-strong: #48395F;
   --accent: #A855F7;
   --accent-bright: #C084FC;
   --accent-soft: #E9D5FF;
   --accent-tint: rgba(168, 85, 247, 0.12);
   --accent-tint-strong: rgba(168, 85, 247, 0.2);
   --ink: #F5F3FF;
-  --ink-2: #CBC2E6;
-  --ink-3: #9E92C2;
+  --ink-2: #D8D3EC;
+  --ink-3: #B7AFCF;
   --ok: #4ADE80;
   --warn: #FBBF24;
   --danger: #FB7185;
@@ -117,7 +118,9 @@ html {
   background: var(--bg);
   color: var(--ink);
   font-family: "Inter", system-ui, -apple-system, sans-serif;
-  font-size: 15px;
+  font-size: 112.5%;
+  scroll-padding-top: 5rem;
+  overflow-wrap: anywhere;
   line-height: 1.6;
   scroll-behavior: smooth;
   -webkit-text-size-adjust: 100%;
@@ -135,7 +138,13 @@ body {
     radial-gradient(70% 340px at 50% 0%, rgba(147, 51, 234, 0.13), transparent 75%),
     var(--bg);
   color: var(--ink);
-  overflow-x: clip;
+}
+
+@media (max-width: 51.25rem) {
+  html {
+    font-size: 106.25%;
+    scroll-padding-top: 7.5rem;
+  }
 }
 
 ::selection {
@@ -165,7 +174,7 @@ code, pre, .mono {
 }
 
 code {
-  font-size: 0.84em;
+  font-size: max(.85rem, .88em);
   color: var(--accent-soft);
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -191,14 +200,14 @@ html[data-js] .no-js-only {
 }
 
 .shell {
-  max-width: 1200px;
+  max-width: 1460px;
   margin-inline: auto;
   padding-inline: clamp(1rem, 2.6vw, 2rem);
 }
 
 /* Masthead */
 .masthead {
-  padding-block: clamp(1.75rem, 4vw, 2.75rem) 1.35rem;
+  padding-block: clamp(1.5rem, 3vw, 2.6rem) 1.4rem;
   border-block-end: 1px solid var(--border);
 }
 
@@ -216,7 +225,7 @@ html[data-js] .no-js-only {
 .masthead h1 {
   font-family: "Newsreader", Georgia, serif;
   font-weight: 500;
-  font-size: clamp(1.85rem, 3.6vw, 2.65rem);
+  font-size: clamp(1.9rem, 3.65vw, 2.9rem);
   line-height: 1.1;
   letter-spacing: -0.026em;
   color: var(--ink);
@@ -225,39 +234,124 @@ html[data-js] .no-js-only {
 
 .masthead-sub {
   margin-block-start: 0.55rem;
-  font-size: clamp(0.96rem, 1.35vw, 1.06rem);
+  font-size: 1.05rem;
   line-height: 1.55;
   color: var(--ink-2);
-  max-width: 68ch;
+  max-width: 85ch;
   text-wrap: pretty;
 }
 
 .vitals-bar {
-  margin-block-start: 1.15rem;
-  padding-block-start: 0.9rem;
-  border-block-start: 1px solid var(--border);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem 1.1rem;
-  align-items: baseline;
-  font-family: "JetBrains Mono", monospace;
-  font-size: 0.78rem;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-3);
+  display: grid;
+  grid-template-columns: 1.05fr 1.2fr .85fr .8fr 1fr .95fr 1.15fr;
+  gap: .7rem;
+  margin-block-start: 1.55rem;
 }
 
 .vital-item {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.35rem;
-  color: var(--ink-2);
-  white-space: nowrap;
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto 1fr;
+  align-items: center;
+  gap: .65rem .55rem;
+  padding: 1rem .9rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: .8rem;
 }
 
-.vital-item strong {
-  color: var(--accent-soft);
-  font-weight: 600;
+.vital-item svg {
+  inline-size: 1.55rem;
+  block-size: 1.55rem;
+  color: var(--accent-bright);
 }
+
+.vital-item:nth-child(3) svg { color: #7EC8FF; }
+.vital-item:nth-child(4) svg { color: #FFC787; }
+.vital-item:nth-child(5) svg { color: #7AE4C1; }
+
+.vital-item dt {
+  display: contents;
+}
+
+.vital-item .label {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  align-self: start;
+  font-size: .88rem;
+  font-weight: 500;
+  color: var(--ink-2);
+  line-height: 1.4;
+}
+
+.vital-item dd {
+  font-size: clamp(1.25rem, 1.85vw, 1.45rem);
+  font-weight: 650;
+  letter-spacing: -.035em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  line-height: 1.15;
+}
+
+.vital-item small {
+  display: block;
+  color: var(--ink-3);
+  font-size: .82rem;
+  font-weight: 450;
+}
+
+.vital-item:last-child dd {
+  font: 600 1.12rem "JetBrains Mono", monospace;
+}
+
+.vital-item:last-child small {
+  display: block;
+}
+
+.vital-item a {
+  text-underline-offset: .18em;
+  text-decoration-color: var(--accent-bright);
+}
+
+.vital-item small a {
+  color: var(--accent-bright);
+  display: inline-block;
+  padding-block: .15rem;
+}
+
+@media (max-width: 86rem) {
+  .vital-item { padding-inline: .75rem; gap: .6rem .45rem; }
+  .vital-item:last-child dd { font-size: 1rem; }
+}
+
+@media (max-width: 78rem) {
+  .vitals-bar { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .vital-item:nth-child(6) { grid-column: span 2; }
+  .vital-item small { display: inline; }
+}
+
+@media (max-width: 46rem) {
+  .vitals-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
+  .vital-item { padding: .8rem; gap: .4rem .5rem; }
+  .vital-item:nth-child(6) { grid-column: auto; }
+  .vital-item small { display: block; }
+  .vital-item:last-child { grid-column: 1 / -1; grid-template-rows: auto; grid-template-columns: auto 1fr auto; }
+  .vital-item:last-child .label { grid-area: 1 / 2; align-self: center; }
+  .vital-item:last-child dd { grid-column: 3; }
+  .masthead-row { display: block; }
+  .brand-mark { float: left; margin: 0 .6rem 0 0; line-height: 0; }
+  .brand-mark svg { width: 1.8rem; height: 1.8rem; }
+  .masthead h1 { text-wrap: pretty; }
+  .masthead-sub { margin-block-start: .8rem; }
+}
+
+@media (max-width: 24rem) {
+  .vital-item { padding: .65rem; gap: .4rem; }
+  .vital-item dd { font-size: 1.18rem; }
+  .vital-item svg { inline-size: 1.25rem; block-size: 1.25rem; }
+}
+
 
 /* Sticky Navigation & Search Bar */
 .control-bar {
@@ -326,9 +420,9 @@ html[data-js] .no-js-only {
   border: none;
   color: var(--ink-3);
   font-family: "Inter", sans-serif;
-  font-size: 0.84rem;
+  font-size: .9rem;
   font-weight: 500;
-  padding: 0.82rem 0.68rem;
+  padding: .85rem .65rem;
   min-block-size: 44px;
   cursor: pointer;
   white-space: nowrap;
@@ -365,7 +459,7 @@ html[data-js] .no-js-only {
 
 .tab-count {
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.71rem;
+  font-size: .82rem;
   font-variant-numeric: tabular-nums;
   padding: 0.08rem 0.38rem;
   border-radius: 999px;
@@ -383,7 +477,7 @@ html[data-js] .no-js-only {
 /* Search Box */
 .search-wrap {
   position: relative;
-  flex: 0 0 236px;
+  flex: 0 0 15rem;
   display: flex;
   align-items: center;
 }
@@ -397,14 +491,14 @@ html[data-js] .no-js-only {
 
 .search-input {
   inline-size: 100%;
-  min-block-size: 36px;
+  min-block-size: 44px;
   padding: 0.38rem 2rem 0.38rem 2rem;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--ink);
   font-family: "Inter", sans-serif;
-  font-size: 0.83rem;
+  font-size: max(.9rem, 16px);
 }
 
 .search-input::placeholder {
@@ -492,7 +586,7 @@ main {
 h2 {
   font-family: "Newsreader", Georgia, serif;
   font-weight: 500;
-  font-size: clamp(1.4rem, 2.3vw, 1.78rem);
+  font-size: clamp(1.65rem, 2.7vw, 2.1rem);
   line-height: 1.2;
   letter-spacing: -0.02em;
   color: var(--ink);
@@ -502,7 +596,7 @@ h2 {
 h3 {
   font-family: "Newsreader", Georgia, serif;
   font-weight: 500;
-  font-size: 1.18rem;
+  font-size: 1.4rem;
   line-height: 1.28;
   letter-spacing: -0.014em;
   color: var(--ink);
@@ -513,7 +607,7 @@ h3 {
 .section-lead {
   color: var(--ink-2);
   max-width: 70ch;
-  font-size: 0.96rem;
+  font-size: 1rem;
   margin-block-end: 1.25rem;
   text-wrap: pretty;
 }
@@ -534,16 +628,34 @@ h3 {
 .diagram-scroll svg {
   display: block;
   inline-size: 100%;
-  min-inline-size: 660px;
+  min-inline-size: 70rem;
   block-size: auto;
+}
+
+.diagram-frame { container-type: inline-size; }
+.diagram-scroll.fit svg { min-inline-size: 0; }
+.diagram-controls { display: none; }
+
+@container (width < 70rem) {
+  .diagram-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    font-size: .88rem;
+    color: var(--ink-2);
+    margin-block-end: .5rem;
+  }
+
+  .diagram-controls button { flex-shrink: 0; }
 }
 
 .diagram-caption {
   margin-block-start: 0.7rem;
   padding-block-start: 0.6rem;
   border-block-start: 1px solid var(--border);
-  font-size: 0.83rem;
-  color: var(--ink-3);
+  font-size: .94rem;
+  color: var(--ink-2);
 }
 
 .diagram-caption strong {
@@ -554,7 +666,7 @@ h3 {
 /* Editorial Split Layout (Asymmetric rail + reading column) */
 .split-band {
   display: grid;
-  grid-template-columns: minmax(210px, 260px) minmax(0, 1fr);
+  grid-template-columns: minmax(245px, 18rem) minmax(0, 1fr);
   gap: 1.5rem;
   align-items: start;
   margin-block: 1.25rem;
@@ -572,13 +684,13 @@ h3 {
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 0.95rem 1.05rem;
-  font-size: 0.84rem;
+  font-size: .9rem;
   color: var(--ink-2);
 }
 
 .rail-note-title {
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.74rem;
+  font-size: .82rem;
   font-weight: 600;
   color: var(--accent-bright);
   margin-block-end: 0.4rem;
@@ -596,7 +708,7 @@ h3 {
   background: transparent;
   border: none;
   padding: 0;
-  font-size: 0.78rem;
+  font-size: .88rem;
 }
 
 .prose p {
@@ -622,7 +734,7 @@ h3 {
 
 .reading-ledger li {
   display: grid;
-  grid-template-columns: 2.2rem minmax(210px, 275px) minmax(0, 1fr);
+  grid-template-columns: 2.2rem minmax(245px, 18rem) minmax(0, 1fr);
   gap: 0.85rem;
   align-items: baseline;
   padding: 0.8rem 1.05rem;
@@ -643,12 +755,12 @@ h3 {
 
 .step-path {
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.83rem;
+  font-size: .88rem;
   color: var(--accent-soft);
 }
 
 .step-why {
-  font-size: 0.9rem;
+  font-size: .97rem;
   color: var(--ink-2);
 }
 
@@ -676,9 +788,9 @@ h3 {
   color: var(--ink-2);
   border-radius: 999px;
   padding: 0.35rem 0.8rem;
-  min-block-size: 34px;
+  min-block-size: 44px;
   font-family: "Inter", sans-serif;
-  font-size: 0.8rem;
+  font-size: .9rem;
   font-weight: 500;
   cursor: pointer;
   display: inline-flex;
@@ -773,7 +885,7 @@ details.module-row:not([open])::details-content {
 
 .row-tag {
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.72rem;
+  font-size: .82rem;
   font-weight: 500;
   padding: 0.14rem 0.5rem;
   border-radius: 999px;
@@ -786,22 +898,25 @@ details.module-row:not([open])::details-content {
 .row-title {
   font-weight: 600;
   color: var(--ink);
-  font-size: 0.94rem;
+  font-size: 1rem;
   flex: 1 1 auto;
 }
 
 .row-where {
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.76rem;
+  font-size: .82rem;
   color: var(--ink-3);
   margin-inline-start: auto;
+  max-width: 40%;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 65rem) {
   details.module-row > summary {
     flex-wrap: wrap;
   }
+  .row-title { flex-basis: 60%; }
   .row-where {
+    max-width: none;
     flex-basis: 100%;
     margin-inline-start: 1.65rem;
   }
@@ -812,7 +927,7 @@ details.module-row:not([open])::details-content {
   border-block-start: 1px solid var(--border);
   padding-block-start: 0.85rem;
   color: var(--ink-2);
-  font-size: 0.9rem;
+  font-size: .97rem;
 }
 
 @media (max-width: 640px) {
@@ -830,11 +945,19 @@ details.module-row:not([open])::details-content {
   margin-inline-start: 1.15rem;
   display: flex;
   flex-direction: column;
-  gap: 0.42rem;
+  gap: .8rem;
+  max-width: 84ch;
 }
 
 .details-body li::marker {
   color: var(--accent-bright);
+}
+
+@media (max-width: 36rem) {
+  details.module-row > summary { display: grid; grid-template-columns: 1rem minmax(0, 1fr); }
+  .row-tag { justify-self: start; }
+  .row-title, .row-where { grid-column: 1 / -1; margin: 0; }
+  .details-body ul { margin-inline-start: 1rem; }
 }
 
 /* Responsive Data Tables with Container Queries per modern-web-guidance */
@@ -851,8 +974,8 @@ table.data-table {
   inline-size: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  font-size: 0.87rem;
-  line-height: 1.45;
+  font-size: .94rem;
+  line-height: 1.55;
 }
 
 table.data-table caption {
@@ -873,7 +996,7 @@ table.data-table thead {
 table.data-table thead th {
   text-align: left;
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.72rem;
+  font-size: .82rem;
   font-weight: 600;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -886,7 +1009,7 @@ table.data-table thead th {
 
 table.data-table tbody th,
 table.data-table tbody td {
-  padding: 0.62rem 0.9rem;
+  padding: .85rem .9rem;
   border-block-end: 1px solid var(--border);
   vertical-align: top;
   text-align: left;
@@ -905,7 +1028,7 @@ table.data-table tbody tr:hover td {
 table.data-table tbody th {
   font-family: "JetBrains Mono", monospace;
   font-weight: 600;
-  font-size: 0.82rem;
+  font-size: .88rem;
   color: var(--accent-soft);
   white-space: nowrap;
   background: var(--surface);
@@ -920,7 +1043,7 @@ th.num, td.num {
 
 td.path-cell {
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.78rem;
+  font-size: .88rem;
   color: var(--ink-2);
 }
 
@@ -964,8 +1087,10 @@ td.desc-cell {
   border-radius: 999px;
 }
 
-/* Stacked mobile table transformation when container < 620px */
-@container (width < 620px) {
+/* Keep filters authoritative even when table rows become blocks. */
+[data-filter-row][hidden] { display: none !important; }
+
+@container (width < 52rem) {
   table.data-table.stackable,
   table.data-table.stackable thead,
   table.data-table.stackable tbody,
@@ -979,6 +1104,23 @@ td.desc-cell {
     display: none;
   }
 
+  /* Keep package sorting available when the other column headings collapse. */
+  html[data-js] #panel-atlas table.stackable thead,
+  #panel-atlas table.stackable thead tr {
+    display: flex;
+    flex-wrap: wrap;
+    background: var(--surface-2);
+  }
+
+  #panel-atlas table.stackable thead th { display: none; }
+  #panel-atlas table.stackable thead th:has(.sort-btn) {
+    display: block;
+    padding: 0;
+    border: none;
+  }
+
+  .sort-btn { min-height: 44px; padding: .4rem .6rem; }
+
   table.data-table.stackable tbody tr {
     padding: 0.75rem 0.9rem;
     border-block-end: 1px solid var(--border);
@@ -987,7 +1129,8 @@ td.desc-cell {
   table.data-table.stackable tbody th {
     padding: 0 0 0.35rem 0;
     border: none;
-    font-size: 0.9rem;
+    font-size: 1rem;
+    white-space: normal;
     background: transparent;
   }
 
@@ -999,9 +1142,11 @@ td.desc-cell {
   }
 
   table.data-table.stackable tbody td[data-label]::before {
-    content: attr(data-label) ": ";
+    content: attr(data-label);
+    display: block;
+    margin-bottom: .125rem;
     font-family: "JetBrains Mono", monospace;
-    font-size: 0.73rem;
+    font-size: .82rem;
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--ink-3);
@@ -1030,18 +1175,20 @@ td.desc-cell {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem;
   padding: 0.5rem 0.9rem;
   background: var(--surface);
   border-block-end: 1px solid var(--border);
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.75rem;
+  font-size: .82rem;
   color: var(--ink-3);
 }
 
 .code-panel pre {
   padding: 0.95rem 1.1rem;
   overflow-x: auto;
-  font-size: 0.82rem;
+  font-size: .88rem;
   line-height: 1.55;
   color: var(--ink);
 }
@@ -1054,7 +1201,7 @@ td.desc-cell {
   display: inline-flex;
   align-items: center;
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.72rem;
+  font-size: .82rem;
   padding: 0.1rem 0.48rem;
   border-radius: 999px;
   border: 1px solid var(--border-strong);
@@ -1098,7 +1245,7 @@ footer.colophon {
   border-block-start: 1px solid var(--border);
   padding-block: 1.4rem 2.4rem;
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.77rem;
+  font-size: .82rem;
   color: var(--ink-3);
   display: flex;
   flex-wrap: wrap;
@@ -1109,6 +1256,79 @@ footer.colophon {
 </style>
 </head>
 <body>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+  <!-- Python Software Foundation, https://www.python.org/community/logos/ (two snakes, no shadow) -->
+  <symbol id="metric-python" viewBox="0 0 112 112">
+<linearGradient id="linearGradient4671">
+<stop style="stop-color:#ffd43b;stop-opacity:1;" offset="0" id="stop4673" />
+<stop style="stop-color:#ffe873;stop-opacity:1" offset="1" id="stop4675" />
+</linearGradient>
+<linearGradient id="linearGradient4689">
+<stop style="stop-color:#5a9fd4;stop-opacity:1;" offset="0" id="stop4691" />
+<stop style="stop-color:#306998;stop-opacity:1;" offset="1" id="stop4693" />
+</linearGradient>
+<linearGradient href="#linearGradient4671" id="linearGradient1475" gradientUnits="userSpaceOnUse" gradientTransform="matrix(0.562541,0,0,0.567972,-14.99112,-11.702371)" x1="150.96111" y1="192.35176" x2="112.03144" y2="137.27299" />
+<linearGradient href="#linearGradient4689" id="linearGradient1478" gradientUnits="userSpaceOnUse" gradientTransform="matrix(0.562541,0,0,0.567972,-14.99112,-11.702371)" x1="26.648937" y1="20.603781" x2="135.66525" y2="114.39767" />
+<path style="fill:url(#linearGradient1478);fill-opacity:1" d="M 54.918785,9.1927421e-4 C 50.335132,0.02221727 45.957846,0.41313697 42.106285,1.0946693 30.760069,3.0991731 28.700036,7.2947714 28.700035,15.032169 v 10.21875 h 26.8125 v 3.40625 h -26.8125 -10.0625 c -7.792459,0 -14.6157588,4.683717 -16.7499998,13.59375 -2.46181998,10.212966 -2.57101508,16.586023 0,27.25 1.9059283,7.937852 6.4575432,13.593748 14.2499998,13.59375 h 9.21875 v -12.25 c 0,-8.849902 7.657144,-16.656248 16.75,-16.65625 h 26.78125 c 7.454951,0 13.406253,-6.138164 13.40625,-13.625 v -25.53125 c 0,-7.2663386 -6.12998,-12.7247771 -13.40625,-13.9374997 C 64.281548,0.32794397 59.502438,-0.02037903 54.918785,9.1927421e-4 Z m -14.5,8.21875012579 c 2.769547,0 5.03125,2.2986456 5.03125,5.1249996 -2e-6,2.816336 -2.261703,5.09375 -5.03125,5.09375 -2.779476,-1e-6 -5.03125,-2.277415 -5.03125,-5.09375 -10e-7,-2.826353 2.251774,-5.1249996 5.03125,-5.1249996 z" id="path1948" />
+<path style="fill:url(#linearGradient1475);fill-opacity:1" d="m 85.637535,28.657169 v 11.90625 c 0,9.230755 -7.825895,16.999999 -16.75,17 h -26.78125 c -7.335833,0 -13.406249,6.278483 -13.40625,13.625 v 25.531247 c 0,7.266344 6.318588,11.540324 13.40625,13.625004 8.487331,2.49561 16.626237,2.94663 26.78125,0 6.750155,-1.95439 13.406253,-5.88761 13.40625,-13.625004 V 86.500919 h -26.78125 v -3.40625 h 26.78125 13.406254 c 7.792461,0 10.696251,-5.435408 13.406241,-13.59375 2.79933,-8.398886 2.68022,-16.475776 0,-27.25 -1.92578,-7.757441 -5.60387,-13.59375 -13.406241,-13.59375 z m -15.0625,64.65625 c 2.779478,3e-6 5.03125,2.277417 5.03125,5.093747 -2e-6,2.826354 -2.251775,5.125004 -5.03125,5.125004 -2.76955,0 -5.03125,-2.29865 -5.03125,-5.125004 2e-6,-2.81633 2.261697,-5.093747 5.03125,-5.093747 z" id="path1950" />
+  </symbol>
+  <!-- pytest, https://github.com/pytest-dev/pytest/blob/main/doc/en/img/pytest_logo_curves.svg (graphics group) -->
+  <symbol id="metric-pytest" viewBox="490 165 495 555">
+      <path d="M521.576,213.75 L952.616,213.75 C964.283,213.75 973.741,223.208 973.741,234.875 L973.741,234.875 C973.741,246.542 964.283,256 952.616,256 L521.576,256 C509.909,256 500.451,246.542 500.451,234.875 L500.451,234.875 C500.451,223.208 509.909,213.75 521.576,213.75 z" fill="#696969" id="horizontal_bar"/>
+      <g id="top_bars">
+        <path d="M525.333,171 L612,171 L612,191 L525.333,191 L525.333,171 z" fill="#009FE3"/>
+        <path d="M638.667,171 L725.333,171 L725.333,191 L638.667,191 L638.667,171 z" fill="#C7D302"/>
+        <path d="M750.5,171 L837.167,171 L837.167,191 L750.5,191 L750.5,171 z" fill="#F07E16"/>
+        <path d="M861.861,171 L948.528,171 L948.528,191 L861.861,191 L861.861,171 z" fill="#DF2815"/>
+      </g>
+      <g id="bottom_bars">
+        <path d="M861.861,278 L948.528,278 L948.528,424.5 L861.861,424.5 L861.861,278 z" fill="#DF2815"/>
+        <path d="M750.5,278 L837.328,278 L837.328,516 L750.5,516 L750.5,278 z" fill="#F07E16"/>
+        <path d="M638.667,278 L725.328,278 L725.328,634.5 L638.667,634.5 L638.667,278 z" fill="#C7D302"/>
+        <path d="M525.333,278 L612,278 L612,712.5 L525.333,712.5 L525.333,278 z" fill="#009FE3"/>
+      </g>
+  </symbol>
+  <!-- Git logo by Jason Long, https://git-scm.com/downloads/logos
+       CC BY 3.0, https://creativecommons.org/licenses/by/3.0/ -->
+  <symbol id="metric-git" viewBox="0 0 78 78">
+    <path fill="#f03c2e" transform="translate(10 10) rotate(-45 29 29)" d="M5,58c-2.76142,0 -5,-2.23858 -5,-5v-48c0,-2.76142 2.23858,-5 5,-5h33v12.54404c-2.06553,0.94801 -3.5,3.03446 -3.5,5.45596c0,0.73514 0.13221,1.43941 0.37415,2.09031l-15.28384,15.28384c-0.6509,-0.24194 -1.35517,-0.37415 -2.09031,-0.37415c-3.31371,0 -6,2.68629 -6,6c0,3.31371 2.68629,6 6,6c3.31371,0 6,-2.68629 6,-6c0,-0.73514 -0.13221,-1.43941 -0.37415,-2.09031l14.87415,-14.87415l0,11.50851c-2.06553,0.94801 -3.5,3.03446 -3.5,5.45596c0,3.31371 2.68629,6 6,6c3.31371,0 6,-2.68629 6,-6c0,-2.42149 -1.43447,-4.50795 -3.5,-5.45596l0,-12.08808c2.06553,-0.94801 3.5,-3.03446 3.5,-5.45596c0,-2.42149 -1.43447,-4.50795 -3.5,-5.45596l0,-12.54404h10c2.76142,0 5,2.23858 5,5v48c0,2.76142 -2.23858,5 -5,5z"/>
+  </symbol>
+  <!-- GitHub Octicons, @primer/octicons 19.44.0
+MIT License
+
+Copyright (c) 2026 GitHub Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+  -->
+  <symbol id="metric-code" viewBox="0 0 24 24" fill="currentColor">
+    <path d="M15.22 4.97a.75.75 0 0 1 1.06 0l6.5 6.5a.75.75 0 0 1 0 1.06l-6.5 6.5a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734L21.19 12l-5.97-5.97a.75.75 0 0 1 0-1.06Zm-6.44 0a.75.75 0 0 1 0 1.06L2.81 12l5.97 5.97a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215l-6.5-6.5a.75.75 0 0 1 0-1.06l6.5-6.5a.75.75 0 0 1 1.06 0Z"/>
+  </symbol>
+  <symbol id="metric-package" viewBox="0 0 24 24" fill="currentColor">
+    <path d="M12.876.64V.639l8.25 4.763c.541.313.875.89.875 1.515v9.525a1.75 1.75 0 0 1-.875 1.516l-8.25 4.762a1.748 1.748 0 0 1-1.75 0l-8.25-4.763a1.75 1.75 0 0 1-.875-1.515V6.917c0-.625.334-1.202.875-1.515L11.126.64a1.748 1.748 0 0 1 1.75 0Zm-1 1.298L4.251 6.34l7.75 4.474 7.75-4.474-7.625-4.402a.248.248 0 0 0-.25 0Zm.875 19.123 7.625-4.402a.25.25 0 0 0 .125-.216V7.639l-7.75 4.474ZM3.501 7.64v8.803c0 .09.048.172.125.216l7.625 4.402v-8.947Z"/>
+  </symbol>
+  <symbol id="metric-tools" viewBox="0 0 24 24" fill="currentColor">
+    <path d="M7.875 2.292a.114.114 0 0 0-.032.018A7.239 7.239 0 0 0 4.75 8.25a7.248 7.248 0 0 0 3.654 6.297c.57.327.982.955.941 1.682v.002l-.317 6.058a.75.75 0 1 1-1.498-.078l.317-6.062v-.004c.006-.09-.047-.215-.188-.296A8.749 8.749 0 0 1 3.25 8.25a8.738 8.738 0 0 1 3.732-7.169 1.547 1.547 0 0 1 1.709-.064c.484.292.809.835.809 1.46v4.714a.25.25 0 0 0 .119.213l2.25 1.385c.08.05.182.05.262 0l2.25-1.385a.25.25 0 0 0 .119-.213V2.478c0-.626.325-1.169.81-1.461a1.547 1.547 0 0 1 1.708.064 8.741 8.741 0 0 1 3.732 7.17 8.747 8.747 0 0 1-4.41 7.598c-.14.081-.193.206-.188.296v.004l.318 6.062a.75.75 0 1 1-1.498.078l-.317-6.058v-.002c-.041-.727.37-1.355.94-1.682A7.247 7.247 0 0 0 19.25 8.25a7.239 7.239 0 0 0-3.093-5.94.114.114 0 0 0-.032-.018l-.01-.001c-.003 0-.014 0-.031.01-.036.022-.084.079-.084.177V7.19c0 .608-.315 1.172-.833 1.49l-2.25 1.385a1.75 1.75 0 0 1-1.834 0l-2.25-1.384A1.752 1.752 0 0 1 8 7.192V2.477c0-.098-.048-.155-.084-.176a.068.068 0 0 0-.031-.011l-.01.001Z"/>
+  </symbol>
+  <symbol id="metric-terminal" viewBox="0 0 24 24" fill="currentColor">
+    <path d="M9.25 12a.75.75 0 0 1-.22.53l-2.75 2.75a.75.75 0 0 1-1.06-1.06L7.44 12 5.22 9.78a.75.75 0 1 1 1.06-1.06l2.75 2.75c.141.14.22.331.22.53Zm2 2a.75.75 0 0 0 0 1.5h5a.75.75 0 0 0 0-1.5h-5Z"/><path d="M0 4.75C0 3.784.784 3 1.75 3h20.5c.966 0 1.75.784 1.75 1.75v14.5A1.75 1.75 0 0 1 22.25 21H1.75A1.75 1.75 0 0 1 0 19.25Zm1.75-.25a.25.25 0 0 0-.25.25v14.5c0 .138.112.25.25.25h20.5a.25.25 0 0 0 .25-.25V4.75a.25.25 0 0 0-.25-.25Z"/>
+  </symbol>
+</svg>
   <header class="masthead">
     <div class="shell">
       <div class="masthead-row">
@@ -1133,15 +1353,57 @@ footer.colophon {
           </p>
         </div>
       </div>
-      <div class="vitals-bar" aria-label="Verified repository vitals">
-        <span class="vital-item"><strong>363</strong> Python modules</span>
-        <span class="vital-item"><strong>106,984</strong> lines</span>
-        <span class="vital-item"><strong>22</strong> packages</span>
-        <span class="vital-item"><strong>161</strong> tools</span>
-        <span class="vital-item"><strong>25</strong> CLI commands</span>
-        <span class="vital-item"><strong>220</strong> test suites (75,593 lines)</span>
-        <span class="vital-item">commit <strong>1197e63</strong></span>
-      </div>
+      <dl class="vitals-bar" aria-label="Verified repository vitals">
+        <div class="vital-item">
+          <dt>
+            <svg aria-hidden="true"><use href="#metric-python"/></svg>
+            <span class="label">Python modules</span>
+          </dt>
+          <dd>363</dd>
+        </div>
+        <div class="vital-item">
+          <dt>
+            <svg aria-hidden="true"><use href="#metric-code"/></svg>
+            <span class="label">Lines of code</span>
+          </dt>
+          <dd>106,984</dd>
+        </div>
+        <div class="vital-item">
+          <dt>
+            <svg aria-hidden="true"><use href="#metric-package"/></svg>
+            <span class="label">Packages</span>
+          </dt>
+          <dd>22</dd>
+        </div>
+        <div class="vital-item">
+          <dt>
+            <svg aria-hidden="true"><use href="#metric-tools"/></svg>
+            <span class="label">Tools</span>
+          </dt>
+          <dd>161</dd>
+        </div>
+        <div class="vital-item">
+          <dt>
+            <svg aria-hidden="true"><use href="#metric-terminal"/></svg>
+            <span class="label">CLI commands</span>
+          </dt>
+          <dd>25</dd>
+        </div>
+        <div class="vital-item">
+          <dt>
+            <svg aria-hidden="true"><use href="#metric-pytest"/></svg>
+            <span class="label">Test files <small>75,593 lines</small></span>
+          </dt>
+          <dd>220</dd>
+        </div>
+        <div class="vital-item">
+          <dt>
+            <svg aria-hidden="true"><use href="#metric-git"/></svg>
+            <span class="label">Main snapshot <small><a href="https://github.com/spragginsdesigns/clearwing/commit/main" target="_blank" rel="noopener noreferrer">Latest on main</a></small></span>
+          </dt>
+          <dd><a href="https://github.com/spragginsdesigns/clearwing/commit/91fb8a6c925225e81ee241b2223eaa7ec3568b19" target="_blank" rel="noopener noreferrer">91fb8a6</a></dd>
+        </div>
+      </dl>
     </div>
   </header>
 
@@ -1301,7 +1563,8 @@ footer.colophon {
             ReAct agent (the Web UI also serves read-only ASM and proof views and the disclosure queue); the MCP server
             calls that agent&rsquo;s registry tools directly, with no agent loop. All share one LLM, sandbox, safety, and
             <code>Finding</code> substrate. <code>sourcehunt/</code> (42%),
-            <code>agent/</code> (18%), and <code>ui/</code> (10%) account for 70% of the repository.
+            <code>agent/</code> (18%), and <code>ui/</code> (10%)
+            account for 70% of the Python source lines.
           </figcaption>
         </figure>
 
@@ -1551,21 +1814,23 @@ footer.colophon {
       </div>
     </section>
 
-    <!-- PANEL 4: 161 TOOLS -->
+    <!-- PANEL 4: TOOLS -->
     <section id="panel-tools" role="tabpanel" aria-labelledby="tab-tools">
       <div class="panel-inner">
         <div class="section-head">
           <h2>The 161-Tool Arsenal &amp; Domain Backends</h2>
         </div>
         <p class="section-lead">
-          <code>clearwing/agent/tools/__init__.py</code> lazily registers <strong>134 built-in tools</strong>
-          across seven categories (35 gated by human approval). The eighth directory, <code>hunt/</code>,
-          constructs <strong>27 sandboxed tools</strong> (24 unique names) exclusively for SourceHunt workers.
+          The source declares <strong>134 built-in tools</strong>
+          across 7 categories. The separate directory, <code>hunt/</code>,
+          declares <strong>27 sandboxed tools</strong> exclusively for SourceHunt workers.
+          Counts include repeated declarations. Approval counts and descriptions reflect the manual review at
+          <code>1197e63</code>.
         </p>
 
         <div tabindex="0" role="region" aria-labelledby="tools-caption" class="table-wrapper">
           <table class="data-table stackable">
-            <caption id="tools-caption">All eight Clearwing tool categories and module counts</caption>
+            <caption id="tools-caption">All Clearwing tool categories and module counts</caption>
             <thead>
               <tr>
                 <th>Category</th>
@@ -1827,15 +2092,14 @@ footer.colophon {
       </div>
     </section>
 
-    <!-- PANEL 6: 22-PACKAGE ATLAS -->
+    <!-- PANEL 6: PACKAGE ATLAS -->
     <section id="panel-atlas" role="tabpanel" aria-labelledby="tab-atlas">
       <div class="panel-inner">
         <div class="section-head">
           <h2>Complete 22-Package Atlas</h2>
         </div>
         <p class="section-lead">
-          Every package under <code>clearwing/</code> measured at commit <code>1197e63</code> (plus root
-          <code>__init__.py</code> and <code>capabilities.py</code>, totaling <strong>363 files</strong> and
+          Every package under <code>clearwing/</code> measured at commit <code><a href="https://github.com/spragginsdesigns/clearwing/commit/91fb8a6c925225e81ee241b2223eaa7ec3568b19" target="_blank" rel="noopener noreferrer">91fb8a6</a></code> (including root modules, totaling <strong>363 files</strong> and
           <strong>106,984 lines</strong>). Click column headers to sort by package name, file count, or lines.
         </p>
 
@@ -1844,9 +2108,9 @@ footer.colophon {
             <caption id="atlas-caption">All 22 packages under clearwing/ ranked by physical line count</caption>
             <thead>
               <tr>
-                <th><button type="button" class="sort-btn js-only" data-sort-atlas="pkg">Package &#8597;</button><span class="no-js-only">Package</span></th>
-                <th class="num"><button type="button" class="sort-btn js-only" data-sort-atlas="files">Files &#8597;</button><span class="no-js-only">Files</span></th>
-                <th class="num"><button type="button" class="sort-btn js-only" data-sort-atlas="loc">Lines &#8597;</button><span class="no-js-only">Lines</span></th>
+                <th><button type="button" class="sort-btn js-only" data-sort-atlas="pkg">Package <span aria-hidden="true">↕</span></button><span class="no-js-only">Package</span></th>
+                <th class="num"><button type="button" class="sort-btn js-only" data-sort-atlas="files">Files <span aria-hidden="true">↕</span></button><span class="no-js-only">Files</span></th>
+                <th class="num" aria-sort="descending"><button type="button" class="sort-btn js-only" data-sort-atlas="loc">Lines <span aria-hidden="true">↓</span></button><span class="no-js-only">Lines</span></th>
                 <th>Scale</th>
                 <th>Start here</th>
                 <th>Responsibility</th>
@@ -1854,7 +2118,7 @@ footer.colophon {
             </thead>
             <tbody id="atlas-tbody">
               <tr data-filter-row data-pkg="sourcehunt" data-files="95" data-loc="44980"><th>sourcehunt/</th><td class="num" data-label="Files">95</td><td class="num" data-label="Lines">44,980</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:100%"></span></span></td><td class="path-cell" data-label="Start here">runner.py, proof/engine.py, proof/guard_structure.py</td><td class="desc-cell" data-label="Responsibility">6-stage legacy hunter, N-day, Ghidra RevEng, campaigns, recursive, proof-carrying engine + AST guard refutation</td></tr>
-<tr data-filter-row data-pkg="agent" data-files="75" data-loc="18885"><th>agent/</th><td class="num" data-label="Files">75</td><td class="num" data-label="Lines">18,885</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:42%"></span></span></td><td class="path-cell" data-label="Start here">runtime.py, operator.py, tools/__init__.py</td><td class="desc-cell" data-label="Responsibility">NativeAgentGraph ReAct runtime, OperatorAgent supervisor, 5 specialists, 161 registered tools</td></tr>
+<tr data-filter-row data-pkg="agent" data-files="75" data-loc="18885"><th>agent/</th><td class="num" data-label="Files">75</td><td class="num" data-label="Lines">18,885</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:42%"></span></span></td><td class="path-cell" data-label="Start here">runtime.py, operator.py, tools/__init__.py</td><td class="desc-cell" data-label="Responsibility">NativeAgentGraph ReAct runtime, OperatorAgent supervisor, 5 specialists, 161 declared tools</td></tr>
 <tr data-filter-row data-pkg="ui" data-files="47" data-loc="11002"><th>ui/</th><td class="num" data-label="Files">47</td><td class="num" data-label="Lines">11,002</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:24%"></span></span></td><td class="path-cell" data-label="Start here">cli.py, tui/app.py, web/app.py, proof_explorer.py</td><td class="desc-cell" data-label="Responsibility">25 CLI subcommands, Rich 4 Hz live panel, Textual TUI, API-key Web UI, visual Proof Explorer</td></tr>
 <tr data-filter-row data-pkg="providers" data-files="10" data-loc="4618"><th>providers/</th><td class="num" data-label="Files">10</td><td class="num" data-label="Lines">4,618</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:10%"></span></span></td><td class="path-cell" data-label="Start here">manager.py, router.py, roles.py, openai_oauth.py</td><td class="desc-cell" data-label="Responsibility">15 presets, 5-tier env cascade, 6 roles across 26 tasks, AdaptiveRoutingPolicy + CircuitBreaker, PKCE OAuth</td></tr>
 <tr data-filter-row data-pkg="sandbox" data-files="13" data-loc="4200"><th>sandbox/</th><td class="num" data-label="Files">13</td><td class="num" data-label="Lines">4,200</td><td data-label="Share"><span class="bar-track"><span class="bar-fill" style="width:9%"></span></span></td><td class="path-cell" data-label="Start here">backend.py, container.py, seccomp_profiles.py</td><td class="desc-cell" data-label="Responsibility">Docker (default-deny seccomp, fail-closed gVisor, digest pinning), Unix/FD JSON-RPC, Kubernetes, offline bundles</td></tr>
@@ -1881,7 +2145,7 @@ footer.colophon {
       </div>
     </section>
 
-    <!-- PANEL 7: 25 CLI COMMANDS & DAY-ONE RUNBOOK -->
+    <!-- PANEL 7: CLI COMMANDS & DAY-ONE RUNBOOK -->
     <section id="panel-cli" role="tabpanel" aria-labelledby="tab-cli">
       <div class="panel-inner">
         <div class="section-head">
@@ -1894,10 +2158,10 @@ footer.colophon {
 
         <div class="filter-strip js-only" role="group" aria-label="Filter CLI commands by workflow">
           <button type="button" class="ghost-btn" data-cli-filter="all" aria-pressed="true">All 25</button>
-          <button type="button" class="ghost-btn" data-cli-filter="Setup & Config" aria-pressed="false">Setup &amp; Config (5)</button>
-          <button type="button" class="ghost-btn" data-cli-filter="Pentest & ASM" aria-pressed="false">Pentest &amp; ASM (5)</button>
-          <button type="button" class="ghost-btn" data-cli-filter="SourceHunt & Fixes" aria-pressed="false">SourceHunt &amp; Fixes (4)</button>
-          <button type="button" class="ghost-btn" data-cli-filter="CI, Eval & Views" aria-pressed="false">CI, Eval &amp; Views (11)</button>
+          <button type="button" class="ghost-btn" data-cli-filter="Setup &amp; Config" aria-pressed="false">Setup &amp; Config (5)</button>
+          <button type="button" class="ghost-btn" data-cli-filter="Pentest &amp; ASM" aria-pressed="false">Pentest &amp; ASM (5)</button>
+          <button type="button" class="ghost-btn" data-cli-filter="SourceHunt &amp; Fixes" aria-pressed="false">SourceHunt &amp; Fixes (4)</button>
+          <button type="button" class="ghost-btn" data-cli-filter="CI, Eval &amp; Views" aria-pressed="false">CI, Eval &amp; Views (11)</button>
         </div>
 
         <div tabindex="0" role="region" aria-labelledby="cli-caption" class="table-wrapper">
@@ -1912,31 +2176,31 @@ footer.colophon {
               </tr>
             </thead>
             <tbody>
-              <tr data-filter-row data-cli-group="Setup & Config"><th>setup</th><td data-label="Workflow"><span class="badge">Setup & Config</span></td><td class="path-cell" data-label="Flags">init, --provider</td><td class="desc-cell" data-label="Behavior">Interactive wizard for API keys, PKCE OAuth, local LLMs, and roles writing ~/.clearwing/config.yaml</td></tr>
-<tr data-filter-row data-cli-group="Setup & Config"><th>doctor</th><td data-label="Workflow"><span class="badge">Setup & Config</span></td><td class="path-cell" data-label="Flags">--json, --skip-llm-invoke</td><td class="desc-cell" data-label="Behavior">Checks Python, credentials + live PONG, Docker daemon, CLI tools, optional extras, and network</td></tr>
-<tr data-filter-row data-cli-group="Setup & Config"><th>config</th><td data-label="Workflow"><span class="badge">Setup & Config</span></td><td class="path-cell" data-label="Flags">--set, --show-provider</td><td class="desc-cell" data-label="Behavior">Inspects or updates dot-path YAML settings and prints the resolved LLM endpoint</td></tr>
-<tr data-filter-row data-cli-group="Setup & Config"><th>models</th><td data-label="Workflow"><span class="badge">Setup & Config</span></td><td class="path-cell" data-label="Flags">--list-providers, --task</td><td class="desc-cell" data-label="Behavior">Previews vendor-neutral model role resolution, failover chains, and live inference validation</td></tr>
-<tr data-filter-row data-cli-group="Setup & Config"><th>prestage</th><td data-label="Workflow"><span class="badge">Setup & Config</span></td><td class="path-cell" data-label="Flags">preload-images, --export</td><td class="desc-cell" data-label="Behavior">Digest-pins sandbox base images and exports/imports checksummed air-gapped offline bundles</td></tr>
-<tr data-filter-row data-cli-group="Pentest & ASM"><th>interactive</th><td data-label="Workflow"><span class="badge">Pentest & ASM</span></td><td class="path-cell" data-label="Flags">TUI (default), --no-tui</td><td class="desc-cell" data-label="Behavior">Interactive ReAct pentest chat in Textual TUI or Rich REPL with session resume and USD cost cap</td></tr>
-<tr data-filter-row data-cli-group="Pentest & ASM"><th>operate</th><td data-label="Workflow"><span class="badge">Pentest & ASM</span></td><td class="path-cell" data-label="Flags">--mission, --machine-fd</td><td class="desc-cell" data-label="Behavior">Autonomous supervisor loop (OperatorAgent) with verified read-only scan auto-approval and escalations</td></tr>
-<tr data-filter-row data-cli-group="Pentest & ASM"><th>scan</th><td data-label="Workflow"><span class="badge">Pentest & ASM</span></td><td class="path-cell" data-label="Flags">-p, -s, -e, -f</td><td class="desc-cell" data-label="Behavior">Classic CoreEngine port, service, OS, vulnerability scan, and optional exploitation</td></tr>
-<tr data-filter-row data-cli-group="Pentest & ASM"><th>asm</th><td data-label="Workflow"><span class="badge">Pentest & ASM</span></td><td class="path-cell" data-label="Flags">scan, monitor, sweep, list</td><td class="desc-cell" data-label="Behavior">Passive-first external asset discovery, SQLite delta monitoring, sweeps, and KEV/EPSS triage</td></tr>
-<tr data-filter-row data-cli-group="Pentest & ASM"><th>webui</th><td data-label="Workflow"><span class="badge">Pentest & ASM</span></td><td class="path-cell" data-label="Flags">--host, --port 8899</td><td class="desc-cell" data-label="Behavior">Starts FastAPI + WebSocket SPA console with Proof Explorer tab and CLEARWING_WEB_API_KEY auth</td></tr>
-<tr data-filter-row data-cli-group="SourceHunt & Fixes"><th>sourcehunt</th><td data-label="Workflow"><span class="badge">SourceHunt & Fixes</span></td><td class="path-cell" data-label="Flags">--flow legacy|proof|rec</td><td class="desc-cell" data-label="Behavior">Dual-engine vulnerability hunter plus --nday, --reveng, --retro-hunt, --previous-session, --watch</td></tr>
-<tr data-filter-row data-cli-group="SourceHunt & Fixes"><th>campaign</th><td data-label="Workflow"><span class="badge">SourceHunt & Fixes</span></td><td class="path-cell" data-label="Flags">run, status, pause, resume</td><td class="desc-cell" data-label="Behavior">Multi-repo SourceHunt orchestration from YAML with shared findings pool and global budget</td></tr>
-<tr data-filter-row data-cli-group="SourceHunt & Fixes"><th>remediate</th><td data-label="Workflow"><span class="badge">SourceHunt & Fixes</span></td><td class="path-cell" data-label="Flags">run, validate, policy-init</td><td class="desc-cell" data-label="Behavior">Policy-gated fix DTOs, report-only or transactional git apply, encrypted rollback, 3-LLM panel</td></tr>
-<tr data-filter-row data-cli-group="SourceHunt & Fixes"><th>disclose</th><td data-label="Workflow"><span class="badge">SourceHunt & Fixes</span></td><td class="path-cell" data-label="Flags">queue, review, send, verify</td><td class="desc-cell" data-label="Behavior">Human-in-the-loop 90-day CVD workflow, MITRE/HackerOne templates, and SHA-3-224 commitments</td></tr>
-<tr data-filter-row data-cli-group="CI, Eval & Views"><th>ci</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">--output json|sarif</td><td class="desc-cell" data-label="Behavior">Headless non-interactive pentest scan with cost/time limits and severity exit codes (0/1/2)</td></tr>
-<tr data-filter-row data-cli-group="CI, Eval & Views"><th>parallel</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">--targets, --max-parallel</td><td class="desc-cell" data-label="Behavior">Concurrent multi-target scans via flat or tiered ParallelExecutor</td></tr>
-<tr data-filter-row data-cli-group="CI, Eval & Views"><th>mcp</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">stdio</td><td class="desc-cell" data-label="Behavior">Runs JSON-RPC 2.0 MCP server exposing up to 131 Clearwing tools to external agents and IDEs</td></tr>
-<tr data-filter-row data-cli-group="CI, Eval & Views"><th>tool</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">catalog, call NAME</td><td class="desc-cell" data-label="Behavior">Prints tool JSON schemas or invokes any registered agent tool directly (--machine-fd supported)</td></tr>
-<tr data-filter-row data-cli-group="CI, Eval & Views"><th>bench</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">ossfuzz, compare</td><td class="desc-cell" data-label="Behavior">Runs OSS-Fuzz 5-tier sandboxed crash benchmark and diffs result JSON files</td></tr>
-<tr data-filter-row data-cli-group="CI, Eval & Views"><th>eval</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">preprocessing, sourcehunt-*</td><td class="desc-cell" data-label="Behavior">A/B preprocessing eval, Phase-0 ablations, calibration, counterfactuals, and sourcehunt-cutover</td></tr>
-<tr data-filter-row data-cli-group="CI, Eval & Views"><th>visualize</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">--proof, vis-network</td><td class="desc-cell" data-label="Behavior">Renders dark-mode callgraphs OR self-contained Proof Explorer HTML from a proof session directory</td></tr>
-<tr data-filter-row data-cli-group="CI, Eval & Views"><th>graph</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">D3.js v7</td><td class="desc-cell" data-label="Behavior">Renders interactive HTML attack graph from ~/.clearwing/knowledge_graph.json</td></tr>
-<tr data-filter-row data-cli-group="CI, Eval & Views"><th>sessions</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">--target</td><td class="desc-cell" data-label="Behavior">Lists past interactive sessions, USD costs, and captured flags from SessionStore</td></tr>
-<tr data-filter-row data-cli-group="CI, Eval & Views"><th>history</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">target filter</td><td class="desc-cell" data-label="Behavior">Queries SQLite scan history from clearwing.db</td></tr>
-<tr data-filter-row data-cli-group="CI, Eval & Views"><th>report</th><td data-label="Workflow"><span class="badge">CI, Eval & Views</span></td><td class="path-cell" data-label="Flags">-f, -o</td><td class="desc-cell" data-label="Behavior">Renders a target's latest stored scan as text, JSON, HTML or Markdown; -o writes it to a file</td></tr>
+              <tr data-filter-row data-cli-group="Setup &amp; Config"><th>setup</th><td data-label="Workflow"><span class="badge">Setup &amp; Config</span></td><td class="path-cell" data-label="Flags">init, --provider</td><td class="desc-cell" data-label="Behavior">Interactive wizard for API keys, PKCE OAuth, local LLMs, and roles writing ~/.clearwing/config.yaml</td></tr>
+<tr data-filter-row data-cli-group="Setup &amp; Config"><th>doctor</th><td data-label="Workflow"><span class="badge">Setup &amp; Config</span></td><td class="path-cell" data-label="Flags">--json, --skip-llm-invoke</td><td class="desc-cell" data-label="Behavior">Checks Python, credentials + live PONG, Docker daemon, CLI tools, optional extras, and network</td></tr>
+<tr data-filter-row data-cli-group="Setup &amp; Config"><th>config</th><td data-label="Workflow"><span class="badge">Setup &amp; Config</span></td><td class="path-cell" data-label="Flags">--set, --show-provider</td><td class="desc-cell" data-label="Behavior">Inspects or updates dot-path YAML settings and prints the resolved LLM endpoint</td></tr>
+<tr data-filter-row data-cli-group="Setup &amp; Config"><th>models</th><td data-label="Workflow"><span class="badge">Setup &amp; Config</span></td><td class="path-cell" data-label="Flags">--list-providers, --task</td><td class="desc-cell" data-label="Behavior">Previews vendor-neutral model role resolution, failover chains, and live inference validation</td></tr>
+<tr data-filter-row data-cli-group="Setup &amp; Config"><th>prestage</th><td data-label="Workflow"><span class="badge">Setup &amp; Config</span></td><td class="path-cell" data-label="Flags">preload-images, --export</td><td class="desc-cell" data-label="Behavior">Digest-pins sandbox base images and exports/imports checksummed air-gapped offline bundles</td></tr>
+<tr data-filter-row data-cli-group="Pentest &amp; ASM"><th>interactive</th><td data-label="Workflow"><span class="badge">Pentest &amp; ASM</span></td><td class="path-cell" data-label="Flags">TUI (default), --no-tui</td><td class="desc-cell" data-label="Behavior">Interactive ReAct pentest chat in Textual TUI or Rich REPL with session resume and USD cost cap</td></tr>
+<tr data-filter-row data-cli-group="Pentest &amp; ASM"><th>operate</th><td data-label="Workflow"><span class="badge">Pentest &amp; ASM</span></td><td class="path-cell" data-label="Flags">--mission, --machine-fd</td><td class="desc-cell" data-label="Behavior">Autonomous supervisor loop (OperatorAgent) with verified read-only scan auto-approval and escalations</td></tr>
+<tr data-filter-row data-cli-group="Pentest &amp; ASM"><th>scan</th><td data-label="Workflow"><span class="badge">Pentest &amp; ASM</span></td><td class="path-cell" data-label="Flags">-p, -s, -e, -f</td><td class="desc-cell" data-label="Behavior">Classic CoreEngine port, service, OS, vulnerability scan, and optional exploitation</td></tr>
+<tr data-filter-row data-cli-group="Pentest &amp; ASM"><th>asm</th><td data-label="Workflow"><span class="badge">Pentest &amp; ASM</span></td><td class="path-cell" data-label="Flags">scan, monitor, sweep, list</td><td class="desc-cell" data-label="Behavior">Passive-first external asset discovery, SQLite delta monitoring, sweeps, and KEV/EPSS triage</td></tr>
+<tr data-filter-row data-cli-group="Pentest &amp; ASM"><th>webui</th><td data-label="Workflow"><span class="badge">Pentest &amp; ASM</span></td><td class="path-cell" data-label="Flags">--host, --port 8899</td><td class="desc-cell" data-label="Behavior">Starts FastAPI + WebSocket SPA console with Proof Explorer tab and CLEARWING_WEB_API_KEY auth</td></tr>
+<tr data-filter-row data-cli-group="SourceHunt &amp; Fixes"><th>sourcehunt</th><td data-label="Workflow"><span class="badge">SourceHunt &amp; Fixes</span></td><td class="path-cell" data-label="Flags">--flow legacy|proof|rec</td><td class="desc-cell" data-label="Behavior">Dual-engine vulnerability hunter plus --nday, --reveng, --retro-hunt, --previous-session, --watch</td></tr>
+<tr data-filter-row data-cli-group="SourceHunt &amp; Fixes"><th>campaign</th><td data-label="Workflow"><span class="badge">SourceHunt &amp; Fixes</span></td><td class="path-cell" data-label="Flags">run, status, pause, resume</td><td class="desc-cell" data-label="Behavior">Multi-repo SourceHunt orchestration from YAML with shared findings pool and global budget</td></tr>
+<tr data-filter-row data-cli-group="SourceHunt &amp; Fixes"><th>remediate</th><td data-label="Workflow"><span class="badge">SourceHunt &amp; Fixes</span></td><td class="path-cell" data-label="Flags">run, validate, policy-init</td><td class="desc-cell" data-label="Behavior">Policy-gated fix DTOs, report-only or transactional git apply, encrypted rollback, 3-LLM panel</td></tr>
+<tr data-filter-row data-cli-group="SourceHunt &amp; Fixes"><th>disclose</th><td data-label="Workflow"><span class="badge">SourceHunt &amp; Fixes</span></td><td class="path-cell" data-label="Flags">queue, review, send, verify</td><td class="desc-cell" data-label="Behavior">Human-in-the-loop 90-day CVD workflow, MITRE/HackerOne templates, and SHA-3-224 commitments</td></tr>
+<tr data-filter-row data-cli-group="CI, Eval &amp; Views"><th>ci</th><td data-label="Workflow"><span class="badge">CI, Eval &amp; Views</span></td><td class="path-cell" data-label="Flags">--output json|sarif</td><td class="desc-cell" data-label="Behavior">Headless non-interactive pentest scan with cost/time limits and severity exit codes (0/1/2)</td></tr>
+<tr data-filter-row data-cli-group="CI, Eval &amp; Views"><th>parallel</th><td data-label="Workflow"><span class="badge">CI, Eval &amp; Views</span></td><td class="path-cell" data-label="Flags">--targets, --max-parallel</td><td class="desc-cell" data-label="Behavior">Concurrent multi-target scans via flat or tiered ParallelExecutor</td></tr>
+<tr data-filter-row data-cli-group="CI, Eval &amp; Views"><th>mcp</th><td data-label="Workflow"><span class="badge">CI, Eval &amp; Views</span></td><td class="path-cell" data-label="Flags">stdio</td><td class="desc-cell" data-label="Behavior">Runs JSON-RPC 2.0 MCP server exposing up to 131 Clearwing tools to external agents and IDEs</td></tr>
+<tr data-filter-row data-cli-group="CI, Eval &amp; Views"><th>tool</th><td data-label="Workflow"><span class="badge">CI, Eval &amp; Views</span></td><td class="path-cell" data-label="Flags">catalog, call NAME</td><td class="desc-cell" data-label="Behavior">Prints tool JSON schemas or invokes any registered agent tool directly (--machine-fd supported)</td></tr>
+<tr data-filter-row data-cli-group="CI, Eval &amp; Views"><th>bench</th><td data-label="Workflow"><span class="badge">CI, Eval &amp; Views</span></td><td class="path-cell" data-label="Flags">ossfuzz, compare</td><td class="desc-cell" data-label="Behavior">Runs OSS-Fuzz 5-tier sandboxed crash benchmark and diffs result JSON files</td></tr>
+<tr data-filter-row data-cli-group="CI, Eval &amp; Views"><th>eval</th><td data-label="Workflow"><span class="badge">CI, Eval &amp; Views</span></td><td class="path-cell" data-label="Flags">preprocessing, sourcehunt-*</td><td class="desc-cell" data-label="Behavior">A/B preprocessing eval, Phase-0 ablations, calibration, counterfactuals, and sourcehunt-cutover</td></tr>
+<tr data-filter-row data-cli-group="CI, Eval &amp; Views"><th>visualize</th><td data-label="Workflow"><span class="badge">CI, Eval &amp; Views</span></td><td class="path-cell" data-label="Flags">--proof, vis-network</td><td class="desc-cell" data-label="Behavior">Renders dark-mode callgraphs OR self-contained Proof Explorer HTML from a proof session directory</td></tr>
+<tr data-filter-row data-cli-group="CI, Eval &amp; Views"><th>graph</th><td data-label="Workflow"><span class="badge">CI, Eval &amp; Views</span></td><td class="path-cell" data-label="Flags">D3.js v7</td><td class="desc-cell" data-label="Behavior">Renders interactive HTML attack graph from ~/.clearwing/knowledge_graph.json</td></tr>
+<tr data-filter-row data-cli-group="CI, Eval &amp; Views"><th>sessions</th><td data-label="Workflow"><span class="badge">CI, Eval &amp; Views</span></td><td class="path-cell" data-label="Flags">--target</td><td class="desc-cell" data-label="Behavior">Lists past interactive sessions, USD costs, and captured flags from SessionStore</td></tr>
+<tr data-filter-row data-cli-group="CI, Eval &amp; Views"><th>history</th><td data-label="Workflow"><span class="badge">CI, Eval &amp; Views</span></td><td class="path-cell" data-label="Flags">target filter</td><td class="desc-cell" data-label="Behavior">Queries SQLite scan history from clearwing.db</td></tr>
+<tr data-filter-row data-cli-group="CI, Eval &amp; Views"><th>report</th><td data-label="Workflow"><span class="badge">CI, Eval &amp; Views</span></td><td class="path-cell" data-label="Flags">-f, -o</td><td class="desc-cell" data-label="Behavior">Renders a target's latest stored scan as text, JSON, HTML or Markdown; -o writes it to a file</td></tr>
             </tbody>
           </table>
         </div>
@@ -1945,7 +2209,7 @@ footer.colophon {
         <div class="code-panel">
           <div class="code-bar">
             <span>shell · uv + quality gates + Proof Explorer</span>
-            <button type="button" class="ghost-btn js-only" data-copy-target="quickstart-pre" style="min-block-size:28px;padding:0.15rem 0.65rem;font-size:0.74rem">
+            <button type="button" class="ghost-btn js-only" data-copy-target="quickstart-pre">
               <span class="copy-label">Copy commands</span>
             </button>
           </div>
@@ -2011,7 +2275,7 @@ footer.colophon {
   </main>
 
   <footer class="shell colophon">
-    <span>Clearwing v1.0.0 · Code verified against commit 1197e63 · December 27, 2026</span>
+    <span>Repository counts at commit <a href="https://github.com/spragginsdesigns/clearwing/commit/91fb8a6c925225e81ee241b2223eaa7ec3568b19" target="_blank" rel="noopener noreferrer">91fb8a6</a> · 2026-12-27</span>
     <span>Companion docs: clearwing-onboarding-guide.pdf · clearwing-codebase-guide.md</span>
   </footer>
 
@@ -2222,6 +2486,13 @@ footer.colophon {
         return sortState.dir === "asc" ? cmp : -cmp;
       });
       atlasBody.append(...rows);
+      for (const other of document.querySelectorAll("[data-sort-atlas]")) {
+        const selected = other === btn;
+        const direction = sortState.dir === "asc" ? "ascending" : "descending";
+        other.closest("th").setAttribute("aria-sort", selected ? direction : "none");
+        const arrow = sortState.dir === "asc" ? "↑" : "↓";
+        other.querySelector("span").textContent = selected ? arrow : "↕";
+      }
     });
   }
 
@@ -2238,6 +2509,26 @@ footer.colophon {
         setTimeout(() => { label.textContent = prev; }, 1600);
       } catch {}
     });
+  }
+
+  // Keep diagram labels legible on narrow screens, with an optional full view.
+  for (const diagram of document.querySelectorAll(".diagram-scroll")) {
+    diagram.tabIndex = 0;
+    const controls = document.createElement("div");
+    controls.className = "diagram-controls";
+    const hint = document.createElement("span");
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "ghost-btn";
+    function setFit(fit) {
+      diagram.classList.toggle("fit", fit);
+      hint.textContent = fit ? "Full diagram" : "Scroll sideways to explore";
+      toggle.textContent = fit ? "Enlarge" : "Fit to width";
+    }
+    setFit(false);
+    toggle.onclick = () => setFit(!diagram.classList.contains("fit"));
+    controls.append(hint, toggle);
+    diagram.before(controls);
   }
 
   // Initialize tabs after all state and listeners are ready
