@@ -194,7 +194,7 @@ class CoreEngine:
         generator = ReportGenerator()
         return generator.generate(self.scan_result, format)
 
-    def save_results(self, filepath: str) -> None:
+    def save_results(self) -> None:
         """Save scan results to database."""
         db = Database(self.config.get("database", "path"))
         db.save_scan_result(self.scan_result)

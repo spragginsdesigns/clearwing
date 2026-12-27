@@ -1,0 +1,147 @@
+"""Tests for `clearwing scan -o`, run through the CLI with the network scanners faked."""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+
+import pytest
+from rich.console import Console
+
+from clearwing.core import engine
+from clearwing.data.database import Database
+from clearwing.ui.cli import CLI
+
+TARGET = "192.0.2.10"
+CVE = "CVE-2017-5638"
+OPEN_PORTS = [{"port": 80, "protocol": "tcp", "state": "open", "service": "HTTP"}]
+SERVICES = [{"port": 80, "protocol": "tcp", "service": "HTTP", "version": "Apache 2.4.49"}]
+VULNERABILITIES = [
+    {
+        "cve": CVE,
+        "description": "Apache Struts remote code execution",
+        "cvss": 10.0,
+        "port": 80,
+        "service": "HTTP",
+    }
+]
+
+
+class FakePortScanner:
+    async def scan(self, *args: object) -> list[dict]:
+        return OPEN_PORTS
+
+
+class FakeServiceScanner:
+    services = SERVICES
+
+    async def detect(self, *args: object) -> list[dict]:
+        return self.services
+
+
+class FakeOSScanner:
+    async def detect(self, *args: object) -> str:
+        return "Linux"
+
+
+class FakeVulnerabilityScanner:
+    async def scan(self, *args: object) -> list[dict]:
+        return VULNERABILITIES
+
+    async def close(self) -> None:
+        pass
+
+
+@pytest.fixture(autouse=True)
+def fake_network(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Replace every scanner the engine uses, and keep the default database in tmp_path."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(engine, "PortScanner", FakePortScanner)
+    monkeypatch.setattr(engine, "ServiceScanner", FakeServiceScanner)
+    monkeypatch.setattr(engine, "OSScanner", FakeOSScanner)
+    monkeypatch.setattr(engine, "VulnerabilityScanner", FakeVulnerabilityScanner)
+
+
+def _run_scan(output: io.StringIO, *args: str) -> None:
+    cli = CLI()
+    cli.console = Console(file=output, width=200)
+    cli.run(["scan", TARGET, *args])
+
+
+def test_json_output_file_holds_the_scan(tmp_path: Path) -> None:
+    out = tmp_path / "reports" / "out.json"
+    output = io.StringIO()
+
+    _run_scan(output, "-f", "json", "-o", str(out))
+
+    data = json.loads(out.read_text())
+    assert data["target"] == TARGET
+    assert data["os_info"] == "Linux"
+    assert data["state"] == "completed"
+    assert data["open_ports"] == OPEN_PORTS
+    assert data["services"] == SERVICES
+    assert data["vulnerabilities"] == VULNERABILITIES
+    assert f"Report saved to {out}" in output.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("report_format", "heading"),
+    [
+        ("text", "CLEARWING SCAN REPORT"),
+        ("markdown", "# Clearwing Scan Report"),
+        ("html", "<html"),
+    ],
+)
+def test_output_file_uses_the_requested_format(
+    tmp_path: Path, report_format: str, heading: str
+) -> None:
+    out = tmp_path / "report.out"
+
+    _run_scan(io.StringIO(), "-f", report_format, "-o", str(out))
+
+    report = out.read_text()
+    assert heading in report
+    assert CVE in report
+
+
+def test_output_still_stores_the_scan_in_the_database(tmp_path: Path) -> None:
+    _run_scan(io.StringIO(), "-o", str(tmp_path / "report.txt"))
+
+    stored = Database().get_target(TARGET)
+    assert stored is not None
+    assert Database().get_target_findings(stored["id"])["open_ports"] == OPEN_PORTS
+
+
+def test_failed_write_does_not_claim_the_report_was_saved(tmp_path: Path) -> None:
+    output = io.StringIO()
+
+    # The path is an existing directory, so it cannot be opened for writing.
+    with pytest.raises(OSError):
+        _run_scan(output, "-o", str(tmp_path))
+
+    assert "Report saved" not in output.getvalue()
+
+
+def test_scan_text_that_looks_like_markup_does_not_stop_the_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Rich reads "[/etc/passwd]" as a closing tag and raises MarkupError on it.
+    service = {**SERVICES[0], "version": "banner [/etc/passwd]"}
+    monkeypatch.setattr(FakeServiceScanner, "services", [service])
+    out = tmp_path / "report.txt"
+    output = io.StringIO()
+
+    _run_scan(output, "-o", str(out))
+
+    assert "banner [/etc/passwd]" in out.read_text()
+    assert "banner [/etc/passwd]" in output.getvalue()
+
+
+def test_without_output_prints_the_report_and_writes_no_file(tmp_path: Path) -> None:
+    output = io.StringIO()
+
+    _run_scan(output)
+
+    assert f"[{CVE}] Apache Struts remote code execution" in output.getvalue()
+    assert list(tmp_path.iterdir()) == []

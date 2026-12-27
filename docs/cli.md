@@ -20,11 +20,13 @@ clearwing scan <target>
   [--detect-services]     # banner grab + fingerprint
   [--detect-os]           # TTL + TCP fingerprinting
   [--vuln-scan]           # local CVE DB + NVD API lookup
-  [--output FILE]         # write report to FILE (format by extension)
+  [-f text|json|html|markdown]  # report format; default = text
+  [-o FILE]               # write the report to FILE in the -f format
 ```
 
-Writes to `~/.clearwing/clearwing.db` automatically. Retrieve later
-with `clearwing report` or `clearwing history`.
+The report is always printed. With `-o`, the scan is also stored in
+`clearwing.db` in the current directory; retrieve it later from there with
+`clearwing report <target>` or `clearwing history`.
 
 ## `asm` — attack-surface management
 

@@ -73,8 +73,15 @@ Scan a whole CIDR in parallel:
 clearwing parallel 192.168.1.0/24 --max-concurrent 10
 ```
 
-Results are persisted to a SQLite DB at `~/.clearwing/clearwing.db`.
-View history:
+Write a scan's report to a file with `-o`; `-f` picks the format (`text`,
+`json`, `html` or `markdown`):
+
+```bash
+clearwing scan 192.168.1.10 -f json -o report.json
+```
+
+A scan run with `-o` is also stored in `clearwing.db` in the current
+directory. View stored scans from the same directory:
 
 ```bash
 clearwing history
