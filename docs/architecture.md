@@ -41,7 +41,7 @@ bus.
 
 ## The network-pentest agent (`clearwing.agent.graph`)
 
-A native ReAct loop with 99 bind-tools, driven by `clearwing.agent.runtime`
+A native ReAct loop with 134 bind-tools, driven by `clearwing.agent.runtime`
 on top of `clearwing.llm.native.AsyncLLMClient` (the `genai-pyo3` bridge
 to rust-genai). The graph has two nodes:
 
@@ -325,7 +325,7 @@ relationships.
 
 ## Tool organization
 
-After Phase 4b, the agent tool set lives in seven domain subdirs:
+The agent tool set lives in eight domain subdirs:
 
 ```
 clearwing/agent/tools/
@@ -334,6 +334,8 @@ clearwing/agent/tools/
 ├── hunt/        # sandbox, discovery, analysis, reporting — for
 │                  the source-hunt ReAct hunters, not the network agent
 ├── recon/       # browser_tools, proxy_tools, pivot_tools, jwt_tools, graphql_tools
+├── crypto/      # srp_tools, kdf_tools, vault_tools, credential_tools,
+│                  timing_tools, recovery_tools, mycelium_tools
 ├── ops/         # kali_docker_tool, mcp_tools, dynamic_tool_creator, skill_tools
 ├── data/        # knowledge_tools, memory_tools, analysis_tools, cve_tools
 └── meta/        # utility_tools, remediation_tools, reporting_tools,
@@ -341,7 +343,7 @@ clearwing/agent/tools/
 ```
 
 `clearwing.agent.tools.__init__.get_all_tools()` is a pure aggregator
-that composes the network-agent's 102-tool bind-list. The
+that composes the network-agent's 134-tool bind-list. The
 sourcehunt pipeline uses its own tool factory in
 `clearwing.agent.tools.hunt.__init__.build_hunter_tools(ctx)` — a
 different lineage that never appears in `get_all_tools()`.
