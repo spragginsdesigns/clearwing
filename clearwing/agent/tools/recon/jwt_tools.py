@@ -11,14 +11,23 @@ import base64
 import hashlib
 import hmac
 import json
+import math
+import secrets
 import string
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 from clearwing.agent.tooling import tool
-from clearwing.agent.tools.recon.finding_check_tools import _send_through_proxy
-from clearwing.findings.live_checks import CheckError, HttpRequestSpec, ObservedResponse
+from clearwing.agent.tools.recon.finding_check_tools import send_through_proxy, stored_body
+from clearwing.findings.live_checks import (
+    CheckError,
+    HttpRequestSpec,
+    ObservedResponse,
+    describe_response,
+    is_rate_limit_or_server_error,
+)
 
 # A token arrives from the target or from the model, so its size is capped
 # before anything is decoded.
@@ -88,9 +97,12 @@ _MAX_SECRET_CHARS = 256
 # the comparison needs. Editing "sub" would change the answer either way.
 _PROBE_CLAIM = "clearwing_probe"
 
-# How much of a response body is shown per request, and how much of the
-# original body is offered as the text a recorded check should look for.
-_BODY_EXCERPT_CHARS = 200
+# Spellings of the unsigned algorithm that are tried. A server that refuses
+# "none" by exact comparison may still accept the others.
+_NONE_SPELLINGS = ("none", "None", "NONE")
+
+# How much of the original body is offered as the text a recorded check
+# should look for.
 _CHECK_TEXT_CHARS = 120
 
 
@@ -197,6 +209,10 @@ def _time_claim_status(name: str, value: Any, now: float) -> str:
     # bool is a subclass of int, and True would otherwise read as second 1.
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return "not_a_number"
+    # JSON parsers accept NaN and Infinity. NaN compares false with everything,
+    # so an "exp" of NaN would never read as expired.
+    if not math.isfinite(value):
+        return "not_a_number"
     if name == "exp":
         return "expired" if value <= now else "valid"
     if name == "nbf":
@@ -293,58 +309,110 @@ def _token_with_probe_claim(parsed: ParsedJwt) -> str:
     """The token with one claim added and the original signature kept.
 
     A server that checks the signature must refuse it, because the signature
-    no longer matches the payload.
+    no longer matches the payload. The value is random so the payload changes
+    even if the token already carries a claim of this name.
     """
-    claims = {**parsed.claims, _PROBE_CLAIM: "1"}
+    claims = {**parsed.claims, _PROBE_CLAIM: secrets.token_hex(8)}
     payload_b64 = _base64url_encode(json.dumps(claims, separators=(",", ":")).encode("utf-8"))
     return f"{parsed.header_b64}.{payload_b64}.{parsed.signature_b64}"
 
 
-def _token_with_alg_none(parsed: ParsedJwt) -> str:
-    """The token with its header changed to alg "none" and the signature removed."""
-    header = {**parsed.header, "alg": "none"}
+def _token_with_alg(parsed: ParsedJwt, alg: str) -> str:
+    """The token with its header's alg replaced and the signature removed."""
+    header = {**parsed.header, "alg": alg}
     header_b64 = _base64url_encode(json.dumps(header, separators=(",", ":")).encode("utf-8"))
     return f"{header_b64}.{parsed.payload_b64}."
+
+
+@dataclass(frozen=True)
+class ForgedToken:
+    """A token built from the original that a verifying server must refuse."""
+
+    variant: str
+    how_forged: str
+    token: str
+
+
+def _forged_tokens(parsed: ParsedJwt) -> list[ForgedToken]:
+    """The forged tokens to send, in the order they are sent."""
+    forged = [
+        ForgedToken(
+            "altered_claim",
+            "an added claim and the original signature",
+            _token_with_probe_claim(parsed),
+        )
+    ]
+    for spelling in _NONE_SPELLINGS:
+        forged.append(
+            ForgedToken(
+                f"alg_{spelling}",
+                f'alg "{spelling}" and no signature',
+                _token_with_alg(parsed, spelling),
+            )
+        )
+    return forged
 
 
 def _bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _observation(
-    variant: str, response: ObservedResponse, original: ObservedResponse | None
-) -> dict[str, Any]:
-    """What one request showed, and how it compares with the original token's response.
+def _compare_with_original(
+    response: ObservedResponse, original: ObservedResponse
+) -> tuple[str, str]:
+    """Compare a response with the original token's. Returns an outcome and the reason.
 
-    ``outcome`` is "accepted" when status and body equal the original's,
-    "rejected" when the status differs, and "unclear" when the status is the
-    same but the body is not. The body must match as well because some servers
-    answer a bad token with the success status and an error message.
+    "accepted": same status and the same whole body.
+    "rejected": a different status that is an answer about the request.
+    "unclear":  anything that does not allow either conclusion.
+    "failed":   the request got no response.
+
+    The body must match as well as the status because some servers answer a
+    bad token with the success status and an error message. Equal bodies only
+    count when there is a body and both were seen whole: two empty bodies, or
+    two bodies cut off at the same length, are equal without meaning anything.
     """
-    seen: dict[str, Any] = {
-        "variant": variant,
-        "status_code": response.status_code,
-        "body_excerpt": response.body[:_BODY_EXCERPT_CHARS],
-        "proxy_request_id": response.request_id,
-        "error": response.error,
-    }
-    if original is None:
-        return seen
     if response.error:
-        seen["outcome"] = "failed"
-    elif response.status_code != original.status_code:
-        seen["outcome"] = "rejected"
-    elif response.body == original.body:
-        seen["outcome"] = "accepted"
-    else:
-        seen["outcome"] = "unclear"
-    return seen
+        return "failed", f"the request failed: {response.error}"
+    if is_rate_limit_or_server_error(response.status_code):
+        return (
+            "unclear",
+            f"status {response.status_code} is a rate limit or a server error, "
+            "not an answer about the token",
+        )
+    if response.status_code != original.status_code:
+        return "rejected", f"status {response.status_code}"
+
+    original_body, original_is_whole = stored_body(original)
+    body, body_is_whole = stored_body(response)
+    if not original_body:
+        return "unclear", "same status, and the original response has no body to compare"
+    if not (original_is_whole and body_is_whole):
+        return (
+            "unclear",
+            "same status, but the bodies are longer than the proxy keeps and were cut off, "
+            "so they cannot be compared in full",
+        )
+    if body != original_body:
+        return "unclear", "same status but a different body"
+    return "accepted", "same status and same body"
+
+
+def _observation(variant: str, response: ObservedResponse) -> dict[str, Any]:
+    return {"variant": variant, **describe_response(response)}
+
+
+def _compared_observation(
+    variant: str, response: ObservedResponse, original: ObservedResponse
+) -> dict[str, Any]:
+    """What one request showed, with its outcome against the original token's response."""
+    outcome, reason = _compare_with_original(response, original)
+    return {**_observation(variant, response), "outcome": outcome, "reason": reason}
 
 
 def _signature_finding_check(
     request: HttpRequestSpec,
-    forged_token: str,
-    how_forged: str,
+    forged: ForgedToken,
     original: ObservedResponse,
     without_token: ObservedResponse,
 ) -> dict[str, Any]:
@@ -355,13 +423,13 @@ def _signature_finding_check(
     """
     check: dict[str, Any] = {
         "description": (
-            f"JWT signature is not verified at {request.url}: a token with {how_forged} "
+            f"JWT signature is not verified at {request.url}: a token with {forged.how_forged} "
             "is accepted like the original token"
         ),
         "severity": "high",
         "method": request.method,
         "url": request.url,
-        "headers": _bearer(forged_token),
+        "headers": _bearer(forged.token),
         "control_url": request.url,
         "control_headers": {},
         "expect_status": original.status_code,
@@ -375,7 +443,10 @@ def _signature_finding_check(
 
 
 def _signature_result(
-    status: str, evidence: str, observations: list[dict[str, Any]], check: dict[str, Any] | None
+    status: str,
+    evidence: str,
+    observations: list[dict[str, Any]],
+    check: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "status": status,
@@ -386,64 +457,99 @@ def _signature_result(
     }
 
 
+def _send_forged_tokens(
+    parsed: ParsedJwt,
+    original_token: str,
+    original: ObservedResponse,
+    send: Callable[[dict[str, str]], ObservedResponse],
+) -> list[tuple[ForgedToken, dict[str, Any]]]:
+    """Send each forged token and pair it with what was seen."""
+    results = []
+    for forged in _forged_tokens(parsed):
+        # A "forged" token that is the original proves nothing by being accepted.
+        if forged.token == original_token:
+            seen = {
+                "variant": forged.variant,
+                "outcome": "not_sent",
+                "reason": "the forged token equals the original token",
+            }
+        else:
+            seen = _compared_observation(forged.variant, send(_bearer(forged.token)), original)
+        results.append((forged, seen))
+    return results
+
+
 @tool
 def jwt_test_signature_checks(url: str, token: str, method: str = "GET") -> dict:
     """Test whether an endpoint checks the signature of a JWT sent as a Bearer token.
 
-    Sends at most four requests through the proxy, all to ``url``:
+    Sends at most six requests through the proxy, all to ``url``:
 
     1. the original token, which must get a 2xx response;
     2. no token, which must get a different status, or the endpoint is not
        protected and nothing about the JWT can be concluded;
     3. the token with one claim added and the original signature;
-    4. the token with alg "none" and no signature.
+    4. to 6. the token with alg "none", "None" and "NONE" and no signature.
 
-    Requests 3 and 4 are only sent if 1 and 2 came out as required. A forged
+    Requests 3 to 6 are only sent if 1 and 2 came out as required. A forged
     token counts as accepted only if its response has the same status and the
-    same body as the original token's.
+    same body as the original token's, the body is not empty, and both bodies
+    were seen whole (the proxy keeps the first 10000 characters). A 429 or 5xx
+    response is never read as acceptance or refusal.
 
     When a forged token is accepted, ``finding_check`` holds the arguments for
     ``record_http_finding``. Pass them unchanged to record the finding, then
     call ``replay_finding`` to reproduce it.
 
     Args:
-        url: Full http(s) URL of an endpoint that accepts the token.
+        url: Full http(s) URL of an endpoint that accepts the token. Choose an
+            endpoint that only reads: it is requested up to six times, the
+            first time with the valid token.
         token: A JWT the endpoint currently accepts.
-        method: HTTP method to use (default: GET).
+        method: HTTP method to use (default: GET). HEAD is refused, because
+            its responses have no body to compare.
 
     Returns:
         Dict with keys status, vulnerable, evidence, observations and
         finding_check. status is one of:
         "signature_not_verified" - a forged token was accepted (vulnerable is true);
-        "forgeries_rejected" - both forged tokens got a different status;
+        "forgeries_rejected" - every forged token got a different status;
         "endpoint_not_protected" - the endpoint answers the same without a token;
         "token_not_accepted" - the original token did not get a 2xx response;
         "inconclusive" - the responses do not allow a conclusion;
-        "error" - the token or the URL is malformed, nothing was sent.
-        Only the first 5000 characters of a response body are compared.
+        "error" - the token, the URL or the method cannot be used, nothing was sent.
+        Each observation of a compared request carries an outcome ("accepted",
+        "rejected", "unclear", "failed" or "not_sent") and the reason for it.
     """
     try:
         parsed = parse_jwt(token)
     except JwtFormatError as error:
-        return _signature_result("error", f"not a JWT: {error}", [], None)
+        return _signature_result("error", f"not a JWT: {error}", [])
     try:
         request = HttpRequestSpec.from_dict({"method": method, "url": url}, what="request")
     except CheckError as error:
-        return _signature_result("error", str(error), [], None)
+        return _signature_result("error", str(error), [])
+    if request.method == "HEAD":
+        return _signature_result(
+            "error",
+            "HEAD responses have no body, so an accepted token cannot be told from a "
+            "refused one that gets the same status; use GET",
+            [],
+        )
+    original_token = token.strip()
 
     def send(headers: dict[str, str]) -> ObservedResponse:
-        return _send_through_proxy(
+        return send_through_proxy(
             HttpRequestSpec(method=request.method, url=request.url, headers=headers)
         )
 
-    original = send(_bearer(token.strip()))
-    observations = [_observation("original_token", original, None)]
+    original = send(_bearer(original_token))
+    observations = [_observation("original_token", original)]
     if original.error:
         return _signature_result(
             "inconclusive",
             f"the request with the original token failed: {original.error}",
             observations,
-            None,
         )
     if not 200 <= original.status_code <= 299:
         return _signature_result(
@@ -451,98 +557,91 @@ def jwt_test_signature_checks(url: str, token: str, method: str = "GET") -> dict
             f"the original token got status {original.status_code}, not a 2xx response, "
             "so there is no accepted response to compare forged tokens with",
             observations,
-            None,
         )
 
     without_token = send({})
-    observations.append(_observation("no_token", without_token, original))
-    if without_token.error:
+    no_token_seen = _compared_observation("no_token", without_token, original)
+    observations.append(no_token_seen)
+    if no_token_seen["outcome"] == "accepted":
+        return _signature_result(
+            "endpoint_not_protected",
+            f"the endpoint answers status {original.status_code} with the same body with "
+            "and without the token, so it does not require the token and nothing about "
+            "the JWT can be concluded",
+            observations,
+        )
+    if no_token_seen["outcome"] != "rejected":
         return _signature_result(
             "inconclusive",
-            f"the request without a token failed: {without_token.error}",
+            f"the request without a token does not show that the endpoint needs one: "
+            f"{no_token_seen['reason']}",
             observations,
-            None,
-        )
-    if without_token.status_code == original.status_code:
-        if without_token.body == original.body:
-            return _signature_result(
-                "endpoint_not_protected",
-                f"the endpoint answers status {original.status_code} with the same body with "
-                "and without the token, so it does not require the token and nothing about "
-                "the JWT can be concluded",
-                observations,
-                None,
-            )
-        return _signature_result(
-            "inconclusive",
-            f"the endpoint answers status {original.status_code} with and without the token "
-            "but with different bodies, so the status cannot tell an accepted token from a "
-            "refused one; compare the bodies by hand",
-            observations,
-            None,
         )
 
-    forged_tokens = [
-        ("altered_claim", "an added claim and the original signature", _token_with_probe_claim),
-        ("alg_none", 'alg "none" and no signature', _token_with_alg_none),
-    ]
-    check = None
-    accepted: list[str] = []
-    for variant, how_forged, build in forged_tokens:
-        forged_token = build(parsed)
-        response = send(_bearer(forged_token))
-        seen = _observation(variant, response, original)
-        observations.append(seen)
-        if seen["outcome"] != "accepted":
-            continue
-        accepted.append(how_forged)
-        if check is None:
-            check = _signature_finding_check(
-                request, forged_token, how_forged, original, without_token
-            )
-
-    outcomes = [seen["outcome"] for seen in observations[2:]]
+    forged_results = _send_forged_tokens(parsed, original_token, original, send)
+    observations.extend(seen for _, seen in forged_results)
     summary = (
-        f"original token: status {original.status_code}; no token: status "
-        f"{without_token.status_code}; altered claim: {outcomes[0]} "
-        f"(status {observations[2]['status_code']}); alg none: {outcomes[1]} "
-        f"(status {observations[3]['status_code']})"
+        f"original token: status {original.status_code}; "
+        f"no token: status {without_token.status_code}; "
+        + "; ".join(
+            f"{forged.variant}: {seen['outcome']} ({seen['reason']})"
+            for forged, seen in forged_results
+        )
     )
+
+    accepted = [forged for forged, seen in forged_results if seen["outcome"] == "accepted"]
     if accepted:
         return _signature_result(
             "signature_not_verified",
-            f"a token with {' and a token with '.join(accepted)} got the same status and body "
-            f"as the original token. {summary}",
+            "accepted with the same status and body as the original token: a token with "
+            + ", and a token with ".join(forged.how_forged for forged in accepted)
+            + f". {summary}",
             observations,
-            check,
+            _signature_finding_check(request, accepted[0], original, without_token),
         )
-    if all(outcome == "rejected" for outcome in outcomes):
+    if all(seen["outcome"] == "rejected" for _, seen in forged_results):
         return _signature_result(
             "forgeries_rejected",
-            f"both forged tokens got a different status than the original token. {summary}. "
+            f"every forged token got a different status than the original token. {summary}. "
             "This does not show that the key is strong or that other algorithms are refused",
             observations,
-            None,
         )
     return _signature_result(
         "inconclusive",
         "no forged token got the original token's exact response, but not every one was "
         f"refused with a different status. {summary}",
         observations,
-        None,
     )
 
 
-def _candidate_secrets(wordlist: list[str] | None) -> list[str]:
-    """The built-in secrets followed by the caller's, without repeats and within limits."""
+def _can_be_encoded(text: str) -> bool:
+    """False for text such as a lone surrogate, which UTF-8 cannot encode."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _candidate_secrets(wordlist: list[str] | None) -> tuple[list[str], int]:
+    """The built-in secrets followed by the caller's, and how many of those were skipped.
+
+    An entry is skipped if it is not text, is too long or cannot be encoded.
+    Repeats are dropped without being counted.
+    """
     candidates = list(_COMMON_SECRETS)
     seen = set(candidates)
+    skipped = 0
     for entry in (wordlist or [])[:_MAX_WORDLIST_ENTRIES]:
-        if not isinstance(entry, str) or len(entry) > _MAX_SECRET_CHARS or entry in seen:
-            continue
-        seen.add(entry)
-        candidates.append(entry)
-    return candidates
+        usable = (
+            isinstance(entry, str) and len(entry) <= _MAX_SECRET_CHARS and _can_be_encoded(entry)
+        )
+        if not usable:
+            skipped += 1
+        elif entry not in seen:
+            seen.add(entry)
+            candidates.append(entry)
+    return candidates, skipped
 
 
 @tool
@@ -564,10 +663,12 @@ def jwt_crack_hmac_secret(token: str, wordlist: list[str] | None = None) -> dict
         wordlist: Extra candidate secrets to try after the built-in list.
 
     Returns:
-        Dict with keys status, cracked, secret, algorithm, attempts and
-        evidence. status is "cracked", "not_cracked", "not_implemented" (the
-        token's algorithm is not HMAC, so there is no shared secret to find)
-        or "error" (not a JWT, or no signature to compare with).
+        Dict with keys status, cracked, secret, algorithm, attempts,
+        skipped_candidates and evidence. status is "cracked", "not_cracked",
+        "not_hmac" (the token's algorithm is not HMAC, so there is no shared
+        secret to find) or "error" (not a JWT, or no signature to compare
+        with). skipped_candidates counts wordlist entries that were not tried
+        because they are not text, are too long or cannot be encoded.
     """
     try:
         parsed = parse_jwt(token)
@@ -578,7 +679,7 @@ def jwt_crack_hmac_secret(token: str, wordlist: list[str] | None = None) -> dict
     digest = _HMAC_DIGESTS.get(algorithm)
     if digest is None:
         return _crack_result(
-            "not_implemented",
+            "not_hmac",
             f"alg {algorithm or 'missing'} is not HS256, HS384 or HS512; "
             "only HMAC signatures have a shared secret to guess",
             algorithm,
@@ -591,8 +692,9 @@ def jwt_crack_hmac_secret(token: str, wordlist: list[str] | None = None) -> dict
         )
     signature = _base64url_decode(parsed.signature_b64)
 
+    candidates, skipped = _candidate_secrets(wordlist)
     attempts = 0
-    for candidate in _candidate_secrets(wordlist):
+    for candidate in candidates:
         attempts += 1
         recomputed = hmac.new(candidate.encode("utf-8"), parsed.signing_input, digest).digest()
         if hmac.compare_digest(recomputed, signature):
@@ -603,6 +705,7 @@ def jwt_crack_hmac_secret(token: str, wordlist: list[str] | None = None) -> dict
                 algorithm,
                 candidate,
                 attempts,
+                skipped,
             )
     return _crack_result(
         "not_cracked",
@@ -611,11 +714,17 @@ def jwt_crack_hmac_secret(token: str, wordlist: list[str] | None = None) -> dict
         algorithm,
         None,
         attempts,
+        skipped,
     )
 
 
 def _crack_result(
-    status: str, evidence: str, algorithm: str, secret: str | None, attempts: int
+    status: str,
+    evidence: str,
+    algorithm: str,
+    secret: str | None,
+    attempts: int,
+    skipped: int = 0,
 ) -> dict[str, Any]:
     return {
         "status": status,
@@ -623,6 +732,7 @@ def _crack_result(
         "secret": secret,
         "algorithm": algorithm,
         "attempts": attempts,
+        "skipped_candidates": skipped,
         "evidence": evidence,
     }
 

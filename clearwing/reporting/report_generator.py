@@ -5,7 +5,11 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader
 
-from clearwing.findings.live_checks import check_summary, evidence_label
+from clearwing.findings.live_checks import (
+    check_summary,
+    evidence_label,
+    finding_without_credentials,
+)
 
 from .safety import markdown_inline, markdown_table_cell, redact_text, redact_tree
 
@@ -171,7 +175,11 @@ class ReportGenerator:
             "state": scan_result.state.value,
             "open_ports": scan_result.open_ports,
             "services": scan_result.services,
-            "vulnerabilities": scan_result.vulnerabilities,
+            # The JSON report prints a finding's whole check, headers included.
+            "vulnerabilities": [
+                finding_without_credentials(vuln) if isinstance(vuln, dict) else vuln
+                for vuln in scan_result.vulnerabilities
+            ],
             "exploits": scan_result.exploits,
             "errors": scan_result.errors,
         }

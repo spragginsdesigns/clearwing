@@ -14,6 +14,12 @@ from typing import Any
 
 from clearwing.agent.tooling import tool
 
+# How much of a response body proxy_request returns to its caller, and how
+# much the history keeps. Tools that compare bodies need both numbers to know
+# whether they saw a whole body or a cut one.
+RETURNED_BODY_CHARS = 5000
+HISTORY_BODY_CHARS = 10000
+
 
 class _ExactCaseHTTPMixin:
     """urllib transport that does not title-case caller header names.
@@ -120,7 +126,7 @@ class ProxyHistory:
                 request_body=request_body,
                 status_code=status_code,
                 response_headers=response_headers or {},
-                response_body=response_body[:10000],  # truncate large bodies
+                response_body=response_body[:HISTORY_BODY_CHARS],  # truncate large bodies
                 duration_ms=duration_ms,
             )
             self._entries.append(entry)
@@ -271,7 +277,7 @@ def proxy_request(
         "request_id": entry.id,
         "status_code": status_code,
         "response_headers": resp_headers,
-        "response_body": resp_body[:5000],  # truncate for LLM context
+        "response_body": resp_body[:RETURNED_BODY_CHARS],  # truncate for LLM context
         "duration_ms": duration_ms,
     }
 

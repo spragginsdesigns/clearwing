@@ -7,6 +7,7 @@ report generator, which are the paths a real run takes.
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -214,7 +215,7 @@ class TestRealPositive:
         """The check travels with the finding, so a stored finding dict is enough."""
         finding = _record_traversal(target)
 
-        replayed = replay_finding_check(finding, finding_check_tools._send_through_proxy)
+        replayed = replay_finding_check(finding, finding_check_tools.send_through_proxy)
 
         assert replayed["evidence_level"] == "reproduced"
         assert finding["evidence_level"] == "observed"  # the input is not changed
@@ -343,7 +344,7 @@ class TestBehaviourChangedSinceRecording:
         def send_with_dead_control(request):
             if request.url.endswith(HARMLESS_PATH):
                 return ObservedResponse(status_code=0, body="", error="connection reset")
-            return finding_check_tools._send_through_proxy(request)
+            return finding_check_tools.send_through_proxy(request)
 
         replayed = replay_finding_check(finding, send_with_dead_control)
 
@@ -561,6 +562,59 @@ class TestExpectedTextThatIsAlreadyInTheRequest:
 
         assert "| Evidence level | Check |" in _report("markdown", [finding])
         assert "<th>Evidence level</th><th>Check</th>" in _report("html", [finding])
+
+
+class TestCredentialsInAChecksHeaders:
+    """A check can carry a session; outputs name the header and hide its value."""
+
+    HEADERS = {
+        "Authorization": "Token abcdefgh",
+        "Cookie": "session=s3ss10nvalue42",
+        "Accept": "text/plain",
+    }
+
+    def _record(self, target) -> dict:
+        return _record_traversal(
+            target, headers=dict(self.HEADERS), control_headers={"cookie": "session=c0ntr0lvalue"}
+        )
+
+    @pytest.mark.parametrize("report_format", ["text", "json", "html", "markdown"])
+    def test_reports_do_not_print_credential_header_values(self, target, report_format):
+        report = _report(report_format, [self._record(target)])
+
+        assert "abcdefgh" not in report
+        assert "s3ss10nvalue42" not in report
+        assert "c0ntr0lvalue" not in report
+
+    def test_json_report_keeps_the_header_names_and_harmless_values(self, target):
+        report = json.loads(_report("json", [self._record(target)]))
+        check = report["vulnerabilities"][0]["check"]
+
+        assert check["request"]["headers"] == {
+            "Authorization": "[redacted]",
+            "Cookie": "[redacted]",
+            "Accept": "text/plain",
+        }
+        assert check["control"]["headers"] == {"cookie": "[redacted]"}
+
+    def test_operator_result_does_not_carry_credential_header_values(self, target):
+        state: dict = {}
+        _apply("record_http_finding", self._record(target), state)
+        findings = _operator_findings(state)
+
+        assert findings[0]["check"]["request"]["headers"]["Cookie"] == "[redacted]"
+        assert "s3ss10nvalue42" not in json.dumps(findings)
+        assert "abcdefgh" not in json.dumps(findings)
+
+    def test_stored_check_keeps_its_headers_so_replay_still_sends_them(self, target):
+        finding = self._record(target)
+        _report("json", [finding])
+
+        replayed = replay_finding.invoke({"finding_id": finding["id"]})
+        assert replayed["evidence_level"] == "reproduced"
+        sent = _proxy_history.get_all()[-2].request_headers
+        assert sent["Cookie"] == "session=s3ss10nvalue42"
+        assert sent["Authorization"] == "Token abcdefgh"
 
 
 class TestEvidenceLadder:
