@@ -17,7 +17,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from clearwing.agent.tools.hunt import (
     HunterContext,
@@ -68,7 +68,8 @@ def _sanitize_path_component(value: str) -> str:
 
 def _trajectory_path(ctx: HunterContext) -> Path:
     if ctx.trajectory_dir is not None:
-        return Path(ctx.trajectory_dir) / "transcript.jsonl"
+        # The slot is declared `object`, but every caller sets it to a Path.
+        return Path(cast(Path, ctx.trajectory_dir)) / "transcript.jsonl"
     session = _sanitize_path_component(ctx.session_id or "no_session")
     rel_file = _sanitize_path_component((ctx.file_path or "unknown").replace("/", "__"))
     return _trajectory_base_dir() / session / f"{rel_file}.jsonl"
@@ -1197,7 +1198,9 @@ def _target_window_initial_message(file_target: FileTarget) -> str | None:
     end_line = file_target.get("target_end_line")
     total_lines = file_target.get("target_total_lines")
     absolute_path = file_target.get("absolute_path")
-    if not all(isinstance(value, int) for value in (start_line, end_line, total_lines)):
+    if not (
+        isinstance(start_line, int) and isinstance(end_line, int) and isinstance(total_lines, int)
+    ):
         return None
     if not absolute_path or start_line < 1 or end_line < start_line or total_lines < end_line:
         return None
@@ -1761,7 +1764,10 @@ class NativeHunter:
                     )
                 # Coverage note: how many files in the subsystem haven't been opened yet
                 if self.ctx.subsystem is not None:
-                    subsystem_files = {ft.get("path", "") for ft in self.ctx.subsystem.files}
+                    # The slot is declared `object`; build_subsystem_hunter_agent
+                    # is the only place that sets it.
+                    subsystem = cast(SubsystemTarget, self.ctx.subsystem)
+                    subsystem_files = {ft.get("path", "") for ft in subsystem.files}
                     unopened = subsystem_files - files_visited
                     if unopened:
                         sitrep += (
