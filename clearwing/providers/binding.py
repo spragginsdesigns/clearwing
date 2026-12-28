@@ -26,6 +26,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
+from clearwing.llm.json_extract import json_bool
 from clearwing.llm.native import _model_supports_reasoning_effort
 
 # ---------------------------------------------------------------------------
@@ -161,6 +162,12 @@ def validate_agent_limits(route: str, d: Mapping | None) -> list[str]:
     return problems
 
 
+def _flag(d: Mapping, key: str, default: bool) -> bool:
+    """Read an on/off setting. A quoted "false" is text, and bool("false") is True."""
+    value = d.get(key, default)
+    return json_bool(value, default=bool(value))
+
+
 @dataclass(frozen=True)
 class ReasoningSupport:
     """What reasoning a model can do.
@@ -199,22 +206,22 @@ class ModelCapabilities:
         r = d.get("reasoning")
         if isinstance(r, Mapping):
             reasoning = ReasoningSupport(
-                supported=bool(r.get("supported", True)),
+                supported=_flag(r, "supported", True),
                 levels=tuple(normalize_reasoning(x) for x in (r.get("levels") or ())),
-                can_disable=bool(r.get("can_disable", True)),
+                can_disable=_flag(r, "can_disable", True),
             )
-        elif isinstance(r, bool):
-            reasoning = ReasoningSupport(supported=r)
+        elif isinstance(r, (bool, str)):
+            reasoning = ReasoningSupport(supported=_flag(d, "reasoning", True))
         else:
             reasoning = ReasoningSupport()
         return cls(
             context_window=d.get("context_window"),
             max_output_tokens=d.get("max_output_tokens"),
-            tools=bool(d.get("tools", True)),
-            parallel_tools=bool(d.get("parallel_tools", True)),
-            structured_output=bool(d.get("structured_output", True)),
-            vision=bool(d.get("vision", False)),
-            streaming=bool(d.get("streaming", True)),
+            tools=_flag(d, "tools", True),
+            parallel_tools=_flag(d, "parallel_tools", True),
+            structured_output=_flag(d, "structured_output", True),
+            vision=_flag(d, "vision", False),
+            streaming=_flag(d, "streaming", True),
             reasoning=reasoning,
         )
 
