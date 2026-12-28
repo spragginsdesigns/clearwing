@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import io
 import json
 import math
 import os
@@ -25,6 +26,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from genai_pyo3 import ChatResponse
+from rich.console import Console
 
 from clearwing.llm import ToolCall
 from clearwing.sandbox.container import ExecResult
@@ -230,6 +232,14 @@ class TestElaborationAgentNoSandbox:
 
 
 class TestElaborationTools:
+    def test_execute_without_a_sandbox_says_so(self):
+        from clearwing.agent.tools.hunt.sandbox import HunterContext
+
+        ctx = HunterContext(repo_path="/tmp", file_path="src/main.c")
+        tools = build_elaboration_tools(ctx, _make_finding())
+        execute = next(t for t in tools if t.name == "execute")
+        assert execute.handler(command="id") == {"error": "no sandbox available"}
+
     def test_tools_include_record(self):
         from clearwing.agent.tools.hunt.sandbox import HunterContext
 
@@ -579,6 +589,7 @@ class TestElaborateCommand:
             + ["--elaborate-session", "session-1", *options]
         )
         cli = MagicMock()
+        cli.console.print.side_effect = Console(file=io.StringIO()).print
         cli.config.get_providers_config.return_value = {
             "providers": {"local": {"base_url": "http://localhost:1/v1", "api_key": "unused"}},
             "routes": {"default": "local"},
@@ -609,13 +620,13 @@ class TestElaborateCommand:
     @pytest.mark.parametrize(
         ("tool_name", "arguments", "expected"),
         [
-            ("execute", {"command": "id"}, "no sandbox available"),
+            ("execute", {"command": "id"}, "uid=0(root)"),
             ("execute", {}, "missing 1 required positional argument"),
             ("no_such_tool", {}, "unknown tool: no_such_tool"),
         ],
     )
     def test_every_tool_call_is_answered_before_the_next_turn(
-        self, tmp_path, monkeypatch, tool_name, arguments, expected
+        self, tmp_path, monkeypatch, sandbox_class, tool_name, arguments, expected
     ):
         calls = [ToolCall(f"call-{n}", tool_name, json.dumps(arguments)) for n in (1, 2)]
         replies = iter([calls, []])
@@ -735,3 +746,85 @@ class TestElaborateAutoSandbox:
             runner.prepare_sandbox()
 
         preprocessor.cleanup.assert_called_once_with()
+
+
+class TestElaborateInteractiveSandbox:
+    """``--elaborate ID`` gives the guided session the same sandbox a hunt uses."""
+
+    # Quick depth hunts without a sandbox, but elaboration always needs one.
+    @pytest.mark.parametrize("depth", ["standard", "quick"])
+    def test_tools_run_in_the_sandbox(self, tmp_path, monkeypatch, sandbox_class, depth):
+        (tmp_path / "codec.c").write_text("int main(void) { return 0; }\n")
+        upgrade = {"elaborated": True, "upgraded_impact": "code_execution"}
+        TestElaborateAutoSandbox._fake_llm(
+            monkeypatch,
+            [ToolCall("call-1", "execute", json.dumps({"command": "id"}))],
+            [ToolCall("call-2", "record_elaboration_result", json.dumps(upgrade))],
+        )
+
+        typed = ["look around", "record it"]
+        code, _output = TestElaborateCommand._run_cli(
+            tmp_path, monkeypatch, typed, "--elaborate", "hunter-abc", "--depth", depth
+        )
+
+        assert code == 0
+        assert sandbox_class.call_args.kwargs["repo_path"] == str(tmp_path)
+        assert sandbox_class.call_args.kwargs["languages"] == ["c"]
+        manager = sandbox_class.return_value
+        assert manager.spawn.call_args.kwargs["writable_workspace"] is True
+        assert manager.spawn.return_value.exec.call_args.args == ("id",)
+        manager.cleanup.assert_called_once_with(remove_image=False)
+        saved = tmp_path / "out" / "session-1" / "elaborations" / "hunter-abc.json"
+        assert json.loads(saved.read_text())["upgraded_impact"] == "code_execution"
+
+    @pytest.mark.parametrize("failing_step", ["prepare_environment", "spawn"])
+    def test_reports_why_there_is_no_sandbox(
+        self, tmp_path, monkeypatch, sandbox_class, failing_step
+    ):
+        manager = sandbox_class.return_value
+        getattr(manager, failing_step).side_effect = RuntimeError("cannot reach the Docker daemon")
+        requests = TestElaborateAutoSandbox._fake_llm(monkeypatch)
+
+        code, output = TestElaborateCommand._run_cli(
+            tmp_path, monkeypatch, ["quit"], "--elaborate", "hunter-abc"
+        )
+
+        assert code == 1
+        assert "Elaboration was not attempted" in output
+        assert "cannot reach the Docker daemon" in output
+        assert "Type your guidance" not in output
+        assert requests == []
+        # A manager that was never prepared has nothing to clean up.
+        assert manager.cleanup.call_count == (1 if failing_step == "spawn" else 0)
+
+    def test_sandbox_is_cleaned_up_when_a_turn_is_interrupted(
+        self, tmp_path, monkeypatch, sandbox_class
+    ):
+        llm = MagicMock()
+        llm.achat = AsyncMock(side_effect=KeyboardInterrupt)
+        monkeypatch.setattr(
+            "clearwing.providers.ProviderManager.get_native_client", lambda *_args: llm
+        )
+
+        with pytest.raises(KeyboardInterrupt):
+            TestElaborateCommand._run_cli(
+                tmp_path, monkeypatch, ["go"], "--elaborate", "hunter-abc"
+            )
+
+        sandbox_class.return_value.cleanup.assert_called_once_with(remove_image=False)
+
+    def test_bracketed_command_output_reaches_the_model(self, tmp_path, monkeypatch, sandbox_class):
+        listing = "[/usr/bin/gcc]"
+        sandbox_class.return_value.spawn.return_value.exec.return_value = ExecResult(
+            exit_code=0, stdout=listing, stderr=""
+        )
+        requests = TestElaborateAutoSandbox._fake_llm(
+            monkeypatch, [ToolCall("call-1", "execute", json.dumps({"command": "ls"}))], []
+        )
+
+        TestElaborateCommand._run_cli(
+            tmp_path, monkeypatch, ["look", "go on", "quit"], "--elaborate", "hunter-abc"
+        )
+
+        tool_result = next(message for message in requests[1] if message.role == "tool")
+        assert listing in tool_result.content
