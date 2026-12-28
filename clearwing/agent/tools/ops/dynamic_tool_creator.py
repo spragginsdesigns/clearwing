@@ -1,4 +1,5 @@
 import json
+import keyword
 import os
 import re
 import subprocess
@@ -55,7 +56,8 @@ if __name__ == "__main__":
 
 
 def _validate_tool_name(name: str) -> bool:
-    return bool(_NAME_RE.fullmatch(name))
+    # Names are written into generated source as `async def <name>(...)`.
+    return bool(_NAME_RE.fullmatch(name)) and not keyword.iskeyword(name)
 
 
 def _validate_parameters(parameters: list[dict]) -> str | None:
@@ -65,6 +67,8 @@ def _validate_parameters(parameters: list[dict]) -> str | None:
         ptype = p.get("type", "str")
         if not isinstance(pname, str) or not _NAME_RE.fullmatch(pname):
             return f"Invalid parameter name: {pname!r}"
+        if keyword.iskeyword(pname):
+            return f"Invalid parameter name: {pname!r} is a Python keyword"
         if ptype not in _ALLOWED_PARAM_TYPES:
             return f"Invalid parameter type: {ptype!r}"
     return None
@@ -192,9 +196,10 @@ def create_custom_tool(
 
     Args:
         tool_name: Name for the tool (lowercase alphanumeric and underscores,
-            max 41 chars, must not start with a digit).
+            max 41 chars, must not start with a digit or be a Python keyword).
         description: Description of what the tool does.
         parameters: List of parameter dicts with keys: name, type, description.
+            ``name`` follows the same rules as ``tool_name``.
             ``type`` must be one of str, int, float, bool, dict, list.
         python_code: Python code for the function body (will be indented).
 
@@ -228,7 +233,8 @@ def create_custom_tool(
             "tool_name": tool_name,
             "message": (
                 "Invalid tool name. Use lowercase letters, digits and "
-                "underscores only (max 41 chars, cannot start with a digit)."
+                "underscores only (max 41 chars, cannot start with a digit "
+                "or be a Python keyword)."
             ),
         }
 
