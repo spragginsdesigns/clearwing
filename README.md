@@ -25,12 +25,13 @@ records the evidence behind each finding so reviewers can see what still needs v
 ## About this fork
 
 This is Austin Spraggins's fork of
-[Lazarus-ai-OSS/clearwing](https://github.com/Lazarus-ai-OSS/clearwing). It is
-independent work: nothing here has been submitted upstream. Every change went
-in through a pull request in this repository, with a regression test and a
-description of how it was checked.
+[Lazarus-ai-OSS/clearwing](https://github.com/Lazarus-ai-OSS/clearwing).
+Nothing here has been submitted upstream.
+
 [The merged pull requests](https://github.com/spragginsdesigns/clearwing/pulls?q=is%3Apr+is%3Amerged)
-are the full record. In outline:
+explain what changed and how it was checked. The
+[commit history](https://github.com/spragginsdesigns/clearwing/commits/main/)
+also includes documentation changes committed directly to `main`.
 
 - **A finding has to be reproduced before it is called reproduced.** A scan
   that crashed no longer posts a green check (#29). A target that failed to
