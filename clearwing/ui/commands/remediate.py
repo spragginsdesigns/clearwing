@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+from rich.markup import escape
 from rich.table import Table
 
 
@@ -198,7 +199,7 @@ def _handle_status(cli, args) -> None:
     table.add_column("Status")
     table.add_column("Count", justify="right")
     for status, count in sorted(counts.items()):
-        table.add_row(status, str(count))
+        table.add_row(escape(status), f"{count:d}")
     cli.console.print(table if counts else "[yellow]No remediation DTOs found.[/yellow]")
 
 
@@ -207,11 +208,11 @@ def _handle_policy_init(cli, args) -> None:
 
     target = Path(args.path).expanduser()
     if target.exists() and not args.force:
-        cli.console.print(f"[red]Refusing to overwrite {target}; pass --force[/red]")
+        cli.console.print(f"[red]Refusing to overwrite {escape(str(target))}; pass --force[/red]")
         return
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(default_policy_document(), encoding="utf-8")
-    cli.console.print(f"[green]Wrote remediation policy to {target}[/green]")
+    cli.console.print(f"[green]Wrote remediation policy to {escape(str(target))}[/green]")
 
 
 def _dynamic_validator(args, repo: Path):
@@ -230,6 +231,8 @@ def _print_results(cli, results, output: Path) -> None:
     table.add_column("Validation")
     for dto in results:
         validation = dto.validation.status if dto.validation else "—"
-        table.add_row(dto.finding.id, dto.mode, dto.status, validation)
+        table.add_row(
+            escape(dto.finding.id), escape(dto.mode), escape(dto.status), escape(validation)
+        )
     cli.console.print(table)
-    cli.console.print(f"[dim]Workspace: {output.expanduser().resolve()}[/dim]")
+    cli.console.print(f"[dim]Workspace: {escape(str(output.expanduser().resolve()))}[/dim]")

@@ -4,6 +4,8 @@ import tempfile
 import webbrowser
 from pathlib import Path
 
+from rich.markup import escape
+
 
 def add_parser(subparsers):
     parser = subparsers.add_parser("graph", help="Show interactive attack graph")
@@ -26,7 +28,9 @@ def handle(cli, args):
     kg = KnowledgeGraph(persist_path=persist_path)
 
     if kg._graph.number_of_nodes() == 0:
-        cli.console.print(f"[yellow]Knowledge graph at {persist_path} is empty.[/yellow]")
+        cli.console.print(
+            f"[yellow]Knowledge graph at {escape(str(persist_path))} is empty.[/yellow]"
+        )
         return
 
     graph_data = nx.node_link_data(kg._graph)
@@ -38,7 +42,7 @@ def handle(cli, args):
         output_path = Path(args.output)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(html, encoding="utf-8")
-        cli.console.print(f"[green]Graph saved to {output_path}[/green]")
+        cli.console.print(f"[green]Graph saved to {escape(str(output_path))}[/green]")
         if not args.no_open:
             webbrowser.open(f"file://{output_path.absolute()}")
     else:
@@ -46,6 +50,6 @@ def handle(cli, args):
             f.write(html)
             temp_path = Path(f.name)
 
-        cli.console.print(f"[green]Temporary graph generated at {temp_path}[/green]")
+        cli.console.print(f"[green]Temporary graph generated at {escape(str(temp_path))}[/green]")
         if not args.no_open:
             webbrowser.open(f"file://{temp_path.absolute()}")

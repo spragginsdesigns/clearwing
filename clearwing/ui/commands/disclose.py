@@ -113,7 +113,7 @@ def handle(cli, args):
         if handler:
             handler(cli, args, db, workflow)
         else:
-            cli.console.print(f"[red]Unknown action: {action}[/red]")
+            cli.console.print(f"[red]Unknown action: {escape(action)}[/red]")
     finally:
         db.close()
 
@@ -140,11 +140,11 @@ def _handle_queue(cli, args, db, workflow):
         sev = f.get("severity_verified") or f.get("severity") or "?"
         table.add_row(
             escape(f["id"][:20]),
-            sev.upper(),
-            f"{escape(str(f.get('file', '?')))}:{f.get('line_number', '?')}",
+            escape(sev.upper()),
+            escape(f"{f.get('file', '?')}:{f.get('line_number', '?')}"),
             escape(f.get("cwe") or ""),
-            f.get("stability_classification", ""),
-            f["state"],
+            escape(f.get("stability_classification") or ""),
+            escape(f["state"]),
             f"{f['priority_score']:.0f}",
         )
 
@@ -247,7 +247,7 @@ def _handle_send(cli, args, db, workflow):
             f"[green]Disclosure sent for {escape(args.finding_id)}. 90-day CVD clock started.[/green]"
         )
         for fmt, body in templates.items():
-            cli.console.print(f"\n[bold]--- {fmt.upper()} Template ---[/bold]")
+            cli.console.print(f"\n[bold]--- {escape(fmt.upper())} Template ---[/bold]")
             cli.console.print(body[:3000], markup=False)
     except ValueError as e:
         cli.console.print(f"[red]{escape(str(e))}[/red]")
@@ -261,12 +261,12 @@ def _handle_status(cli, args, db, workflow):
     table.add_column("Count", style="bold")
 
     for state, count in sorted(stats.get("by_state", {}).items()):
-        table.add_row(state, str(count))
+        table.add_row(escape(state), f"{count:d}")
 
     cli.console.print(table)
-    cli.console.print(f"\n[bold]Total:[/bold] {stats.get('total', 0)}")
+    cli.console.print(f"\n[bold]Total:[/bold] {stats.get('total', 0):d}")
     cli.console.print(
-        f"[bold]Approaching deadlines:[/bold] {stats.get('approaching_deadlines', 0)}"
+        f"[bold]Approaching deadlines:[/bold] {stats.get('approaching_deadlines', 0):d}"
     )
 
     if stats.get("by_repo"):
@@ -274,7 +274,7 @@ def _handle_status(cli, args, db, workflow):
         repo_table.add_column("Repo", style="magenta")
         repo_table.add_column("Count", style="bold")
         for repo, count in sorted(stats["by_repo"].items()):
-            repo_table.add_row(escape(repo), str(count))
+            repo_table.add_row(escape(repo), f"{count:d}")
         cli.console.print(repo_table)
 
 
@@ -300,11 +300,11 @@ def _handle_timeline(cli, args, db, workflow):
         table.add_row(
             escape(a["finding_id"][:20]),
             escape(a["repo_url"]),
-            (a.get("severity") or "?").upper(),
-            str(a["days_elapsed"]),
-            str(remaining),
-            a["deadline"],
-            a["state"],
+            escape((a.get("severity") or "?").upper()),
+            f"{a['days_elapsed']:d}",
+            f"{remaining:d}",
+            escape(a["deadline"]),
+            escape(a["state"]),
             style=style,
         )
 
@@ -320,24 +320,24 @@ def _handle_verify(cli, args, db, workflow):
     commitments = log.get_commitments(finding_id=args.finding_id)
     if not commitments:
         cli.console.print(
-            f"[yellow]No commitments found for {args.finding_id}[/yellow]",
+            f"[yellow]No commitments found for {escape(args.finding_id)}[/yellow]",
         )
         return
 
     doc_path = Path(args.document)
     if not doc_path.exists():
-        cli.console.print(f"[red]Document not found: {args.document}[/red]")
+        cli.console.print(f"[red]Document not found: {escape(args.document)}[/red]")
         return
     document = doc_path.read_text(encoding="utf-8")
 
     cli.console.print(
-        f"[bold]Verifying {len(commitments)} commitment(s) for {args.finding_id}:[/bold]",
+        f"[bold]Verifying {len(commitments)} commitment(s) for {escape(args.finding_id)}:[/bold]",
     )
     for c in commitments:
         match = verify_commitment(document, c)
         status = "[green]MATCH[/green]" if match else "[red]MISMATCH[/red]"
         cli.console.print(
-            f"  {c.commitment_type}: {c.digest[:16]}... {status}",
+            f"  {escape(c.commitment_type)}: {escape(c.digest[:16])}... {status}",
         )
 
 

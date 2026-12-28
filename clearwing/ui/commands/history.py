@@ -51,10 +51,10 @@ def handle(cli, args):
     for target in history:
         table.add_row(
             escape(target["ip_address"]),
-            str(target["id"]),
+            f"{target['id']:d}",
             escape(target["scan_state"] or "unknown"),
             escape(target["os"] or "Unknown"),
-            target["last_scan"] or "Unknown",
+            escape(target["last_scan"] or "Unknown"),
         )
 
     cli.console.print(table)

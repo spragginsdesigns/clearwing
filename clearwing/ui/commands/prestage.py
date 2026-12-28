@@ -146,7 +146,7 @@ def handle(cli, args) -> None:
             status = "[cyan]reused[/]"
         else:
             status = "[dim]untouched[/]"
-        table.add_row(profile, status, pin.build_ref())
+        table.add_row(escape(profile), status, escape(pin.build_ref()))
     console.print(table)
 
     if result.failed:
@@ -174,7 +174,7 @@ def _handle_export(console, store, args) -> None:
 
     # 2. Build fat per-profile images and docker-save them into the bundle.
     backend = DockerSandboxBackend()
-    console.print(f"[bold]Building fat images + saving bundle to[/] {args.export}")
+    console.print(f"[bold]Building fat images + saving bundle to[/] {escape(str(args.export))}")
     bundle = export_bundle(
         args.export,
         pin_manifest=manifest,
@@ -192,7 +192,7 @@ def _handle_export(console, store, args) -> None:
     else:
         console.print(
             f"[green]Bundle ready:[/] {len(bundle.entries)} images, "
-            f"sha256={bundle.images_sha256[:16]}… → {args.export}\n"
+            f"sha256={escape(f'{bundle.images_sha256[:16]}… → {args.export}')}\n"
             "Transfer the whole directory one-way (removable media / data diode), "
             "then run `clearwing prestage --import DIR` on the closed host."
         )
@@ -203,7 +203,7 @@ def _handle_import(console, store, args) -> None:
     """Air-gapped host: verify + load a bundle, install its pins. No network."""
     from ...sandbox.offline_bundle import import_bundle
 
-    console.print(f"[bold]Verifying + loading bundle from[/] {args.import_dir}")
+    console.print(f"[bold]Verifying + loading bundle from[/] {escape(str(args.import_dir))}")
     try:
         manifest = import_bundle(args.import_dir, pin_store=store)
     except (RuntimeError, OSError) as e:

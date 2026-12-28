@@ -3,6 +3,8 @@
 from datetime import datetime
 from typing import Any
 
+from rich.markup import escape
+
 from ...core.engine import ScanResult, ScanState
 from ...data.database import Database
 from ...reporting.report_generator import ReportGenerator
@@ -32,7 +34,7 @@ def handle(cli, args):
         if args.scan_id is not None:
             cli.console.out(f"Scan {args.scan_id} not found for {args.target}")
         else:
-            cli.console.print(f"[red]Target {args.target} not found in database[/red]")
+            cli.console.print(f"[red]Target {escape(args.target)} not found in database[/red]")
         return
 
     scan_result = _stored_scan_result(target, db.get_target_findings(target["id"]))
@@ -42,7 +44,7 @@ def handle(cli, args):
 
     if args.output:
         generator.save(scan_result, args.output, args.format)
-        cli.console.print(f"[green]Report written to {args.output}[/green]")
+        cli.console.print(f"[green]Report written to {escape(args.output)}[/green]")
         return
 
     # out(), not print(): print() wraps long lines, which breaks JSON, and reads

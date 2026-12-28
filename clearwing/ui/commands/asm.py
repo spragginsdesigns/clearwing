@@ -85,7 +85,7 @@ def handle(cli, args):
         elif action == "list":
             _handle_list(cli, args)
     except ScopeError as exc:
-        cli.console.print(f"[red]Scope error:[/red] {exc}")
+        cli.console.print(f"[red]Scope error:[/red] {escape(str(exc))}")
         sys.exit(2)
 
 
@@ -101,7 +101,8 @@ def _handle_scan(cli, args, asm_cfg: dict[str, Any]) -> None:
     scope = Scope.resolve(args.target, asm_cfg)
     mode = get_mode(args.mode)
     cli.console.print(
-        f"[bold blue]ASM scan[/bold blue] scope=[cyan]{scope.name}[/cyan] mode=[cyan]{mode.name}[/cyan]"
+        f"[bold blue]ASM scan[/bold blue] scope=[cyan]{escape(scope.name)}[/cyan] "
+        f"mode=[cyan]{escape(mode.name)}[/cyan]"
     )
 
     notifier = _maybe_notifier(cli, args, asm_cfg)
@@ -127,7 +128,7 @@ def _handle_scan(cli, args, asm_cfg: dict[str, Any]) -> None:
             f"[green]+[/green] {len(new_assets)} new assets; {sum(store.stats(scope.name).values())} total"
         )
         for atype, n in sorted(store.stats(scope.name).items()):
-            cli.console.print(f"    {atype}: {n}")
+            cli.console.print(f"    {escape(atype)}: {n:d}")
 
         findings: list[dict] = []
         if (mode.scan_new_assets or mode.sweep) and not args.no_scan:
@@ -137,7 +138,7 @@ def _handle_scan(cli, args, asm_cfg: dict[str, Any]) -> None:
 
         paths = _write_report(store, scope.name, args, findings)
         for fmt, path in paths.items():
-            cli.console.print(f"[green]Report ({fmt}):[/green] {path}")
+            cli.console.print(f"[green]Report ({escape(fmt)}):[/green] {escape(str(path))}")
     finally:
         store.close()
         if notifier is not None:
@@ -159,7 +160,7 @@ def _handle_monitor(cli, args, asm_cfg: dict[str, Any]) -> None:
         else float(asm_cfg.get("poll_interval_seconds", 86400))
     )
     cli.console.print(
-        f"[bold blue]ASM monitor[/bold blue] scope=[cyan]{scope.name}[/cyan] "
+        f"[bold blue]ASM monitor[/bold blue] scope=[cyan]{escape(scope.name)}[/cyan] "
         f"interval={interval:.0f}s {'(single cycle)' if args.once else '(Ctrl-C to stop)'}"
     )
 
@@ -198,7 +199,7 @@ def _handle_sweep(cli, args, asm_cfg: dict[str, Any]) -> None:
         findings = _sweep(cli, store, scope.name, asm_cfg, max_parallel=args.max_parallel)
         paths = _write_report(store, scope.name, args, findings)
         for fmt, path in paths.items():
-            cli.console.print(f"[green]Report ({fmt}):[/green] {path}")
+            cli.console.print(f"[green]Report ({escape(fmt)}):[/green] {escape(str(path))}")
     finally:
         store.close()
 
@@ -209,7 +210,7 @@ def _handle_report(cli, args, asm_cfg: dict[str, Any]) -> None:
     try:
         paths = _write_report(store, scope.name, args, [])
         for fmt, path in paths.items():
-            cli.console.print(f"[green]Report ({fmt}):[/green] {path}")
+            cli.console.print(f"[green]Report ({escape(fmt)}):[/green] {escape(str(path))}")
     finally:
         store.close()
 
@@ -225,10 +226,10 @@ def _handle_list(cli, args) -> None:
                 )
             for name in scopes:
                 total = sum(store.stats(name).values())
-                cli.console.print(f"  [cyan]{name}[/cyan] — {total} assets")
+                cli.console.print(f"  [cyan]{escape(name)}[/cyan] — {total} assets")
         else:
             for atype, n in sorted(store.stats(args.target).items()):
-                cli.console.print(f"[bold]{atype}[/bold] ({n})")
+                cli.console.print(f"[bold]{escape(atype)}[/bold] ({n:d})")
                 for asset in store.known_assets(args.target, atype):
                     cli.console.print(f"    {escape(asset.value)}")
     finally:
@@ -267,7 +268,7 @@ def _screenshot(cli, store, scope_name) -> None:
     if not urls:
         return
     result = screenshot_surface.func(urls)
-    cli.console.print(f"[green]Gallery:[/green] {result.get('gallery')}")
+    cli.console.print(f"[green]Gallery:[/green] {escape(str(result.get('gallery')))}")
 
 
 def _write_report(store, scope_name, args, findings) -> dict[str, str]:

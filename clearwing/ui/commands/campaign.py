@@ -13,6 +13,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from rich.markup import escape
 from rich.table import Table
 
 
@@ -72,7 +73,7 @@ def handle(cli, args):
     if handler:
         handler(cli, args)
     else:
-        cli.console.print(f"[red]Unknown action: {action}[/red]")
+        cli.console.print(f"[red]Unknown action: {escape(action)}[/red]")
 
 
 def _handle_run(cli, args):
@@ -82,7 +83,7 @@ def _handle_run(cli, args):
     try:
         config = load_campaign_config(args.config_file)
     except Exception as e:
-        cli.console.print(f"[red]Config error: {e}[/red]")
+        cli.console.print(f"[red]Config error: {escape(str(e))}[/red]")
         return
 
     if args.dry_run:
@@ -90,7 +91,7 @@ def _handle_run(cli, args):
         return
 
     cli.console.print(
-        f"[bold]Starting campaign:[/bold] {config.name} "
+        f"[bold]Starting campaign:[/bold] {escape(str(config.name))} "
         f"({len(config.targets)} targets, ${config.budget:.0f} budget)",
     )
 
@@ -108,7 +109,7 @@ def _handle_status(cli, args):
     try:
         config = load_campaign_config(args.config_file)
     except Exception as e:
-        cli.console.print(f"[red]Config error: {e}[/red]")
+        cli.console.print(f"[red]Config error: {escape(str(e))}[/red]")
         return
 
     checkpoint_dir = Path(config.output_dir)
@@ -123,7 +124,7 @@ def _handle_status(cli, args):
         return
 
     elapsed = time.time() - cp.timestamp
-    cli.console.print(f"[bold]Campaign:[/bold] {cp.campaign_name}")
+    cli.console.print(f"[bold]Campaign:[/bold] {escape(str(cp.campaign_name))}")
     cli.console.print(
         f"[bold]Status:[/bold] {'PAUSED' if cp.paused else 'RUNNING'} "
         f"(last checkpoint {elapsed:.0f}s ago)",
@@ -145,11 +146,11 @@ def _handle_status(cli, args):
     for repo, ps in cp.per_project_state.items():
         name = repo.rstrip("/").split("/")[-1]
         table.add_row(
-            name,
+            escape(name),
             str(ps.findings_count),
             str(ps.verified_count),
             f"${ps.cost_usd:.0f}",
-            ps.status,
+            escape(ps.status),
         )
 
     cli.console.print(table)
@@ -169,7 +170,7 @@ def _handle_pause(cli, args):
     try:
         config = load_campaign_config(args.config_file)
     except Exception as e:
-        cli.console.print(f"[red]Config error: {e}[/red]")
+        cli.console.print(f"[red]Config error: {escape(str(e))}[/red]")
         return
 
     checkpoint_dir = Path(config.output_dir)
@@ -181,7 +182,7 @@ def _handle_pause(cli, args):
     pause_file = session_dirs[-1] / "PAUSE"
     pause_file.touch()
     cli.console.print(
-        f"[green]Pause signal written to {pause_file}. "
+        f"[green]Pause signal written to {escape(str(pause_file))}. "
         f"Campaign will pause after current files complete.[/green]",
     )
 
@@ -195,7 +196,7 @@ def _handle_resume(cli, args):
     try:
         config = load_campaign_config(args.config_file)
     except Exception as e:
-        cli.console.print(f"[red]Config error: {e}[/red]")
+        cli.console.print(f"[red]Config error: {escape(str(e))}[/red]")
         return
 
     checkpoint_dir = Path(config.output_dir)
@@ -211,10 +212,10 @@ def _handle_resume(cli, args):
     try:
         runner = asyncio.run(CampaignRunner.from_checkpoint(config))
     except ValueError as e:
-        cli.console.print(f"[red]{e}[/red]")
+        cli.console.print(f"[red]{escape(str(e))}[/red]")
         return
 
-    cli.console.print(f"[bold]Resuming campaign:[/bold] {config.name}")
+    cli.console.print(f"[bold]Resuming campaign:[/bold] {escape(str(config.name))}")
     result = runner.run()
     _print_result(cli, result)
 
@@ -226,7 +227,7 @@ def _handle_report(cli, args):
     try:
         config = load_campaign_config(args.config_file)
     except Exception as e:
-        cli.console.print(f"[red]Config error: {e}[/red]")
+        cli.console.print(f"[red]Config error: {escape(str(e))}[/red]")
         return
 
     checkpoint_dir = Path(config.output_dir)
@@ -244,8 +245,8 @@ def _handle_report(cli, args):
     total_verified = sum(ps.verified_count for ps in cp.per_project_state.values())
     completed = sum(1 for ps in cp.per_project_state.values() if ps.status == "completed")
 
-    cli.console.print(f"[bold]Campaign Report: {cp.campaign_name}[/bold]")
-    cli.console.print(f"Session: {cp.campaign_session_id}")
+    cli.console.print(f"[bold]Campaign Report: {escape(str(cp.campaign_name))}[/bold]")
+    cli.console.print(f"Session: {escape(cp.campaign_session_id)}")
     cli.console.print(f"Projects: {completed}/{len(cp.per_project_state)} completed")
     cli.console.print(f"Findings: {total_findings} ({total_verified} verified)")
     cli.console.print(f"Total cost: ${cp.budget_spent:.2f}")
@@ -253,9 +254,9 @@ def _handle_report(cli, args):
 
 def _print_plan(cli, config):
     """Show what the campaign would do without running."""
-    cli.console.print(f"[bold]Campaign Plan: {config.name}[/bold]")
+    cli.console.print(f"[bold]Campaign Plan: {escape(str(config.name))}[/bold]")
     cli.console.print(f"Budget: ${config.budget:.0f}")
-    cli.console.print(f"Depth: {config.depth}")
+    cli.console.print(f"Depth: {escape(config.depth)}")
     cli.console.print(f"Max containers: {config.max_concurrent_containers}")
     cli.console.print("")
 
@@ -267,10 +268,10 @@ def _print_plan(cli, config):
 
     for t in config.targets:
         table.add_row(
-            t.repo,
+            escape(str(t.repo)),
             f"${t.budget:.0f}" if t.budget else "shared",
-            t.depth or config.depth,
-            ", ".join(t.focus) if t.focus else "-",
+            escape(t.depth or config.depth),
+            escape(", ".join(t.focus)) if t.focus else "-",
         )
 
     cli.console.print(table)
@@ -278,8 +279,8 @@ def _print_plan(cli, config):
 
 def _print_result(cli, result):
     """Print campaign result summary."""
-    cli.console.print(f"[bold]Campaign Complete: {result.campaign_name}[/bold]")
-    cli.console.print(f"Status: {result.status}")
+    cli.console.print(f"[bold]Campaign Complete: {escape(str(result.campaign_name))}[/bold]")
+    cli.console.print(f"Status: {escape(result.status)}")
     cli.console.print(f"Duration: {result.duration_seconds / 3600:.1f}h")
     cli.console.print(f"Cost: ${result.total_cost_usd:.2f}")
     cli.console.print(
@@ -289,4 +290,4 @@ def _print_result(cli, result):
         f"Findings: {result.total_findings} ({result.total_verified} verified)",
     )
     if result.stopping_reason:
-        cli.console.print(f"Stopped: {result.stopping_reason}")
+        cli.console.print(f"Stopped: {escape(result.stopping_reason)}")

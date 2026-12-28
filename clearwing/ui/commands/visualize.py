@@ -5,6 +5,8 @@ import tempfile
 import webbrowser
 from pathlib import Path
 
+from rich.markup import escape
+
 from ..html_embed import json_for_script
 
 
@@ -50,7 +52,7 @@ def handle(cli, args):
 
     if target.is_file() and target.suffix == ".json":
         # Load from checkpoint
-        cli.console.print(f"[dim]Loading callgraph from checkpoint {target}...[/dim]")
+        cli.console.print(f"[dim]Loading callgraph from checkpoint {escape(str(target))}...[/dim]")
         from ...sourcehunt.checkpoints import SourceHuntCheckpoint
 
         ckpt = SourceHuntCheckpoint.from_file(target)
@@ -65,7 +67,7 @@ def handle(cli, args):
     else:
         # Build from source
         repo_path = str(target)
-        cli.console.print(f"[dim]Building callgraph for {repo_path}...[/dim]")
+        cli.console.print(f"[dim]Building callgraph for {escape(repo_path)}...[/dim]")
         builder = CallGraphBuilder()
         cg = builder.build(repo_path)
 
@@ -90,7 +92,7 @@ def _render_proof_session(cli, session_dir: str) -> str:
     try:
         document = build_graph(session_dir)
     except ProofSessionError as exc:
-        cli.console.print(f"[red]{exc}[/red]")
+        cli.console.print(f"[red]{escape(str(exc))}[/red]")
         sys.exit(1)
     cli.console.print(
         f"[green]Proof session:[/green] {len(document['candidates'])} candidates, "
@@ -104,12 +106,12 @@ def _write_and_open(cli, html: str, args) -> None:
         output_path = Path(args.output)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(html, encoding="utf-8")
-        cli.console.print(f"[green]Saved to {output_path}[/green]")
+        cli.console.print(f"[green]Saved to {escape(str(output_path))}[/green]")
     else:
         with tempfile.NamedTemporaryFile("w", delete=False, suffix=".html", encoding="utf-8") as f:
             f.write(html)
             output_path = Path(f.name)
-        cli.console.print(f"[green]Rendered to {output_path}[/green]")
+        cli.console.print(f"[green]Rendered to {escape(str(output_path))}[/green]")
 
     if not args.no_open:
         webbrowser.open(f"file://{output_path.absolute()}")

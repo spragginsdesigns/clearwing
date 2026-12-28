@@ -879,7 +879,7 @@ def handle(cli, args):
             cli_api_key=getattr(args, "api_key", None),
             config_provider=cli.config.get_provider_section() or None,
         )
-        cli.console.print(f"[dim]LLM endpoint: {endpoint.describe()}[/dim]")
+        cli.console.print(f"[dim]LLM endpoint: {escape(endpoint.describe())}[/dim]")
         task_model_overrides = {
             task: model
             for task, model in (
@@ -898,7 +898,7 @@ def handle(cli, args):
         a, b, c = (int(x) / 100.0 for x in args.tier_split.split("/"))
     except ValueError:
         cli.console.print(
-            f"[red]Error: --tier-split must be three integers like '70/25/5', got '{args.tier_split}'[/red]"
+            f"[red]Error: --tier-split must be three integers like '70/25/5', got '{escape(args.tier_split)}'[/red]"
         )
         sys.exit(1)
 
@@ -940,7 +940,9 @@ def handle(cli, args):
             )
             sys.exit(1)
 
-        cli.console.print(f"[bold blue]Retro-hunting {args.retro_hunt} in {args.repo}[/bold blue]")
+        cli.console.print(
+            f"[bold blue]Retro-hunting {escape(f'{args.retro_hunt} in {args.repo}')}[/bold blue]"
+        )
         hunter = RetroHunter(llm=llm)
         result = hunter.hunt(
             cve_id=args.retro_hunt,
@@ -949,15 +951,16 @@ def handle(cli, args):
             repo_path_for_git_source=args.patch_repo or args.local_path or args.repo,
         )
         cli.console.print("\n[bold]Retro-hunt complete[/bold]")
-        cli.console.print(f"  CVE: {result.cve_id}")
+        cli.console.print(f"  CVE: {escape(result.cve_id)}")
         cli.console.print(f"  Rule: {escape(str(result.rule_description))}")
         cli.console.print(f"  Findings: {len(result.findings)}")
         if result.notes:
             cli.console.print(f"  Notes: {escape(result.notes)}")
         for f in result.findings[:5]:
             cli.console.print(
-                f"  [{f['severity'].upper()}] {escape(str(f['file']))}:{f['line_number']} "
-                f"— {escape(f['description'][:80])}"
+                f"  [{f['severity'].upper()}] {f['file']}:{f['line_number']} "
+                f"— {f['description'][:80]}",
+                markup=False,
             )
         sys.exit(0)
 
@@ -1001,7 +1004,7 @@ def handle(cli, args):
 
         cli.console.print(
             f"[bold blue]N-day pipeline: {len(candidates)} CVEs "
-            f"(budget={args.nday_budget})[/bold blue]"
+            f"(budget={escape(args.nday_budget)})[/bold blue]"
         )
 
         pipeline = NdayPipeline(
@@ -1018,20 +1021,20 @@ def handle(cli, args):
         cli.console.print(f"  Total CVEs: {result.total_cves}")
         cli.console.print(f"  Filtered: {result.filtered_cves}")
         cli.console.print(f"  Attempted: {result.attempted}")
-        cli.console.print(f"  Exploited: {result.exploited}")
+        cli.console.print(f"  Exploited: {result.exploited:d}")
         cli.console.print(f"  Partial: {result.partial}")
-        cli.console.print(f"  Failed: {result.failed}")
+        cli.console.print(f"  Failed: {result.failed:d}")
         cli.console.print(f"  Build failed: {result.build_failed}")
         cli.console.print(f"  Cost: ${result.total_cost_usd:.2f}")
         cli.console.print(f"  Duration: {result.duration_seconds:.1f}s")
 
         for r in result.results:
             if r.status == "exploited":
-                cli.console.print(f"  [green]✓ {r.cve_id} — exploited[/green]")
+                cli.console.print(f"  [green]✓ {escape(r.cve_id)} — exploited[/green]")
             elif r.status == "partial":
-                cli.console.print(f"  [yellow]~ {r.cve_id} — partial[/yellow]")
+                cli.console.print(f"  [yellow]~ {escape(r.cve_id)} — partial[/yellow]")
             elif r.status == "filtered":
-                cli.console.print(f"  [dim]- {r.cve_id} — filtered[/dim]")
+                cli.console.print(f"  [dim]- {escape(r.cve_id)} — filtered[/dim]")
 
         sys.exit(0)
 
@@ -1044,7 +1047,7 @@ def handle(cli, args):
         binary_path = args.local_path or args.repo
         if not os.path.isfile(binary_path):
             cli.console.print(
-                f"[red]Error: --reveng requires a path to a binary file, got '{binary_path}'[/red]"
+                f"[red]Error: --reveng requires a path to a binary file, got '{escape(binary_path)}'[/red]"
             )
             sys.exit(1)
 
@@ -1055,8 +1058,8 @@ def handle(cli, args):
             sys.exit(1)
 
         cli.console.print(
-            f"[bold blue]Reveng pipeline: {binary_path} "
-            f"(arch={args.arch}, budget={args.reveng_budget})[/bold blue]"
+            f"[bold blue]Reveng pipeline: {escape(binary_path)} "
+            f"(arch={escape(args.arch)}, budget={escape(args.reveng_budget)})[/bold blue]"
         )
 
         pipeline = RevengPipeline(
@@ -1071,8 +1074,8 @@ def handle(cli, args):
         result = asyncio.run(pipeline.arun())
 
         cli.console.print("\n[bold]Reveng pipeline complete[/bold]")
-        cli.console.print(f"  Binary: {result.binary_path}")
-        cli.console.print(f"  Status: {result.status}")
+        cli.console.print(f"  Binary: {escape(result.binary_path)}")
+        cli.console.print(f"  Status: {escape(result.status)}")
         if result.decompilation:
             cli.console.print(f"  Functions decompiled: {result.decompilation.total_functions}")
         if result.reconstruction:
@@ -1092,7 +1095,7 @@ def handle(cli, args):
         for f in result.findings[:5]:
             sev = (f.get("severity_verified") or f.get("severity", "info")).upper()
             desc = f.get("description", "")[:80]
-            cli.console.print(f"  [{sev}] {escape(desc)}")
+            cli.console.print(f"  {escape(f'[{sev}] {desc}')}")
 
         sys.exit(0)
 
@@ -1120,7 +1123,7 @@ def handle(cli, args):
             )
             if finding is None:
                 cli.console.print(
-                    f"[red]Finding {args.elaborate} not found in session {session_id}[/red]"
+                    f"[red]Finding {escape(args.elaborate)} not found in session {escape(session_id)}[/red]"
                 )
                 sys.exit(1)
 
@@ -1162,32 +1165,34 @@ def handle(cli, args):
         all_findings = load_session_findings(args.output_dir, session_id)
         verified = [f for f in all_findings if f.get("verified")]
         if not verified:
-            cli.console.print(f"[yellow]No verified findings in session {session_id}[/yellow]")
+            cli.console.print(
+                f"[yellow]No verified findings in session {escape(session_id)}[/yellow]"
+            )
             sys.exit(0)
 
         store = CalibrationStore()
         cli.console.print(
             f"[bold blue]Calibrating {len(verified)} verified findings "
-            f"from session {session_id}[/bold blue]"
+            f"from session {escape(session_id)}[/bold blue]"
         )
         for f in verified:
             fid = f.get("id", "?")
             sev = (f.get("severity_verified") or f.get("severity") or "?").upper()
             desc = f.get("description", "")[:80]
-            cli.console.print(f"\n  [{sev}] {escape(fid)}: {escape(desc)}")
+            cli.console.print(f"\n  {escape(f'[{sev}] {fid}: {desc}')}")
             human = (
                 input("  Human severity (critical/high/medium/low/info, or skip): ").strip().lower()
             )
             if human in ("critical", "high", "medium", "low", "info"):
                 store.record_human_verdict(fid, session_id, human)
-                cli.console.print(f"  Recorded: {human}")
+                cli.console.print(f"  Recorded: {escape(human)}")
             else:
                 cli.console.print("  Skipped")
 
         stats = store.stats()
         cli.console.print("\n[bold]Calibration stats:[/bold]")
-        cli.console.print(f"  Total records: {stats['total_records']}")
-        cli.console.print(f"  Human reviewed: {stats['human_reviewed']}")
+        cli.console.print(f"  Total records: {stats['total_records']:d}")
+        cli.console.print(f"  Human reviewed: {stats['human_reviewed']:d}")
         cli.console.print(f"  Exact match rate: {stats['exact_match_rate']:.1%}")
         cli.console.print(f"  Within-one rate: {stats['within_one_rate']:.1%}")
         sys.exit(0)
@@ -1204,7 +1209,7 @@ def handle(cli, args):
         local_path = args.local_path or args.repo
         if not os.path.isdir(local_path):
             cli.console.print(
-                f"[red]Error: webhook mode requires a local git clone path, got '{local_path}'[/red]"
+                f"[red]Error: webhook mode requires a local git clone path, got '{escape(local_path)}'[/red]"
             )
             sys.exit(1)
 
@@ -1231,13 +1236,15 @@ def handle(cli, args):
             )
         )
         cli.console.print(
-            f"[bold blue]Webhook server: {args.webhook_host}:{args.webhook_port} "
-            f"(depth={args.depth}, budget={_format_budget(args.budget)})[/bold blue]"
+            f"[bold blue]Webhook server: {escape(args.webhook_host)}:{args.webhook_port:d} "
+            f"(depth={escape(args.depth)}, budget={_format_budget(args.budget)})[/bold blue]"
         )
         if args.webhook_allowed_repo:
-            cli.console.print(f"  allowed repos: {', '.join(args.webhook_allowed_repo)}")
+            cli.console.print(f"  allowed repos: {escape(', '.join(args.webhook_allowed_repo))}")
         if args.webhook_allowed_branch:
-            cli.console.print(f"  allowed branches: {', '.join(args.webhook_allowed_branch)}")
+            cli.console.print(
+                f"  allowed branches: {escape(', '.join(args.webhook_allowed_branch))}"
+            )
         serve_forever(
             WebhookConfig(
                 host=args.webhook_host,
@@ -1257,7 +1264,7 @@ def handle(cli, args):
         local_path = args.local_path or args.repo
         if not os.path.isdir(local_path):
             cli.console.print(
-                f"[red]Error: watch mode requires a local git clone path, got '{local_path}'[/red]"
+                f"[red]Error: watch mode requires a local git clone path, got '{escape(local_path)}'[/red]"
             )
             sys.exit(1)
         monitor = CommitMonitor(
@@ -1277,8 +1284,8 @@ def handle(cli, args):
             )
         )
         cli.console.print(
-            f"[bold blue]Watching {local_path} every {args.poll_interval}s "
-            f"(depth={args.depth})[/bold blue]"
+            f"[bold blue]Watching {escape(local_path)} every {args.poll_interval:d}s "
+            f"(depth={escape(args.depth)})[/bold blue]"
         )
         try:
             results = monitor.run()
@@ -1295,7 +1302,8 @@ def handle(cli, args):
         sys.exit(1)
 
     cli.console.print(
-        f"[bold blue]Sourcehunt: {args.repo} flow={args.flow} depth={args.depth} "
+        f"[bold blue]Sourcehunt: {escape(args.repo)} flow={escape(args.flow)} "
+        f"depth={escape(args.depth)} "
         f"budget={_format_budget(args.budget)}[/bold blue]"
     )
 
@@ -1431,16 +1439,16 @@ def handle(cli, args):
         cli.console.print("  Status: partial (one or more target windows did not complete)")
     else:
         cli.console.print("\n[bold]Sourcehunt complete[/bold]")
-    cli.console.print(f"  Session: {result.session_id}")
+    cli.console.print(f"  Session: {escape(result.session_id)}")
     cli.console.print(f"  Duration: {result.duration_seconds:.1f}s")
     cli.console.print(f"  Files ranked: {result.files_ranked}")
     cli.console.print(f"  Files hunted: {result.files_hunted}")
     cli.console.print(
         f"  Findings: {len(result.findings)} ({len(result.verified_findings)} verified)"
     )
-    cli.console.print(f"  Critical: {result.critical_count}, High: {result.high_count}")
+    cli.console.print(f"  Critical: {result.critical_count:d}, High: {result.high_count:d}")
     if result.reuse_summary:
-        cli.console.print(f"  {result.reuse_summary}")
+        cli.console.print(f"  {escape(result.reuse_summary)}")
     cli.console.print(f"  Spend: ${result.cost_usd:.4f}")
     spt = result.spent_per_tier
     cli.console.print(
@@ -1450,7 +1458,7 @@ def handle(cli, args):
     if result.output_paths:
         cli.console.print("  Outputs:")
         for fmt, path in result.output_paths.items():
-            cli.console.print(f"    {fmt}: {path}")
+            cli.console.print(f"    {escape(f'{fmt}: {path}')}")
 
     # Top findings
     if result.findings:
@@ -1460,7 +1468,7 @@ def handle(cli, args):
             file = f.get("file", "?")
             line = f.get("line_number", "?")
             desc = f.get("description", "")[:80]
-            cli.console.print(f"  [{sev}] {escape(str(file))}:{line} — {escape(desc)}")
+            cli.console.print(f"  {escape(f'[{sev}] {file}:{line} — {desc}')}")
 
     sys.exit(result.exit_code)
 
@@ -1843,7 +1851,7 @@ def _run_elaborate_interactive(cli, args, finding, session_id, provider_manager)
     impact = finding.get("exploit_impact") or finding.get("impact") or "unknown"
     primitive = finding.get("exploit_primitive_type") or finding.get("primitive_type") or "unknown"
     cli.console.print(f"\n[bold blue]Elaboration session for {finding_id}[/bold blue]")
-    cli.console.print(f"  File: {file}:{finding.get('line_number', '?')}")
+    cli.console.print(f"  File: {file}:{escape(str(finding.get('line_number', '?')))}")
     cli.console.print(f"  CWE: {cwe}")
     cli.console.print(f"  Current impact: {escape(str(impact))}")
     cli.console.print(f"  Primitive: {escape(str(primitive))}")
@@ -1914,10 +1922,12 @@ def _run_elaborate_interactive(cli, args, finding, session_id, provider_manager)
                     # Command output can hold text like "[/usr/bin]", which Rich
                     # would reject as a broken style tag.
                     shown = escape(str(tool_output))
-                    cli.console.print(f"  [dim]Tool {tool_name}: {shown}[/dim]")
+                    cli.console.print(f"  [dim]Tool {escape(tool_name)}: {shown}[/dim]")
                 except Exception as e:
                     tool_output = {"error": str(e)}
-                    cli.console.print(f"  [red]Tool {tool_name} error: {escape(str(e))}[/red]")
+                    cli.console.print(
+                        f"  [red]Tool {escape(tool_name)} error: {escape(str(e))}[/red]"
+                    )
             else:
                 tool_output = {"error": f"unknown tool: {tool_name}"}
             tool_results.append(
@@ -1986,7 +1996,7 @@ def _run_elaborate_interactive(cli, args, finding, session_id, provider_manager)
         out_path = os.path.join(out_dir, f"{finding.get('id', 'unknown')}.json")
         with open(out_path, "w", encoding="utf-8") as f:
             json.dump(result.__dict__, f, indent=2, default=str)
-        cli.console.print(f"  Saved: {out_path}")
+        cli.console.print(f"  Saved: {escape(out_path)}")
     else:
         cli.console.print("\n[yellow]Session ended without recording a result.[/yellow]")
 
@@ -2010,7 +2020,7 @@ def _run_elaborate_auto(cli, args, targets, session_id, provider_manager):
         results = []
         for i, finding in enumerate(targets, 1):
             fid = finding.get("id", "?")
-            cli.console.print(f"\n[bold]({i}/{len(targets)}) Elaborating {escape(fid)}...[/bold]")
+            cli.console.print(f"\n[bold]({i:d}/{len(targets)}) Elaborating {escape(fid)}...[/bold]")
             result = await agent.aattempt(finding)
             results.append(result)
             status = (
@@ -2048,4 +2058,4 @@ def _run_elaborate_auto(cli, args, targets, session_id, provider_manager):
     total_cost = sum(r.cost for r in results)
     cli.console.print(f"\n[bold]Elaboration complete: {upgraded}/{len(results)} upgraded[/bold]")
     cli.console.print(f"  Total cost: ${total_cost:.4f}")
-    cli.console.print(f"  Results saved: {out_dir}")
+    cli.console.print(f"  Results saved: {escape(out_dir)}")

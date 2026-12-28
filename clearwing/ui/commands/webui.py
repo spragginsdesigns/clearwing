@@ -1,5 +1,7 @@
 """Web UI subcommand."""
 
+from rich.markup import escape
+
 
 def add_parser(subparsers):
     parser = subparsers.add_parser("webui", help="Start the web UI server")
@@ -26,8 +28,8 @@ def handle(cli, args):
 
     cli.console.print(
         f"[bold cyan]Clearwing Web UI[/bold cyan]\n"
-        f"Starting server at http://{args.host}:{args.port}\n"
-        f"API docs at http://{args.host}:{args.port}/docs"
+        f"Starting server at http://{escape(args.host)}:{args.port:d}\n"
+        f"API docs at http://{escape(args.host)}:{args.port:d}/docs"
     )
 
     uvicorn.run(app, host=args.host, port=args.port, reload=args.reload)

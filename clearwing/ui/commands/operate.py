@@ -116,7 +116,7 @@ def handle(cli, args):
         cli.console.print(
             Panel(
                 escape(display_content),
-                title=f"[bold {style}]{label}[/bold {style}]",
+                title=f"[bold {style}]{escape(label)}[/bold {style}]",
                 border_style=style,
             )
         )
@@ -154,10 +154,10 @@ def handle(cli, args):
     cli.console.print(
         Panel.fit(
             "[bold cyan]Clearwing Operator Agent[/bold cyan]\n"
-            f"Target: {args.target}\n"
-            f"Mission: {args.mission}\n"
-            f"Model: {args.model}\n"
-            f"Goals:\n" + "\n".join(f"  {i + 1}. {g}" for i, g in enumerate(goals))
+            f"Target: {escape(args.target)}\n"
+            f"Mission: {escape(str(args.mission))}\n"
+            f"Model: {escape(args.model)}\n"
+            f"Goals:\n" + "\n".join(f"  {i + 1:d}. {escape(g)}" for i, g in enumerate(goals))
         )
     )
 
@@ -178,7 +178,9 @@ def handle(cli, args):
         "error": "red",
         "cost_limit": "yellow",
     }.get(result.status, "white")
-    cli.console.print(f"\n[bold {status_style}]Status: {result.status}[/bold {status_style}]")
+    cli.console.print(
+        f"\n[bold {status_style}]Status: {escape(result.status)}[/bold {status_style}]"
+    )
     cli.console.print(f"Turns: {result.turns}")
     cli.console.print(f"Cost: ${result.cost_usd:.4f}")
     cli.console.print(f"Duration: {result.duration_seconds:.0f}s")
@@ -189,7 +191,7 @@ def handle(cli, args):
             sev = f.get("severity", "info")
             sev_style = {"critical": "red", "high": "red", "medium": "yellow"}.get(sev, "white")
             cli.console.print(
-                f"  [{sev_style}][{sev.upper()}][/{sev_style}] {escape(_finding_text(f))}"
+                f"  [{sev_style}]{escape(f'[{sev.upper()}]')}[/{sev_style}] {escape(_finding_text(f))}"
             )
 
     if result.flags_found:

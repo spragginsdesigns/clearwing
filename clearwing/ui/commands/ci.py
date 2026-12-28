@@ -56,18 +56,18 @@ def handle(cli, args):
     )
 
     cli.console.print(
-        f"[bold blue]CI/CD scan: target={args.target} depth={args.depth} "
-        f"format={args.output}[/bold blue]"
+        f"[bold blue]CI/CD scan: target={escape(args.target)} depth={escape(args.depth)} "
+        f"format={escape(args.output)}[/bold blue]"
     )
 
     try:
         result = runner.run()
     except ValueError as exc:
-        cli.console.print(f"[red]Error: {exc}[/red]")
+        cli.console.print(f"[red]Error: {escape(str(exc))}[/red]")
         sys.exit(1)
 
     if result.incomplete_reason:
-        cli.console.print(f"[red]Scan incomplete ({result.incomplete_reason})[/red]")
+        cli.console.print(f"[red]Scan incomplete ({escape(str(result.incomplete_reason))})[/red]")
     else:
         cli.console.print("\n[bold]Scan complete[/bold]")
     cli.console.print(f"  Duration: {result.duration_seconds:.1f}s")
@@ -76,11 +76,11 @@ def handle(cli, args):
     cli.console.print(f"  Tokens: {result.tokens_used}")
 
     if result.output_path:
-        cli.console.print(f"  Output: {result.output_path}")
+        cli.console.print(f"  Output: {escape(str(result.output_path))}")
 
     for finding in result.findings:
         sev = finding.get("severity", "info").upper()
         desc = finding.get("description", "")
-        cli.console.print(f"  [{sev}] {escape(str(desc))}")
+        cli.console.print(f"  {escape(f'[{sev}] {desc}')}")
 
     sys.exit(result.exit_code)

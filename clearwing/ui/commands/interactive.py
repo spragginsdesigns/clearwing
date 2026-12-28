@@ -66,11 +66,11 @@ def handle(cli, args):
     if resume_id:
         session = store.load(resume_id)
         if session:
-            cli.console.print(f"[green]Resuming session {session.session_id}[/green]")
+            cli.console.print(f"[green]Resuming session {escape(session.session_id)}[/green]")
             args.target = session.target
             args.model = session.model
         else:
-            cli.console.print(f"[red]Session {resume_id} not found.[/red]")
+            cli.console.print(f"[red]Session {escape(resume_id)} not found.[/red]")
             return
     else:
         session = store.create(target=args.target or "", model=args.model)
@@ -124,13 +124,13 @@ def _preflight_check(cli, args) -> bool:
         ]
         if args.model not in valid_models:
             cli.console.print(
-                f"[yellow]Warning: Model '{args.model}' is not a recognized Anthropic "
+                f"[yellow]Warning: Model '{escape(args.model)}' is not a recognized Anthropic "
                 f"model. Known models: {', '.join(valid_models)}[/yellow]"
             )
 
     if errors:
         for err in errors:
-            cli.console.print(f"[red]Preflight error: {err}[/red]")
+            cli.console.print(f"[red]Preflight error: {escape(err)}[/red]")
         return False
     return True
 
@@ -160,7 +160,7 @@ def _run_interactive_legacy(cli, args, session=None):
     cli.console.print(
         Panel.fit(
             "[bold cyan]Clearwing Interactive Agent[/bold cyan]\n"
-            f"Model: {args.model}\n"
+            f"Model: {escape(args.model)}\n"
             "Type 'quit' or 'exit' to end session."
         )
     )
@@ -191,7 +191,7 @@ def _run_interactive_legacy(cli, args, session=None):
     }
 
     if args.target:
-        cli.console.print(f"[blue]Target set to: {args.target}[/blue]")
+        cli.console.print(f"[blue]Target set to: {escape(args.target)}[/blue]")
 
     class _StreamPrinter:
         """Print streaming text deltas, emitting the ``Agent:`` label once."""
