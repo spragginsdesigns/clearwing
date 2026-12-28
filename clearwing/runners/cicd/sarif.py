@@ -27,11 +27,12 @@ class SARIFGenerator:
         - level: error/warning/note based on severity
         - message with description
         - locations (target info)
-        - properties.details, when the finding has details
+        - properties: the finding's own properties, plus its details
 
         Args:
             findings: List of finding dicts with keys description, severity,
-                      cve (optional), and details (optional).
+                      cve (optional), details (optional), and properties
+                      (optional dict, copied to the result's properties).
             target: The scan target (URL or IP).
             tool_name: Name of the tool producing the report.
 
@@ -77,10 +78,13 @@ class SARIFGenerator:
                 "message": {"text": description},
                 "locations": [{"physicalLocation": physical}],
             }
+            properties = dict(finding.get("properties") or {})
             if details:
                 # The rule is shared by every finding with this ID, so it only
                 # has the first one's details. Each result keeps its own.
-                result["properties"] = {"details": details}
+                properties["details"] = details
+            if properties:
+                result["properties"] = properties
             results.append(result)
 
         sarif: dict[str, Any] = {

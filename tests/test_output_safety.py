@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -166,6 +167,60 @@ def test_sarif_keeps_the_evidence_of_every_finding_with_the_same_cwe(tmp_path: P
     assert "crash in first" in first["properties"]["details"]
     assert "crash in second" in second["properties"]["details"]
     assert "crash in first" not in second["properties"]["details"]
+
+
+def test_sarif_tells_a_demonstrated_exploit_from_one_never_attempted(tmp_path: Path) -> None:
+    """Each result has its own exploit outcome; a missing one is not reported as False."""
+    never_ran = ExploiterResult(
+        finding_id="f",
+        attempted=False,
+        success=False,
+        exploit="",
+        impact="none",
+        mitigations=[],
+        notes="no sandbox",
+    )
+    failed = replace(
+        never_ran, attempted=True, partial=True, primitive_type="bounded_write", notes=""
+    )
+    demonstrated = replace(
+        never_ran,
+        attempted=True,
+        success=True,
+        exploit="./poc",
+        impact="code_execution",
+        primitive_type="arbitrary_write",
+        mitigations_bypassed=["ASLR"],
+        notes="logged in with api_key=super-secret-value",
+    )
+    findings = [
+        apply_exploiter_result(Finding(file="src/a.c", line_number=line, cwe="CWE-787"), result)
+        for line, result in enumerate((demonstrated, failed, never_ran), start=1)
+    ]
+    findings.append(Finding(file="src/a.c", line_number=4, cwe="CWE-787"))  # not selected
+    paths = write_sourcehunt_report(
+        output_dir=str(tmp_path),
+        session_id="session",
+        repo_url="repo",
+        findings=findings,
+        verified_findings=[],
+        spent_per_tier={},
+        formats=["sarif"],
+    )
+
+    text = Path(paths["sarif"]).read_text(encoding="utf-8")
+    [run] = json.loads(text)["runs"]
+    first, second, third, fourth = [result["properties"] for result in run["results"]]
+    assert first["exploit_success"] is True
+    assert first["exploit_impact"] == "code_execution"
+    assert first["exploit_primitive_type"] == "arbitrary_write"
+    assert first["exploit_mitigations_bypassed"] == ["ASLR"]
+    assert "super-secret-value" not in text
+    assert second["exploit_success"] is False
+    assert second["exploit_partial"] is True
+    assert "exploit_success" not in third
+    assert third["exploit_notes"] == "no sandbox"
+    assert not [name for name in fourth if name.startswith("exploit")]
 
 
 def test_general_reports_escape_html_and_markdown_tables() -> None:
