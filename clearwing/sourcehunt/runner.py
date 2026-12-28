@@ -1944,9 +1944,7 @@ class SourceHuntRunner:
                 potentials=[],
             )
         finally:
-            if self._preprocessor is not None:
-                self._preprocessor.cleanup()
-                self._preprocessor = None
+            self.release_sandbox()
             self._finalize_instrumentation("completed")
 
     def _read_proof_manifest(self, session_id: str) -> dict[str, Any]:
