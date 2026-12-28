@@ -24,9 +24,10 @@ clearwing scan <target>
   [-o FILE]               # write the report to FILE in the -f format
 ```
 
-The report is always printed. With `-o`, the scan is also stored in
-`clearwing.db` in the current directory; retrieve it later from there with
-`clearwing report <target>` or `clearwing history`.
+The report is always printed, and the scan is always stored in
+`clearwing.db` in the current directory; `-o` only adds the report file.
+Each target keeps its latest scan. Retrieve it later from the same directory
+with `clearwing report <target>` or `clearwing history`.
 
 ## `asm` — attack-surface management
 
