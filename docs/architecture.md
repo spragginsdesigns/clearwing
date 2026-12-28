@@ -147,11 +147,11 @@ input for the next:
     apply) are included in the report. Optional `--auto-pr` opens
     draft PRs via the `gh` CLI.
 11. **Report** — SARIF + markdown + JSON, findings sorted by
-    evidence level descending. SARIF has one rule per CWE and one
-    result per finding, with that finding's evidence in
-    `properties.details` and the exploit outcome in
-    `properties.exploit_*`. `exploit_success` is absent when no
-    attempt ran. Optional `--export-disclosures`
+    evidence level descending. SARIF has one rule per CWE, which
+    describes the weakness class, and one result per finding, with
+    that finding's evidence in `properties.details` and the exploit
+    outcome in `properties.exploit_*`. `exploit_success` is absent
+    when no attempt ran. Optional `--export-disclosures`
     writes pre-filled MITRE CVE-request and HackerOne templates for
     every verified finding `>= root_cause_explained`.
 
