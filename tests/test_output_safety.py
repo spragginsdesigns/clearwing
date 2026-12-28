@@ -20,6 +20,7 @@ from clearwing.sourcehunt.findings_pool import FindingsPool
 from clearwing.sourcehunt.historical_findings_db import HistoricalFindingsDB
 from clearwing.sourcehunt.patcher import AutoPatcher
 from clearwing.sourcehunt.reporter import write_sourcehunt_report
+from clearwing.sourcehunt.state import Finding
 
 
 def test_redaction_is_precise_and_idempotent() -> None:
@@ -70,6 +71,39 @@ def test_sourcehunt_outputs_redact_and_neutralize_markdown(tmp_path: Path) -> No
     assert "<script>" not in markdown
     assert "\n## Forged section\n" not in markdown
     assert "````\n```\nmalicious fence\n```\n````" in markdown
+
+
+def test_sourcehunt_report_prints_fields_kept_under_extra(tmp_path: Path) -> None:
+    """Pipeline stages store these on Finding.extra, not as dataclass fields."""
+    finding = Finding(id="f1", file="src/a.c", line_number=7, description="overflow")
+    finding.mark_exploited(partial=True, primitive_type="bounded_write", cost_usd=1.5)
+    finding["exploit_mitigations_blocking"] = ["CFI"]
+    finding["validator_axes"] = {"REAL": {"passed": True, "confidence": "high"}}
+    finding["rejected_axes"] = ["GENERAL"]
+    finding["stability_classification"] = "stable"
+    finding["stability_success_rate"] = 1.0
+    paths = write_sourcehunt_report(
+        output_dir=str(tmp_path),
+        session_id="session",
+        repo_url="repo",
+        findings=[finding],
+        verified_findings=[],
+        spent_per_tier={},
+    )
+
+    markdown = Path(paths["markdown"]).read_text(encoding="utf-8")
+    assert "- **Exploit partial:** primitive=bounded\\_write" in markdown
+    assert "- **Mitigations blocking:** CFI" in markdown
+    assert "- **Exploit cost:** $1.50" in markdown
+    assert "  - REAL: PASS (high)" in markdown
+    assert "- **Stability:** stable (100% reproduction rate)" in markdown
+    assert "failed: GENERAL" in markdown
+    assert "stability: stable (100% reproduction)" in Path(paths["sarif"]).read_text("utf-8")
+
+    # findings.json keeps its shape: the loaders read these fields from "extra".
+    [saved] = json.loads(Path(paths["json"]).read_text(encoding="utf-8"))["findings"]
+    assert saved["extra"] == finding.extra
+    assert "exploit_partial" not in saved
 
 
 def test_general_reports_escape_html_and_markdown_tables() -> None:
