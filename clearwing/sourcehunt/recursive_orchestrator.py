@@ -80,7 +80,7 @@ class RunResult:
     findings: list[str]
     errors: int
     iterations: int
-    stopped_reason: str  # "fixpoint" | "max_iterations"
+    stopped_reason: str  # "fixpoint" | "max_iterations" | "stopped"
 
 
 class RecursiveOrchestrator:
@@ -105,6 +105,11 @@ class RecursiveOrchestrator:
         self._now = now
         self._sample_draw = sample_draw
         self._seq = itertools.count()
+        self._stop_requested = threading.Event()
+
+    def stop(self) -> None:
+        """Ask run(), which works in another thread, to start no further unit."""
+        self._stop_requested.set()
 
     # --- resume support -----------------------------------------------------
     def has_resumable(self, run_id: str) -> bool:
@@ -140,6 +145,9 @@ class RecursiveOrchestrator:
 
         completed = 0
         while heap:
+            if self._stop_requested.is_set():
+                stopped = "stopped"
+                break
             if iterations >= self.config.max_iterations:
                 stopped = "max_iterations"
                 break
@@ -158,6 +166,11 @@ class RecursiveOrchestrator:
 
             self.ledger.record_start(unit)
             verdict = self._hunt_with_watchdog(unit)
+            if self._stop_requested.is_set() and verdict.outcome == "error":
+                # The shutdown cancelled this hunt, so it is not the unit's
+                # fault: put it back for the resumed run, without an error.
+                heapq.heappush(heap, (neg_pri, next(self._seq), unit))
+                continue
             visited.add(unit.key())
 
             if verdict.outcome == "finding":
@@ -188,7 +201,7 @@ class RecursiveOrchestrator:
         # Terminal checkpoint handling: a fixpoint (queue drained) means the run
         # is genuinely done — delete the checkpoint so a later invocation over
         # the same source starts fresh rather than "resuming" a finished run.
-        # A non-fixpoint stop (max_iterations, or an interruption that never
+        # A non-fixpoint stop (max_iterations, stop(), or an interruption that never
         # reaches here) leaves the last checkpoint in place so it is resumable.
         if self.checkpoint_store is not None:
             if stopped == "fixpoint":

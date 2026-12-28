@@ -73,6 +73,26 @@ def test_visited_prevents_infinite_loop():
     assert r.hunted == 1
 
 
+def test_stop_ends_the_run_and_keeps_the_cancelled_unit_resumable():
+    ledger, checkpoints = _ledger(), InMemoryCheckpointStore()
+    hunted: list[str] = []
+
+    def cancelled_hunt(u):
+        hunted.append(u.file_path)
+        o.stop()
+        raise RuntimeError("cancelled")
+
+    o = RecursiveOrchestrator(ledger, cancelled_hunt, _CTX, checkpoint_store=checkpoints)
+    r = o.run("run", [(5.0, _unit("a.c")), (4.0, _unit("b.c"))])
+
+    assert hunted == ["a.c"]
+    assert r.stopped_reason == "stopped" and r.errors == 0
+
+    # One error would quarantine a.c here (max_retries=1).
+    o2 = RecursiveOrchestrator(ledger, _benign, _CTX, checkpoint_store=checkpoints)
+    assert o2.run("run", resume=True).hunted == 2
+
+
 def test_watchdog_kills_and_continues():
     killed: list[str] = []
 
