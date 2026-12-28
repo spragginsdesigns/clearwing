@@ -3,6 +3,7 @@
 import asyncio
 from typing import Any
 
+from rich.markup import escape
 from rich.panel import Panel
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn
 
@@ -49,16 +50,19 @@ def handle(cli, args):
         verbose=args.verbose,
     )
 
+    # escape(): text from the target may hold "[...]", which Rich reads as markup.
     cli.engine.register_callback(
         "on_port_found",
         lambda target, port: cli.console.print(
-            f"[green]+[/green] Port {port['port']}/{port['protocol']} open - {port['service']}"
+            f"[green]+[/green] Port {port['port']}/{port['protocol']} open - "
+            f"{escape(str(port['service']))}"
         ),
     )
     cli.engine.register_callback(
         "on_vulnerability_found",
         lambda target, vuln: cli.console.print(
-            f"[yellow]![/yellow] {vuln.get('cve')} - {vuln.get('description', 'N/A')}"
+            f"[yellow]![/yellow] {escape(str(vuln.get('cve')))} - "
+            f"{escape(str(vuln.get('description', 'N/A')))}"
         ),
     )
     cli.engine.register_callback("on_scan_complete", lambda result: _on_scan_complete(cli, result))

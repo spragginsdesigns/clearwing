@@ -1,0 +1,94 @@
+"""Text that comes from a target is printed literally, not parsed as Rich markup.
+
+Rich drops "[root]" as a style tag and raises MarkupError on "[/etc/passwd]".
+"""
+
+from __future__ import annotations
+
+import io
+from pathlib import Path
+
+import pytest
+from rich.console import Console
+
+from clearwing.agent import operator
+from clearwing.agent.operator import OperatorConfig, OperatorResult
+from clearwing.asm import assets
+from clearwing.runners.cicd.runner import CICDResult
+from clearwing.ui.cli import CLI
+from clearwing.ui.commands import ci
+
+TARGET = "192.0.2.10"
+TARGET_TEXT = "reads [/etc/passwd] as [root]"
+
+
+def _run_cli(*args: str) -> str:
+    cli = CLI()
+    output = io.StringIO()
+    cli.console = Console(file=output, width=200)
+    try:
+        cli.run(list(args))
+    except SystemExit:
+        pass  # ci and operate end by exiting with the result's status code
+    return output.getvalue()
+
+
+def test_ci_prints_finding_descriptions_literally(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeRunner:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        def run(self) -> CICDResult:
+            finding = {"severity": "high", "description": TARGET_TEXT}
+            return CICDResult(2, TARGET, "quick", [finding], 1.0, 0.0, 0, None)
+
+    monkeypatch.setattr(ci, "CICDRunner", FakeRunner)
+
+    assert f"[HIGH] {TARGET_TEXT}" in _run_cli("ci", "--target", TARGET)
+
+
+def test_operate_prints_agent_and_result_text_literally(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeOperator:
+        def __init__(self, config: OperatorConfig) -> None:
+            self.config = config
+
+        def run(self) -> OperatorResult:
+            assert self.config.on_message is not None
+            assert self.config.on_escalate is not None
+            self.config.on_message("agent", f"message {TARGET_TEXT}")
+            self.config.on_escalate(f"question {TARGET_TEXT}")
+            return OperatorResult(
+                goals=[],
+                target=TARGET,
+                status="error",
+                findings=[{"severity": "high", "description": f"finding {TARGET_TEXT}"}],
+                flags_found=[{"flag": f"flag {TARGET_TEXT}"}],
+                escalation_question=f"escalation {TARGET_TEXT}",
+                error=f"error {TARGET_TEXT}",
+            )
+
+    monkeypatch.setattr(operator, "OperatorAgent", FakeOperator)
+    # operate replaces the root log handlers, which would outlive this test.
+    monkeypatch.setattr("logging.basicConfig", lambda **kwargs: None)
+    monkeypatch.setattr("clearwing.ui.commands.operate.Prompt.ask", lambda *args: "")
+
+    printed = _run_cli("operate", "--target", TARGET, "--goal", "test")
+
+    assert f"message {TARGET_TEXT}" in printed
+    assert f"question {TARGET_TEXT}" in printed
+    assert f"[HIGH] finding {TARGET_TEXT}" in printed
+    assert f"flag {TARGET_TEXT}" in printed
+    assert f"Escalation: escalation {TARGET_TEXT}" in printed
+    assert f"Error: error {TARGET_TEXT}" in printed
+
+
+def test_asm_list_prints_asset_values_literally(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(assets, "_default_db_path", lambda: tmp_path / "assets.db")
+    url = "http://example.com/?a[b]=1"
+    store = assets.AssetStore()
+    store.record_observations("example_com", [assets.Asset("example_com", "url", url)])
+    store.close()
+
+    assert url in _run_cli("asm", "list", "example_com")
