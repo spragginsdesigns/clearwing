@@ -1,6 +1,7 @@
 """Scan subcommand."""
 
 import asyncio
+import sqlite3
 from typing import Any
 
 from rich.markup import escape
@@ -90,8 +91,14 @@ def handle(cli, args):
     cli.console.out(report, highlight=False)
 
     # Every scan is stored, and before the file is written, so a bad output path
-    # does not lose it.
-    cli.engine.save_results()
+    # does not lose it. A database that cannot be written, such as one in a
+    # read-only folder, must not lose the report either.
+    try:
+        cli.engine.save_results()
+    except (OSError, sqlite3.OperationalError) as error:
+        cli.console.print(
+            f"[yellow]Warning: scan not stored in the database: {escape(str(error))}[/yellow]"
+        )
 
     if args.output:
         ReportGenerator().save(cli.engine.scan_result, args.output, args.format)
