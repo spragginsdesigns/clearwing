@@ -10,6 +10,7 @@ import time
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from rich.console import Console
@@ -20,10 +21,11 @@ from clearwing.asm import assets
 from clearwing.providers.catalog import preset_by_key
 from clearwing.runners.cicd.runner import CICDResult
 from clearwing.runners.parallel.executor import ParallelExecutor, TargetResult
+from clearwing.sandbox.image_prestage import PreStageResult
 from clearwing.sourcehunt import disclosure_workflow
 from clearwing.sourcehunt.disclosure_db import DisclosureDB
 from clearwing.ui.cli import CLI
-from clearwing.ui.commands import ci, interactive, setup
+from clearwing.ui.commands import ci, interactive, prestage, setup
 
 TARGET = "192.0.2.10"
 TARGET_TEXT = "reads [/etc/passwd] as [root]"
@@ -240,3 +242,42 @@ def test_setup_prints_the_provider_error_literally(monkeypatch: pytest.MonkeyPat
         setup._run_test_invoke(console, preset, "http://localhost:1/v1", "unused", "test")
 
     assert output.getvalue().count(f"Test failed: {TARGET_TEXT}") == 2
+
+
+def test_prestage_prints_docker_output_literally(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    build_step = "#1 [internal] load build definition from Dockerfile"
+    pins = str(tmp_path / "pins.json")
+
+    def fake_build(self: object, profile: str, base_ref: str, *, on_output: Any) -> None:
+        on_output(build_step)
+
+    def fake_export(*args: object, build_fn: Any, on_output: Any, **kwargs: object) -> Any:
+        build_fn("c", "gcc")
+        on_output(f"bundle {TARGET_TEXT}")
+        return SimpleNamespace(entries=[], images_sha256="")
+
+    def fail_import(*args: object, **kwargs: object) -> None:
+        raise RuntimeError(TARGET_TEXT)
+
+    monkeypatch.setattr(prestage, "run_prestage", lambda *args, **kwargs: PreStageResult())
+    monkeypatch.setattr(
+        "clearwing.sandbox.backend.DockerSandboxBackend.build_offline_image", fake_build
+    )
+    monkeypatch.setattr("clearwing.sandbox.offline_bundle.export_bundle", fake_export)
+    monkeypatch.setattr("clearwing.sandbox.offline_bundle.import_bundle", fail_import)
+
+    exported = _run_cli("prestage", "--pin-path", pins, "--export", str(tmp_path))
+    assert build_step in exported
+    assert f"bundle {TARGET_TEXT}" in exported
+    imported = _run_cli("prestage", "--pin-path", pins, "--import", str(tmp_path))
+    assert f"Import failed: {TARGET_TEXT}" in imported
+
+    failed = PreStageResult(failed={"c": TARGET_TEXT})
+    monkeypatch.setattr(prestage, "run_prestage", lambda *args, **kwargs: failed)
+    exported = _run_cli("prestage", "--pin-path", pins, "--export", str(tmp_path))
+    assert f"Base pinning failed: {{'c': '{TARGET_TEXT}'}}" in exported
+    manifest = SimpleNamespace(pins={"c": SimpleNamespace(build_ref=lambda: "gcc")})
+    monkeypatch.setattr(prestage.ImagePinStore, "load", lambda self: manifest)
+    assert f"failed: {TARGET_TEXT}" in _run_cli("prestage", "--pin-path", pins)
