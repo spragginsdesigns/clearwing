@@ -828,3 +828,19 @@ clearwing config --set-provider \
 - `CLEARWING_API_KEY` — credential for the `CLEARWING_BASE_URL` endpoint
 - `CLEARWING_MODEL` — model name for the endpoint
 - `GITHUB_WEBHOOK_SECRET` — HMAC secret for `sourcehunt --webhook`
+
+## Offline audit scoring
+
+`clearwing audit score evaluations/audit/labels.json evaluations/audit/first.json evaluations/audit/second.json`
+
+Each JSON file names the same `scope` and maps stable case IDs under `cases`
+to `pass` or `fail`. A policy failure is the positive class. The first
+synthetic report has one true positive, true negative, false positive
+and false negative. The second matches all labels. They agree on 2 of 4.
+
+Missing or `unknown` observations are counted separately and excluded
+from precision, recall and agreement. Agreement requires every report
+to give the same known answer. A missing denominator yields null.
+Exit codes are 0 for exact agreement with labels, 1 for any wrong
+decision, 2 for invalid input and 3 for incomplete observations.
+Incomplete takes precedence over wrong decisions.

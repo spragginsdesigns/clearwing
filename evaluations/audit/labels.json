@@ -1,0 +1,9 @@
+{
+  "scope": "demo",
+  "cases": {
+    "a": "fail",
+    "b": "pass",
+    "c": "fail",
+    "d": "pass"
+  }
+}
