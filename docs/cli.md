@@ -202,8 +202,8 @@ debug, inject printf, etc.) and mitigation-applicability reasoning.
 
 Human-in-the-loop or autonomous agent for upgrading partial exploits
 to higher-impact primitives. Rate-limited to top 10% of findings by
-default. `--elaborate-auto` runs its agent in the same sandbox as a hunt;
-if the sandbox cannot start, it prints the reason and exits with status 1.
+default. Both modes run their tools in the same sandbox as a hunt; if the
+sandbox cannot start, the command prints the reason and exits with status 1.
 
 ### Validation (spec 009)
 

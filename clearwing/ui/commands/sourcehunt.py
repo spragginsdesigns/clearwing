@@ -5,6 +5,8 @@ import asyncio
 import logging
 import os
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
 from typing import Any
 from urllib.parse import urlsplit
@@ -1779,17 +1781,52 @@ def _boolean(value: Any, name: str) -> bool:
 # --- Elaborate helpers -------------------------------------------------------
 
 
+@contextmanager
+def _elaboration_sandbox(cli, args, session_id) -> Iterator[Any]:
+    """Yield a manager for the hunt's sandbox, and release it on every exit path.
+
+    Exits with status 1 when no sandbox can be prepared.
+    """
+    from ...sourcehunt.runner import SourceHuntRunner
+
+    cli.console.print("[dim]Preparing the sandbox...[/dim]")
+    try:
+        # --depth is not passed on: quick depth would mean no sandbox.
+        runner = SourceHuntRunner(
+            repo_url=args.repo,
+            branch=args.branch,
+            local_path=args.local_path,
+            output_dir=args.output_dir,
+            resume_session_id=session_id,
+            respect_gitignore=args.respect_gitignore,
+            gvisor_runtime="runsc" if args.gvisor else None,
+            sandbox_cpus=args.sandbox_cpus,
+            sandbox_memory_mb=args.sandbox_memory_mb,
+        )
+        sandbox_manager = runner.prepare_sandbox()
+    except Exception as e:
+        cli.console.print(f"[red]Elaboration was not attempted: {e}[/red]")
+        sys.exit(1)
+
+    try:
+        yield sandbox_manager
+    finally:
+        runner.release_sandbox()
+
+
 def _run_elaborate_interactive(cli, args, finding, session_id, provider_manager):
     """Launch an interactive HITL elaboration session."""
     import asyncio
     import json
 
+    from rich.markup import escape
     from rich.prompt import Prompt
 
     from ...sourcehunt.elaboration import (
         _build_elaboration_prompt,
         build_elaboration_tools,
     )
+    from ...sourcehunt.exploiter import EXPLOIT_BUDGET_BANDS
     from ...sourcehunt.hunter import _tool_output_text
 
     cli.console.print(f"\n[bold blue]Elaboration session for {finding.get('id', '?')}[/bold blue]")
@@ -1802,7 +1839,6 @@ def _run_elaborate_interactive(cli, args, finding, session_id, provider_manager)
         f"  Primitive: "
         f"{finding.get('exploit_primitive_type') or finding.get('primitive_type') or 'unknown'}"
     )
-    cli.console.print("\nType your guidance to upgrade the exploit. Type 'quit' to end.\n")
 
     try:
         llm = provider_manager.get_native_client("default")
@@ -1866,10 +1902,13 @@ def _run_elaborate_interactive(cli, args, finding, session_id, provider_manager)
             if handler:
                 try:
                     tool_output = handler(**tool_input)
-                    cli.console.print(f"  [dim]Tool {tool_name}: {tool_output}[/dim]")
+                    # Command output can hold text like "[/usr/bin]", which Rich
+                    # would reject as a broken style tag.
+                    shown = escape(str(tool_output))
+                    cli.console.print(f"  [dim]Tool {tool_name}: {shown}[/dim]")
                 except Exception as e:
                     tool_output = {"error": str(e)}
-                    cli.console.print(f"  [red]Tool {tool_name} error: {e}[/red]")
+                    cli.console.print(f"  [red]Tool {tool_name} error: {escape(str(e))}[/red]")
             else:
                 tool_output = {"error": f"unknown tool: {tool_name}"}
             tool_results.append(
@@ -1890,22 +1929,35 @@ def _run_elaborate_interactive(cli, args, finding, session_id, provider_manager)
 
         return assistant_text
 
-    while True:
+    with _elaboration_sandbox(cli, args, session_id) as sandbox_manager:
         try:
-            user_input = Prompt.ask("[bold green]You[/bold green]")
-        except (EOFError, KeyboardInterrupt):
-            break
-        if user_input.strip().lower() in ("quit", "exit", "done"):
-            break
-        if not user_input.strip():
-            continue
+            # The same container settings as ElaborationAgent.
+            ctx.sandbox = sandbox_manager.spawn(
+                writable_workspace=True,
+                timeout_seconds=EXPLOIT_BUDGET_BANDS["standard"]["timeout_seconds"],
+            )
+        except Exception as e:
+            cli.console.print(f"[red]Elaboration was not attempted: {e}[/red]")
+            sys.exit(1)
 
-        result_text = asyncio.run(_chat_turn(user_input))
-        if result_text:
-            cli.console.print(f"\n[bold blue]Assistant[/bold blue]: {result_text}\n")
+        cli.console.print("\nType your guidance to upgrade the exploit. Type 'quit' to end.\n")
 
-        if ctx.elaboration_result is not None:
-            break
+        while True:
+            try:
+                user_input = Prompt.ask("[bold green]You[/bold green]")
+            except (EOFError, KeyboardInterrupt):
+                break
+            if user_input.strip().lower() in ("quit", "exit", "done"):
+                break
+            if not user_input.strip():
+                continue
+
+            result_text = asyncio.run(_chat_turn(user_input))
+            if result_text:
+                cli.console.print(f"\n[bold blue]Assistant[/bold blue]: {result_text}\n")
+
+            if ctx.elaboration_result is not None:
+                break
 
     if ctx.elaboration_result is not None:
         ctx.elaboration_result.human_guided = True
@@ -1938,7 +1990,6 @@ def _run_elaborate_auto(cli, args, targets, session_id, provider_manager):
     import json
 
     from ...sourcehunt.elaboration import ElaborationAgent
-    from ...sourcehunt.runner import SourceHuntRunner
 
     try:
         llm = provider_manager.get_native_client("default")
@@ -1946,35 +1997,7 @@ def _run_elaborate_auto(cli, args, targets, session_id, provider_manager):
         cli.console.print(f"[red]Could not build LLM: {e}[/red]")
         sys.exit(1)
 
-    cli.console.print("[dim]Preparing the sandbox...[/dim]")
-    try:
-        # --depth is not passed on: quick depth would mean no sandbox.
-        runner = SourceHuntRunner(
-            repo_url=args.repo,
-            branch=args.branch,
-            local_path=args.local_path,
-            output_dir=args.output_dir,
-            resume_session_id=session_id,
-            respect_gitignore=args.respect_gitignore,
-            gvisor_runtime="runsc" if args.gvisor else None,
-            sandbox_cpus=args.sandbox_cpus,
-            sandbox_memory_mb=args.sandbox_memory_mb,
-        )
-        sandbox_manager = runner.prepare_sandbox()
-    except Exception as e:
-        cli.console.print(f"[red]Elaboration was not attempted: {e}[/red]")
-        sys.exit(1)
-
-    cli.console.print(f"\n[bold blue]Autonomous elaboration: {len(targets)} findings[/bold blue]")
-
-    agent = ElaborationAgent(
-        llm=llm,
-        sandbox_manager=sandbox_manager,
-        output_dir=args.output_dir,
-        project_name=args.repo.split("/")[-1] if args.repo else "target",
-    )
-
-    async def _run_all():
+    async def _run_all(agent):
         results = []
         for i, finding in enumerate(targets, 1):
             fid = finding.get("id", "?")
@@ -1993,10 +2016,17 @@ def _run_elaborate_auto(cli, args, targets, session_id, provider_manager):
                 cli.console.print(f"  Blocking: {', '.join(result.blocking_mitigations)}")
         return results
 
-    try:
-        results = asyncio.run(_run_all())
-    finally:
-        runner.release_sandbox()
+    with _elaboration_sandbox(cli, args, session_id) as sandbox_manager:
+        cli.console.print(
+            f"\n[bold blue]Autonomous elaboration: {len(targets)} findings[/bold blue]"
+        )
+        agent = ElaborationAgent(
+            llm=llm,
+            sandbox_manager=sandbox_manager,
+            output_dir=args.output_dir,
+            project_name=args.repo.split("/")[-1] if args.repo else "target",
+        )
+        results = asyncio.run(_run_all(agent))
 
     out_dir = os.path.join(args.output_dir, session_id, "elaborations")
     os.makedirs(out_dir, exist_ok=True)
