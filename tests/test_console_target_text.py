@@ -17,12 +17,13 @@ from rich.console import Console
 from clearwing.agent import operator
 from clearwing.agent.operator import OperatorConfig, OperatorResult
 from clearwing.asm import assets
+from clearwing.providers.catalog import preset_by_key
 from clearwing.runners.cicd.runner import CICDResult
 from clearwing.runners.parallel.executor import ParallelExecutor, TargetResult
 from clearwing.sourcehunt import disclosure_workflow
 from clearwing.sourcehunt.disclosure_db import DisclosureDB
 from clearwing.ui.cli import CLI
-from clearwing.ui.commands import ci, interactive
+from clearwing.ui.commands import ci, interactive, setup
 
 TARGET = "192.0.2.10"
 TARGET_TEXT = "reads [/etc/passwd] as [root]"
@@ -222,3 +223,20 @@ def test_eval_prints_the_details_of_a_validation_error(
 
     # Pydantic puts what was wrong with the value in brackets.
     assert "[type=" in printed
+
+
+def test_setup_prints_the_provider_error_literally(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*args: object) -> None:
+        raise RuntimeError(TARGET_TEXT)
+
+    monkeypatch.setattr("clearwing.providers.ProviderManager.get_native_client", fail)
+    monkeypatch.setattr("clearwing.llm.native.AsyncLLMClient", lambda **kwargs: fail())
+    output = io.StringIO()
+    console = Console(file=output, width=200)
+
+    for provider in ("openai", "openai-oauth"):
+        preset = preset_by_key(provider)
+        assert preset is not None
+        setup._run_test_invoke(console, preset, "http://localhost:1/v1", "unused", "test")
+
+    assert output.getvalue().count(f"Test failed: {TARGET_TEXT}") == 2
