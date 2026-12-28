@@ -119,7 +119,9 @@ input for the next:
    independent context steel-mans BOTH sides (pro-vuln AND
    counter-argument) and finds tie-breaker evidence. Gated on
    `evidence_level >= static_corroboration` by default to avoid
-   burning budget on suspicion-only findings.
+   burning budget on suspicion-only findings. A reply without a clear
+   `is_real` true/false is a verifier error, not a refutation: the
+   finding stays unverified and the run is marked incomplete.
 6. **Patch oracle** — writes a minimal defensive fix, recompiles in
    the sandbox, re-runs the PoC. Crash gone → causally validated,
    bump to `root_cause_explained`. Crash survives → theory suspect.
