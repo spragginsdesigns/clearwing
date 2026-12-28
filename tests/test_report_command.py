@@ -322,3 +322,41 @@ def test_migration_refuses_extra_unique_constraint(tmp_path):
 
 def test_invalid_id_never_returns_latest():
     assert "not found" in _run_report(TARGET, "--scan-id", str(2**63))
+
+
+def _compare(before, after, code):
+    cli = CLI()
+    output = io.StringIO()
+    cli.console = Console(file=output, width=80)
+    with pytest.raises(SystemExit) as exc:
+        cli.run(["history", TARGET, "--compare", str(before), str(after)])
+    assert exc.value.code == code
+    return json.loads(output.getvalue())
+
+
+def test_compare_keeps_evidence_and_distinguishes_ports():
+    db = Database()
+    scan = _scan_result()
+    scan.stages = {"vulnerabilities": "completed"}
+    first = db.save_scan_result(scan)
+    scan.vulnerabilities[0]["evidence_level"] = "observed"
+    scan.vulnerabilities.append({**scan.vulnerabilities[0], "port": 22})
+    second = db.save_scan_result(scan)
+    report = _compare(first, second, 0)
+    assert [row["port"] for row in report["only_after"]] == [22]
+    assert report["both"][0]["before"] == "suspicion"
+    assert report["both"][0]["after"] == "observed"
+    assert _compare(first, first, 2)["error"]
+    assert _compare(second, first, 2)["error"]
+    other = db.save_scan_result(ScanResult(target="different.invalid"))
+    assert _compare(second, other, 2)["error"]
+
+
+def test_failed_rescan_does_not_verify_a_fix():
+    db = Database()
+    first = db.get_target(TARGET)["id"]
+    second = db.save_scan_result(ScanResult(target=TARGET, state=ScanState.ERROR))
+    report = _compare(first, second, 3)
+    assert report["only_before"][0]["cve"] == CVE
+    assert report["states"] == ["completed", "error"]
+    assert "resolved" not in report

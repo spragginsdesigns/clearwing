@@ -884,3 +884,15 @@ Any missing case in the supplied series yields `unknown` and exit 3.
 Otherwise the latest decisions determine the exit code, 1 for a remaining
 failure or 0 for all passing. Invalid inputs exit 2. Run numbers order
 the supplied records. They do not prove when the evidence was collected.
+
+### Compare stored scan observations
+
+Run `clearwing history TARGET` to see run IDs, then use
+`clearwing history TARGET --compare 7 9` with two IDs in increasing order.
+The JSON groups observations by port, service and CVE, falling back to
+description when no CVE was recorded. It shows each side's evidence
+labels. A row in `only_before` means the later report lacks that
+observation. It cannot prove a fix or identical scan scope.
+
+Exit 0 requires two completed runs with a recorded, completed vulnerability
+stage. Exit 3 means coverage is unknown or incomplete. Invalid pairs exit 2.
