@@ -91,7 +91,7 @@ def handle(cli, args) -> None:
         preset = preset_by_key(args.provider)
         if preset is None:
             console.print(
-                f"[red]Error: unknown provider '{args.provider}'. "
+                f"[red]Error: unknown provider '{escape(args.provider)}'. "
                 f"Known keys: {', '.join(p.key for p in KNOWN_PROVIDERS)}[/red]"
             )
             return
@@ -127,7 +127,7 @@ def handle(cli, args) -> None:
         if existing:
             console.print(
                 "\n[yellow]An existing provider config was found in "
-                f"{cli.config.DEFAULT_CONFIG_PATH}[/yellow]"
+                f"{escape(str(cli.config.DEFAULT_CONFIG_PATH))}[/yellow]"
             )
             if not Confirm.ask("Overwrite it?", default=True):
                 console.print("[yellow]Setup cancelled.[/yellow]")
@@ -163,7 +163,7 @@ def _print_welcome(console: Console, cli) -> None:
         "",
         "This wizard configures an LLM backend for Clearwing's network-agent",
         "and source-code hunter pipelines. Your selection persists to",
-        f"  {cli.config.DEFAULT_CONFIG_PATH}",
+        f"  {escape(str(cli.config.DEFAULT_CONFIG_PATH))}",
     ]
     if existing:
         base_url = existing.get("base_url") or "(Anthropic direct)"
@@ -171,8 +171,8 @@ def _print_welcome(console: Console, cli) -> None:
         lines += [
             "",
             "[dim]Current config:[/dim]",
-            f"  model:    {model}",
-            f"  base_url: {base_url}",
+            f"  model:    {escape(str(model))}",
+            f"  base_url: {escape(str(base_url))}",
         ]
     console.print(Panel("\n".join(lines), border_style="cyan"))
     console.print()
@@ -272,7 +272,7 @@ def _prompt_api_key(
                 creds = ensure_fresh_openai_oauth_credentials()
                 reuse = Confirm.ask(
                     f"Found existing OpenAI OAuth credentials "
-                    f"(account [dim]{creds.account_id[:8]}...[/dim]). Use them?",
+                    f"(account [dim]{escape(creds.account_id[:8])}...[/dim]). Use them?",
                     default=True,
                 )
                 if reuse:
@@ -287,7 +287,7 @@ def _prompt_api_key(
             timeout_seconds=timeout_seconds,
             print_fn=console.print,
         )
-        console.print(f"\n[green]Signed in.[/green] account_id={creds.account_id}")
+        console.print(f"\n[green]Signed in.[/green] account_id={escape(str(creds.account_id))}")
         return ""
 
     if preset.auth_flow == "anthropic_oauth":
@@ -398,7 +398,7 @@ def _print_config_preview(
     lines.append(f"  model: {model}")
 
     console.print(
-        Panel("\n".join(lines), title=f"{preset.display_name} config", border_style="green")
+        Panel(escape("\n".join(lines)), title=f"{preset.display_name} config", border_style="green")
     )
 
 
@@ -467,7 +467,7 @@ def _write_config(
     # Keep the in-memory Config object in sync for the current process.
     cli.config.set("provider", value=provider_section)
 
-    cli.console.print(f"\n[green]Wrote {path}[/green]")
+    cli.console.print(f"\n[green]Wrote {escape(str(path))}[/green]")
 
 
 def _maybe_configure_model_roles(cli, console: Console, primary: ProviderPreset) -> None:
@@ -508,8 +508,8 @@ def _maybe_configure_model_roles(cli, console: Console, primary: ProviderPreset)
         a = assignments[name]
         out = a.inference.max_output_tokens
         console.print(
-            f"  [bold]{name:12}[/bold] {a.provider}/{a.model}  "
-            f"[dim]reasoning={a.reasoning}, output={out}[/dim]"
+            f"  [bold]{escape(f'{name:12}')}[/bold] {escape(f'{a.provider}/{a.model}')}  "
+            f"[dim]reasoning={escape(str(a.reasoning))}, output={escape(str(out))}[/dim]"
         )
 
     if not Confirm.ask("\nWrite this model_roles block to config.yaml?", default=True):
@@ -591,7 +591,7 @@ def _run_test_invoke(
             return
 
         snippet = response_text(resp).strip()[:60]
-        console.print(f"[green]ok[/green] ({elapsed_ms}ms, reply: {snippet!r})")
+        console.print(f"[green]ok[/green] ({elapsed_ms:d}ms, reply: {escape(repr(snippet))})")
         return
 
     # Resolve the literal api_key if the user chose ${ENV_VAR} form
@@ -601,7 +601,7 @@ def _run_test_invoke(
         resolved_key = os.environ.get(env_name, "")
         if not resolved_key:
             console.print(
-                f"[yellow]Skipping test: ${env_name} is not set in this shell. "
+                f"[yellow]Skipping test: ${escape(env_name)} is not set in this shell. "
                 "Export it and re-run, or use `clearwing doctor`.[/yellow]"
             )
             return
@@ -644,4 +644,4 @@ def _run_test_invoke(
         return
 
     snippet = response_text(resp).strip()[:60]
-    console.print(f"[green]ok[/green] ({elapsed_ms}ms, reply: {snippet!r})")
+    console.print(f"[green]ok[/green] ({elapsed_ms:d}ms, reply: {escape(repr(snippet))})")

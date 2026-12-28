@@ -43,7 +43,7 @@ def handle(cli, args):
     if args.verbose:
         _show_debug_messages()
 
-    cli.console.print(Panel.fit(f"[bold blue]Scanning target: {args.target}[/bold blue]"))
+    cli.console.print(Panel.fit(f"[bold blue]Scanning target: {escape(args.target)}[/bold blue]"))
 
     # Parse ports
     ports = None
@@ -63,7 +63,7 @@ def handle(cli, args):
     cli.engine.register_callback(
         "on_port_found",
         lambda target, port: cli.console.print(
-            f"[green]+[/green] Port {port['port']}/{port['protocol']} open - "
+            f"[green]+[/green] Port {port['port']:d}/{escape(str(port['protocol']))} open - "
             f"{escape(str(port['service']))}"
         ),
     )
@@ -110,7 +110,7 @@ def handle(cli, args):
 
     if args.output:
         ReportGenerator().save(cli.engine.scan_result, args.output, args.format)
-        cli.console.print(f"[green]Report saved to {args.output}[/green]")
+        cli.console.print(f"[green]Report saved to {escape(args.output)}[/green]")
 
 
 def _show_debug_messages() -> None:

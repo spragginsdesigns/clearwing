@@ -1,5 +1,6 @@
 """Sessions subcommand."""
 
+from rich.markup import escape
 from rich.table import Table
 
 from ...data.memory import SessionStore
@@ -31,10 +32,10 @@ def handle(cli, args):
 
     for s in sessions:
         table.add_row(
-            s.session_id,
-            s.target or "N/A",
-            s.model,
-            s.status,
+            escape(s.session_id),
+            escape(s.target or "N/A"),
+            escape(s.model),
+            escape(s.status),
             s.start_time.strftime("%Y-%m-%d %H:%M") if s.start_time else "?",
             f"${s.cost_usd:.4f}",
             str(len(s.flags_found)),

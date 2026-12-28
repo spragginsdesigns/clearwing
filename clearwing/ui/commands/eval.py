@@ -335,7 +335,7 @@ def handle(cli, args):
     if handler:
         handler(cli, args)
     else:
-        cli.console.print(f"[red]Unknown action: {action}[/red]")
+        cli.console.print(f"[red]Unknown action: {escape(action)}[/red]")
 
 
 def _handle_preprocessing(cli, args):
@@ -359,7 +359,7 @@ def _handle_preprocessing(cli, args):
         cli_api_key=args.api_key,
         config_provider=cli.config.get_provider_section() or None,
     )
-    cli.console.print(f"[dim]LLM endpoint: {endpoint.describe()}[/dim]")
+    cli.console.print(f"[dim]LLM endpoint: {escape(endpoint.describe())}[/dim]")
     provider_manager = ProviderManager.for_endpoint(endpoint)
 
     config_names = [c.strip() for c in args.configs.split(",") if c.strip()]
@@ -367,9 +367,9 @@ def _handle_preprocessing(cli, args):
 
     cli.console.print(
         f"[bold]Preprocessing Evaluation:[/bold] "
-        f"configs={','.join(config_names)}, "
+        f"configs={escape(','.join(config_names))}, "
         f"budget=${args.budget_per_config:.0f}/config, "
-        f"runs={args.runs}",
+        f"runs={args.runs:d}",
     )
 
     evaluator = PreprocessingEval(
@@ -389,7 +389,7 @@ def _handle_preprocessing(cli, args):
 
     cli.console.print("")
     output = format_eval_comparison(result, fmt=args.output_format)
-    cli.console.print(output)
+    cli.console.print(output, markup=False)
 
 
 def _handle_compare(cli, args):
@@ -407,10 +407,12 @@ def _handle_compare(cli, args):
 
     cli.console.print(
         format_eval_comparison(a, fmt=args.output_format),
+        markup=False,
     )
     cli.console.print("")
     cli.console.print(
         format_eval_comparison(b, fmt=args.output_format),
+        markup=False,
     )
 
 
@@ -454,7 +456,9 @@ def _handle_sourcehunt_plan(cli, args):
     except Exception as exc:
         cli.console.print(f"[red]Unable to build sourcehunt plan: {escape(str(exc))}[/red]")
         sys.exit(1)
-    cli.console.print(f"[green]Wrote {len(plan.runs)} sourcehunt runs to {target}[/green]")
+    cli.console.print(
+        f"[green]Wrote {len(plan.runs)} sourcehunt runs to {escape(str(target))}[/green]"
+    )
 
 
 def _handle_sourcehunt_observe(cli, args):
@@ -488,7 +492,9 @@ def _handle_sourcehunt_observe(cli, args):
     except Exception as exc:
         cli.console.print(f"[red]Unable to score sourcehunt sessions: {escape(str(exc))}[/red]")
         sys.exit(1)
-    cli.console.print(f"[green]Wrote {len(observations)} observations to {target}[/green]")
+    cli.console.print(
+        f"[green]Wrote {len(observations)} observations to {escape(str(target))}[/green]"
+    )
 
 
 def _handle_sourcehunt_run(cli, args):  # noqa: C901
@@ -575,7 +581,7 @@ def _handle_sourcehunt_run(cli, args):  # noqa: C901
                     config_provider=cli.config.get_provider_section() or None,
                 )
                 cli.console.print(
-                    f"[dim]{spec.model_tier} endpoint: {escape(endpoint.describe())}[/dim]"
+                    f"[dim]{escape(spec.model_tier)} endpoint: {escape(endpoint.describe())}[/dim]"
                 )
                 provider = ProviderManager.for_endpoint(endpoint)
                 providers[provider_key] = provider
@@ -609,7 +615,7 @@ def _handle_sourcehunt_run(cli, args):  # noqa: C901
         cli.console.print(f"[red]Sourcehunt ablation campaign failed: {escape(str(exc))}[/red]")
         sys.exit(1)
     cli.console.print(
-        f"[green]Completed {len(observations)} planned runs; checkpoint: {args.checkpoint}[/green]"
+        f"[green]Completed {len(observations)} planned runs; checkpoint: {escape(args.checkpoint)}[/green]"
     )
 
 
@@ -637,7 +643,9 @@ def _handle_sourcehunt_baseline(cli, args):
     except Exception as exc:
         cli.console.print(f"[red]Unable to aggregate sourcehunt baseline: {escape(str(exc))}[/red]")
         sys.exit(1)
-    cli.console.print(f"[green]Wrote baseline to {target} and {markdown_target}[/green]")
+    cli.console.print(
+        f"[green]Wrote baseline to {escape(f'{target} and {markdown_target}')}[/green]"
+    )
 
 
 def _handle_sourcehunt_cutover(cli, args):
@@ -662,14 +670,16 @@ def _handle_sourcehunt_cutover(cli, args):
         # 1 means the gate failed. CI must be able to tell that from no decision.
         sys.exit(2)
     for check, passed in report.decision.checks.items():
-        cli.console.print(f"{'[green]pass[/green]' if passed else '[red]FAIL[/red]'}  {check}")
+        cli.console.print(
+            f"{'[green]pass[/green]' if passed else '[red]FAIL[/red]'}  {escape(check)}"
+        )
     for line in report.case_summary():
-        cli.console.print(line)
+        cli.console.print(line, markup=False)
     for case in report.comparisons:
         if case.needs_review:
             cli.console.print(
-                f"[yellow]Review[/yellow] {case.model_tier} {escape(case.case_id)} "
-                f"(replicate {case.replicate}): {case.outcome}, "
+                f"[yellow]Review[/yellow] {escape(f'{case.model_tier} {case.case_id}')} "
+                f"(replicate {case.replicate}): {escape(case.outcome)}, "
                 f"false positives {case.legacy_false_positives} -> {case.proof_false_positives}"
             )
     verdict = "[green]PASS[/green]" if report.decision.passed else "[red]FAIL[/red]"
@@ -697,7 +707,7 @@ def _handle_sourcehunt_calibrate(cli, args):
         )
         sys.exit(1)
     cli.console.print(
-        f"[green]Wrote {len(calibration.profiles)} scheduler profiles to {target}[/green]"
+        f"[green]Wrote {len(calibration.profiles)} scheduler profiles to {escape(str(target))}[/green]"
     )
 
 
@@ -721,8 +731,8 @@ def _handle_sourcehunt_counterfactual(cli, args):
         sys.exit(1)
     color = "green" if not report.score.failures else "yellow"
     cli.console.print(
-        f"[{color}]Counterfactual consistency {report.score.passed}/"
-        f"{report.score.total}; wrote {target}[/{color}]"
+        f"[{color}]Counterfactual consistency {report.score.passed:d}/"
+        f"{report.score.total}; wrote {escape(str(target))}[/{color}]"
     )
 
 
@@ -741,7 +751,7 @@ def _handle_sourcehunt_promote(cli, args):
         cli.console.print(f"[red]Unable to promote sourcehunt learning: {escape(str(exc))}[/red]")
         sys.exit(1)
     cli.console.print(
-        f"[green]Wrote {len(registry.mechanisms)} promoted mechanisms to {target}[/green]"
+        f"[green]Wrote {len(registry.mechanisms)} promoted mechanisms to {escape(str(target))}[/green]"
     )
 
 
@@ -767,5 +777,5 @@ def _handle_sourcehunt_learning_coverage(cli, args):
         "local-only resolved obligation delta "
         f"{report.local_only_resolved_obligation_delta:+d}; "
         f"local-only delta {report.local_only_completion_rate_delta:+.3f}; "
-        f"wrote {target}[/{color}]"
+        f"wrote {escape(str(target))}[/{color}]"
     )

@@ -694,13 +694,13 @@ def _print_rich(console: Console, sections: list[DoctorSection]) -> None:
     # Summary
     summary_parts = []
     if totals[STATUS_OK]:
-        summary_parts.append(f"[green]{totals[STATUS_OK]} ok[/green]")
+        summary_parts.append(f"[green]{totals[STATUS_OK]:d} ok[/green]")
     if totals[STATUS_WARN]:
-        summary_parts.append(f"[yellow]{totals[STATUS_WARN]} warnings[/yellow]")
+        summary_parts.append(f"[yellow]{totals[STATUS_WARN]:d} warnings[/yellow]")
     if totals[STATUS_ERR]:
-        summary_parts.append(f"[red]{totals[STATUS_ERR]} errors[/red]")
+        summary_parts.append(f"[red]{totals[STATUS_ERR]:d} errors[/red]")
     if totals[STATUS_SKIP]:
-        summary_parts.append(f"[dim]{totals[STATUS_SKIP]} skipped[/dim]")
+        summary_parts.append(f"[dim]{totals[STATUS_SKIP]:d} skipped[/dim]")
     summary = " · ".join(summary_parts) or "(no checks ran)"
     console.print(Panel(summary, title="Summary", border_style="cyan"))
 

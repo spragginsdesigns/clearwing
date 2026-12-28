@@ -24,6 +24,7 @@ import json
 import os
 
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
@@ -164,8 +165,8 @@ def _presets_from_keys(console: Console, keys: list[str]) -> list[ProviderPreset
         p = preset_by_key(k)
         if p is None:
             known = ", ".join(sorted(pp.key for pp in PROVIDER_PRESETS))
-            console.print(f"[red]Unknown provider preset: {k!r}[/red]")
-            console.print(f"[dim]Known keys: {known}[/dim]")
+            console.print(f"[red]Unknown provider preset: {escape(repr(k))}[/red]")
+            console.print(f"[dim]Known keys: {escape(known)}[/dim]")
             return None
         presets.append(p)
     return presets
@@ -215,16 +216,18 @@ def _tasks_by_role() -> dict[str, list[str]]:
 
 def _mode_banner(mode: str, source: str) -> Panel:
     if mode == "active":
-        body = f"[green]active[/green] — these assignments run.  [dim]source: {source}[/dim]"
+        body = (
+            f"[green]active[/green] — these assignments run.  [dim]source: {escape(source)}[/dim]"
+        )
         style = "green"
     elif mode == "preview":
-        body = f"[cyan]preview[/cyan] — not yet configured.  [dim]{source}[/dim]"
+        body = f"[cyan]preview[/cyan] — not yet configured.  [dim]{escape(source)}[/dim]"
         style = "cyan"
     else:
         body = (
             "[yellow]recommendation[/yellow] — no [bold]model_roles:[/bold] block is "
             "configured, so every task currently runs one endpoint.\n"
-            f"[dim]{source}[/dim]\n"
+            f"[dim]{escape(source)}[/dim]\n"
             "Add a [bold]model_roles:[/bold] block to activate per-role selection "
             "(see docs/model-roles.md)."
         )
@@ -258,13 +261,13 @@ def _print_table(
         a = assignments[name]
         preset = presets_by_key.get(a.provider) or preset_by_key(a.provider)
 
-        reasoning_cell = a.reasoning or "[dim]auto[/dim]"
+        reasoning_cell = escape(a.reasoning) if a.reasoning else "[dim]auto[/dim]"
         note = _reasoning_note(a.model, a.reasoning)
         if note:
-            reasoning_cell = f"[yellow]{a.reasoning}[/yellow]"
+            reasoning_cell = f"[yellow]{escape(a.reasoning)}[/yellow]"
             warnings.append(f"{name}: {note}")
 
-        model_cell = f"{a.provider}[dim]/[/dim]{a.model}"
+        model_cell = f"{escape(a.provider)}[dim]/[/dim]{escape(a.model)}"
         if _key_missing(preset):
             model_cell += "  [red](key unset)[/red]"
             warnings.append(f"{name}: {preset.api_key_env_var} is not set for {a.provider}")
@@ -291,15 +294,15 @@ def _print_table(
         out_cell = f"{out:,}" if out else "[dim]—[/dim]"
 
         tasks = tasks_by_role.get(name, [])
-        tasks_cell = ", ".join(tasks) if tasks else "[dim]—[/dim]"
+        tasks_cell = escape(", ".join(tasks)) if tasks else "[dim]—[/dim]"
 
-        table.add_row(name, model_cell, reasoning_cell, out_cell, tasks_cell)
+        table.add_row(escape(name), model_cell, reasoning_cell, out_cell, tasks_cell)
 
     console.print(table)
 
     if warnings:
         console.print()
-        wpanel = "\n".join(f"[yellow]•[/yellow] {w}" for w in dict.fromkeys(warnings))
+        wpanel = "\n".join(f"[yellow]•[/yellow] {escape(w)}" for w in dict.fromkeys(warnings))
         console.print(Panel(wpanel, title="Warnings", border_style="yellow"))
 
     console.print()
@@ -337,8 +340,8 @@ def _print_routes(console: Console, routes_cfg: dict) -> None:
         steps = str(agent.get("max_steps", "—"))
         calls = str(agent.get("max_tool_calls", "—"))
         inf = rc.get("inference") or {}
-        inf_cell = ", ".join(f"{k}={v}" for k, v in inf.items()) if inf else "[dim]—[/dim]"
-        table.add_row(name, role, steps, calls, inf_cell)
+        inf_cell = escape(", ".join(f"{k}={v}" for k, v in inf.items())) if inf else "[dim]—[/dim]"
+        table.add_row(escape(str(name)), escape(str(role)), escape(steps), escape(calls), inf_cell)
     console.print()
     console.print(table)
 
@@ -370,9 +373,10 @@ def _print_task(
     known = task in TASK_ROLES
     hint = "" if known else "  [dim](unmapped task → researcher role)[/dim]"
     console.print(
-        f"\n[bold]{task}[/bold]{hint} → role [bold]{role.name}[/bold] → "
-        f"{a.provider}[dim]/[/dim]{a.model}  [dim](reasoning: {a.reasoning}"
-        + (f", effective: {effective}" if effective != a.reasoning else "")
+        f"\n[bold]{escape(task)}[/bold]{hint} → role [bold]{escape(role.name)}[/bold] → "
+        f"{escape(a.provider)}[dim]/[/dim]{escape(a.model)}  "
+        f"[dim](reasoning: {escape(str(a.reasoning))}"
+        + (f", effective: {escape(str(effective))}" if effective != a.reasoning else "")
         + ")[/dim]\n"
     )
 
@@ -399,10 +403,8 @@ def _print_providers(console: Console, *, as_json: bool) -> None:
     table.add_column("large")
     for p in PROVIDER_PRESETS:
         table.add_row(
-            p.key,
-            p.model_for_tier("small"),
-            p.model_for_tier("mid"),
-            p.model_for_tier("large"),
+            escape(p.key),
+            *(escape(p.model_for_tier(tier)) for tier in ("small", "mid", "large")),
         )
     console.print()
     console.print(table)

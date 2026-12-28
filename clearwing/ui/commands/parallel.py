@@ -2,6 +2,8 @@
 
 import sys
 
+from rich.markup import escape
+
 
 def add_parser(subparsers):
     parser = subparsers.add_parser("parallel", help="Scan multiple targets in parallel")
@@ -50,7 +52,7 @@ def handle(cli, args):
     def on_complete(result):
         status_style = "green" if result.status == "completed" else "red"
         cli.console.print(
-            f"[{status_style}]{result.target}: {result.status} "
+            f"[{status_style}]{escape(f'{result.target}: {result.status}')} "
             f"({len(result.findings)} findings, ${result.cost_usd:.4f}, "
             f"{result.duration_seconds:.0f}s)[/{status_style}]"
         )
@@ -69,7 +71,7 @@ def handle(cli, args):
 
     cli.console.print(
         f"[bold blue]Parallel scan: {len(targets)} targets, "
-        f"max_parallel={args.max_parallel}, depth={args.depth}[/bold blue]"
+        f"max_parallel={args.max_parallel}, depth={escape(args.depth)}[/bold blue]"
     )
 
     executor = ParallelExecutor(config)

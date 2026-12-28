@@ -340,16 +340,16 @@ def _build_panel(
         call_in = call.get("input_tokens") or 0
         cache_str = _fmt_tokens(call_cached) if call_cached else ""
         if call_cached and call_in:
-            cache_str += f" ({call_cached * 100 // call_in}%)"
+            cache_str += f" ({call_cached * 100 // call_in:d}%)"
         table.add_row(
-            call["model"],
-            call.get("ts", ""),
+            escape(call["model"] or ""),
+            escape(call.get("ts", "")),
             _fmt_ms(call["elapsed_ms"]),
             _fmt_tokens(call["input_tokens"]),
             cache_str,
             _fmt_tokens(call["output_tokens"]),
             cost,
-            str(call["tool_calls"]),
+            f"{call['tool_calls']:d}",
             "[green]ok[/green]" if call["ok"] else "[red]err[/red]",
         )
 
@@ -378,9 +378,9 @@ def _build_panel(
             lines = f"{start}-{end}" if end != -1 else f"{start}+"
             reads_table.add_row(
                 f"[dim]{escape(str(hunter))}[/dim]",
-                f"[dim yellow]{sandbox}[/dim yellow]",
+                f"[dim yellow]{escape(sandbox)}[/dim yellow]",
                 escape(str(file)),
-                lines,
+                escape(lines),
             )
         renderables.append(reads_table)
 

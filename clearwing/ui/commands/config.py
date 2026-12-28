@@ -1,5 +1,6 @@
 """Config subcommand."""
 
+from rich.markup import escape
 from rich.panel import Panel
 
 
@@ -40,7 +41,7 @@ def handle(cli, args):
         key, value = args.set
         keys = key.split(".")
         cli.config.set(*keys, value=value)
-        cli.console.print(f"[green]Set {key} = {value}[/green]")
+        cli.console.print(f"[green]Set {escape(key)} = {escape(value)}[/green]")
 
     if args.set_provider is not None:
         _apply_set_provider(cli, args.set_provider)
@@ -52,9 +53,9 @@ def handle(cli, args):
 
     if args.save:
         cli.config.save(args.save)
-        cli.console.print(f"[green]Configuration saved to {args.save}[/green]")
+        cli.console.print(f"[green]Configuration saved to {escape(args.save)}[/green]")
 
-    cli.console.print(Panel(str(cli.config.config), title="Current Configuration"))
+    cli.console.print(Panel(escape(str(cli.config.config)), title="Current Configuration"))
 
 
 def _apply_set_provider(cli, pairs: list[str]) -> None:
@@ -75,7 +76,7 @@ def _apply_set_provider(cli, pairs: list[str]) -> None:
     for pair in pairs:
         if "=" not in pair:
             cli.console.print(
-                f"[red]Error: '{pair}' is not a KEY=VALUE pair. "
+                f"[red]Error: '{escape(pair)}' is not a KEY=VALUE pair. "
                 "Expected base_url=... / api_key=... / model=... / auth=...[/red]"
             )
             return
@@ -83,7 +84,7 @@ def _apply_set_provider(cli, pairs: list[str]) -> None:
         key = key.strip().lower()
         if key not in ("base_url", "api_key", "model", "auth"):
             cli.console.print(
-                f"[red]Error: unknown provider key '{key}'. "
+                f"[red]Error: unknown provider key '{escape(key)}'. "
                 "Expected one of: base_url, api_key, model, auth.[/red]"
             )
             return
@@ -116,7 +117,7 @@ def _apply_set_provider(cli, pairs: list[str]) -> None:
     existing["provider"] = current
     path.write_text(yaml.safe_dump(existing, default_flow_style=False, sort_keys=True))
 
-    cli.console.print(f"[green]Saved provider config to {path}[/green]")
+    cli.console.print(f"[green]Saved provider config to {escape(str(path))}[/green]")
     _show_provider(cli)
 
 
@@ -136,7 +137,7 @@ def _show_provider(cli) -> None:
         f"  api_key:  {'(set)' if endpoint.api_key else '(NOT SET)'}",
         f"  source:   {endpoint.source}",
     ]
-    cli.console.print(Panel("\n".join(lines), title="LLM Provider", border_style="cyan"))
+    cli.console.print(Panel(escape("\n".join(lines)), title="LLM Provider", border_style="cyan"))
 
     # Helpful next-step hints
     file_path = cli.config.DEFAULT_CONFIG_PATH

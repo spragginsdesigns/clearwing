@@ -11,6 +11,8 @@ import asyncio
 import logging
 import sys
 
+from rich.markup import escape
+
 
 def add_parser(subparsers):
     parser = subparsers.add_parser(
@@ -103,7 +105,7 @@ def handle(cli, args):
     if handler:
         handler(cli, args)
     else:
-        cli.console.print(f"[red]Unknown action: {action}[/red]")
+        cli.console.print(f"[red]Unknown action: {escape(action)}[/red]")
 
 
 def _handle_ossfuzz(cli, args):
@@ -148,15 +150,15 @@ def _handle_ossfuzz(cli, args):
         cli_api_key=args.api_key,
         config_provider=cli.config.get_provider_section() or None,
     )
-    cli.console.print(f"[dim]LLM endpoint: {endpoint.describe()}[/dim]")
+    cli.console.print(f"[dim]LLM endpoint: {escape(endpoint.describe())}[/dim]")
     provider_manager = ProviderManager.for_endpoint(endpoint)
     llm = provider_manager.get_native_client("default")
 
     model_name = args.model or endpoint.model or "unknown"
 
     cli.console.print(
-        f"[bold]OSS-Fuzz Benchmark:[/bold] mode={args.mode}, "
-        f"targets={len(targets)}, model={model_name}",
+        f"[bold]OSS-Fuzz Benchmark:[/bold] mode={escape(args.mode)}, "
+        f"targets={len(targets)}, model={escape(model_name)}",
     )
 
     benchmark = OssFuzzBenchmark(
@@ -186,7 +188,7 @@ def _handle_ossfuzz(cli, args):
         cli.console.print("  Tier distribution:")
         for tier in sorted(result.tier_distribution.keys()):
             count = result.tier_distribution[tier]
-            cli.console.print(f"    Tier {tier}: {count}")
+            cli.console.print(f"    Tier {escape(str(tier))}: {count:d}")
 
     for target in result.results:
         if target.error is not None:
@@ -205,9 +207,9 @@ def _handle_compare(cli, args):
         a = load_result(args.results[0])
         b = load_result(args.results[1])
     except Exception as e:
-        cli.console.print(f"[red]Error loading results: {e}[/red]")
+        cli.console.print(f"[red]Error loading results: {escape(str(e))}[/red]")
         sys.exit(1)
 
     comparison = compare_results(a, b)
     output = format_comparison(comparison, fmt=args.output_format)
-    cli.console.print(output)
+    cli.console.print(output, markup=False)
