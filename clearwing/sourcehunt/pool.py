@@ -603,6 +603,15 @@ class HunterPool:
         return any(result.status == "budget_exhausted" for result in self._results.values())
 
     @property
+    def hunt_failed(self) -> bool:
+        """Whether a hunter crashed, timed out, or got no answer from the model.
+
+        A hunter that raised never set a stop_reason. One that reached its own
+        step or cost limit did the work it was allowed, so it did not fail.
+        """
+        return any(r.stop_reason in ("", "empty_response") for r in self._results.values())
+
+    @property
     def completed_target_count(self) -> int:
         completed = {
             result.target

@@ -70,7 +70,7 @@ def _recursive_runner(repository, tmp_path, monkeypatch, hunt) -> SourceHuntRunn
             runner.sandbox_factory()
             return await hunt(files[0]["path"])
 
-        return SimpleNamespace(arun=arun)
+        return SimpleNamespace(arun=arun, hunt_failed=False)
 
     monkeypatch.setattr(runner, "_build_hunter_pool", build_pool)
     monkeypatch.setattr(runner, "_get_native_client", lambda *_args, **_options: None)

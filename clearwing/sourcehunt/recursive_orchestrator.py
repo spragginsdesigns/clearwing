@@ -81,6 +81,7 @@ class RunResult:
     errors: int
     iterations: int
     stopped_reason: str  # "fixpoint" | "max_iterations" | "stopped"
+    quarantined: int = 0  # units skipped because their hunt failed too often
 
 
 class RecursiveOrchestrator:
@@ -139,7 +140,7 @@ class RecursiveOrchestrator:
             for pri, unit in seed_units or []:
                 heapq.heappush(heap, (-pri, next(self._seq), unit))
 
-        hunted = excluded = errors = 0
+        hunted = excluded = errors = quarantined = 0
         findings: list[str] = []
         stopped = "fixpoint"
 
@@ -162,6 +163,7 @@ class RecursiveOrchestrator:
             if not decision.hunt:
                 visited.add(unit.key())
                 excluded += 1
+                quarantined += decision.reason == "quarantined_error"
                 continue
 
             self.ledger.record_start(unit)
@@ -193,6 +195,8 @@ class RecursiveOrchestrator:
                 if d2.hunt and d2.reason == "retry_error":
                     visited.discard(unit.key())
                     heapq.heappush(heap, (neg_pri, next(self._seq), unit))
+                else:
+                    quarantined += 1
 
             completed += 1
             if self.checkpoint_store is not None and completed % self.config.checkpoint_every == 0:
@@ -216,6 +220,7 @@ class RecursiveOrchestrator:
             errors=errors,
             iterations=iterations,
             stopped_reason=stopped,
+            quarantined=quarantined,
         )
 
     # --- watchdog -----------------------------------------------------------
