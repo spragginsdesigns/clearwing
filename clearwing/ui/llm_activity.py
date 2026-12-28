@@ -495,7 +495,7 @@ def llm_activity_panel(
     bus.subscribe(EventType.TRACE_STEP, _on_trace)
     bus.subscribe(EventType.SOURCEHUNT_STAGE, _on_stage_event)
 
-    console = console or Console(stderr=True)
+    console = console or Console(stderr=True, emoji=False)
 
     root = logging.getLogger()
     saved_handlers = root.handlers[:]

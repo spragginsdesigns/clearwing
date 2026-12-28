@@ -201,3 +201,13 @@ def test_llm_activity_call_table(monkeypatch: pytest.MonkeyPatch, text: str) -> 
     Console(file=output, width=300).print(llm_activity._build_panel())
 
     assert text in output.getvalue()
+
+
+def test_emoji_codes_in_a_target_are_not_replaced() -> None:
+    """Rich turns ":key:" into an emoji, and escape() does not stop it."""
+    cli = CLI()
+    cli.console.file = io.StringIO()
+
+    cli.run(["report", "db:key:value"])
+
+    assert "Target db:key:value not found" in cli.console.file.getvalue()

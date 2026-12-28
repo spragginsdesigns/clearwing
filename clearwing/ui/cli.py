@@ -26,7 +26,9 @@ class CLI:
     """Command-line interface for Clearwing."""
 
     def __init__(self):
-        self.console = Console()
+        # Targets and paths may contain text like ":key:" that Rich would turn
+        # into an emoji, even inside escape(). Our own symbols are plain Unicode.
+        self.console = Console(emoji=False)
         self._config: Config | None = None
         self._engine: CoreEngine | None = None
 
