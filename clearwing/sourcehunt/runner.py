@@ -1504,6 +1504,10 @@ class SourceHuntRunner:
         from .recursive_hunt_adapter import UnitHuntResult
 
         _conf = {"high": 0.9, "medium": 0.6, "low": 0.3}
+        # The findings pool is shared by the whole run and arun() returns all of
+        # it, so remember what earlier files put there.
+        earlier = findings_pool.all_findings() if findings_pool is not None else []
+        earlier_ids = {f.id for f in earlier}
 
         try:
             pool = self._build_hunter_pool(
@@ -1518,7 +1522,7 @@ class SourceHuntRunner:
                 findings_pool=findings_pool,
                 callgraph=callgraph,
             )
-            findings = await pool.arun()
+            findings = [f for f in await pool.arun() if f.id not in earlier_ids]
         except Exception:
             logger.warning("recursive: hunt failed for %s", unit.file_path, exc_info=True)
             return UnitHuntResult("error", 0.0)
