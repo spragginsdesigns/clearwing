@@ -708,6 +708,13 @@ clearwing report <target>           # text report of the target's latest stored 
 clearwing report <target> -f html -o report.html  # -f text|json|html|markdown
 ```
 
+Scan coverage counts enabled stages. A completed stage returned normally,
+even if it found nothing. Skipped means a prerequisite was missing or the
+run ended earlier. Unsupported means the stage raised NotImplementedError.
+Other exceptions count as failed. Older reports have unknown coverage.
+These counts describe stage execution only. They cannot establish that
+every individual operation inside a stage succeeded.
+
 ## `graph` — attack-graph viewer
 
 ```bash

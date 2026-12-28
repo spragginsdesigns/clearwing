@@ -1,4 +1,5 @@
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -44,6 +45,21 @@ class ScanResult:
     os_info: str | None = None
     state: ScanState = ScanState.IDLE
     errors: list[str] = field(default_factory=list)
+    stages: dict[str, str] = field(default_factory=dict)
+
+    @contextmanager
+    def track_stage(self, name: str) -> Iterator[None]:
+        """Record stage execution independently of finding counts."""
+        try:
+            yield
+        except NotImplementedError:
+            self.stages[name] = "unsupported"
+            raise
+        except Exception:
+            self.stages[name] = "failed"
+            raise
+        else:
+            self.stages[name] = "completed"
 
 
 class CoreEngine:
@@ -81,34 +97,47 @@ class CoreEngine:
         self.scan_result.state = ScanState.PORT_SCANNING
 
         config = config or ScanConfig(target=target)
+        planned = {
+            "ports": True,
+            "services": config.service_detection,
+            "os": config.os_detection,
+            "vulnerabilities": config.vulnerability_scan,
+            "exploitation": config.exploit,
+        }
+        self.scan_result.stages = {name: "skipped" for name, enabled in planned.items() if enabled}
 
         try:
             # Port Scanning
             self.logger.info(f"Starting port scan on {target}")
-            await self._port_scan(target, config)
+            with self.scan_result.track_stage("ports"):
+                await self._port_scan(target, config)
 
             # Service Scanning
             if config.service_detection and self.scan_result.open_ports:
                 self.scan_result.state = ScanState.SERVICE_SCANNING
                 self.logger.info("Starting service detection")
-                await self._service_scan(target, config)
+                with self.scan_result.track_stage("services"):
+                    await self._service_scan(target, config)
 
             # OS Detection
             if config.os_detection:
                 self.logger.info("Detecting operating system")
-                await self._os_detect(target, config)
+                with self.scan_result.track_stage("os"):
+                    await self._os_detect(target, config)
 
             # Vulnerability Scanning
             if config.vulnerability_scan and self.scan_result.services:
                 self.scan_result.state = ScanState.VULNERABILITY_SCANNING
                 self.logger.info("Starting vulnerability scan")
-                await self._vulnerability_scan(target, config)
+                with self.scan_result.track_stage("vulnerabilities"):
+                    await self._vulnerability_scan(target, config)
 
             # Exploitation
             if config.exploit and self.scan_result.vulnerabilities:
                 self.scan_result.state = ScanState.EXPLOITING
                 self.logger.info("Starting exploitation")
-                await self._exploit(target, config)
+                with self.scan_result.track_stage("exploitation"):
+                    await self._exploit(target, config)
 
             self.scan_result.state = ScanState.COMPLETED
             self.scan_result.end_time = datetime.now()
