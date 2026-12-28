@@ -477,9 +477,22 @@ clearwing sourcehunt <repo_url_or_path>
   [--patch-commit SHA]            # commit that patches the vuln
 ```
 
-Builds the vulnerable version of a project, develops working exploits
-for known CVEs, and validates against the patched version. Uses the
-agentic exploiter with sanitizer instrumentation.
+The pipeline is meant to build the vulnerable and the patched version of a
+project, develop an exploit for each CVE, and check that it works only on the
+vulnerable build.
+
+**From the command line it currently stops before the build.** The command
+fetches the patches and asks the model which CVEs look exploitable, then
+reports each remaining CVE under "Build failed". It starts no container, because
+it gives the pipeline no sandbox.
+
+Passing a `HunterSandbox` to `NdayPipeline` from Python is not enough to fix
+this:
+
+- A writable sandbox replaces the project's Git history with one new commit, so
+  the builder cannot check out the patch commit or its parent. It does not check
+  for that failure, and builds the same source twice.
+- The exploiter works in a second container, which does not have the two builds.
 
 ### `sourcehunt --reveng` — reverse engineering pipeline
 

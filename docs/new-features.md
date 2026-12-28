@@ -62,6 +62,10 @@ Features added in specs 001–018 with happy-path user acceptance testing proced
 
 ### 1. N-Day Exploit Pipeline
 
+This procedure cannot pass yet: the command stops before the build and reports
+each CVE as "Build failed". See
+[`sourcehunt --nday`](cli.md#sourcehunt---nday--n-day-exploit-pipeline).
+
 ```bash
 # Prereqs: Docker running, LLM API key set
 clearwing sourcehunt https://github.com/curl/curl \
