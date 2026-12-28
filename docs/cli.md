@@ -844,3 +844,21 @@ to give the same known answer. A missing denominator yields null.
 Exit codes are 0 for exact agreement with labels, 1 for any wrong
 decision, 2 for invalid input and 3 for incomplete observations.
 Incomplete takes precedence over wrong decisions.
+
+### Check a policy snapshot
+
+`clearwing audit check evaluations/audit/policy.json evaluations/audit/before.json`
+
+Use the same scope and case IDs in a policy and an independently exported
+snapshot. Set `kind` to `policy` or `snapshot` respectively. Give each
+snapshot a positive, increasing integer `run` number. Define an `access.` case per role, resource boundary and action,
+with an expected decision of `allow` or `deny`. Define `setting.` cases
+with exact string, integer or boolean values. The synthetic policy checks
+a viewer's own and cross-tenant read decisions, logging and retention.
+
+Missing cases produce `unknown` and exit 3. Extra cases or scope mismatches
+are input errors (2). A complete snapshot exits 1 for any mismatch or 0
+for a match. Redirect the JSON output to a file for `audit score`. Use
+non-sensitive IDs. Output includes IDs and decisions, never raw values.
+When scoring numbered reports, supply a distinct run number for each.
+This command reads files only. The result depends on the supplied evidence.

@@ -1,0 +1,10 @@
+{
+  "scope": "demo",
+  "kind": "policy",
+  "cases": {
+    "access.viewer.own.read": "allow",
+    "access.viewer.other.read": "deny",
+    "setting.audit_logging": true,
+    "setting.retention_days": 30
+  }
+}
