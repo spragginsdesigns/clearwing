@@ -137,6 +137,37 @@ def test_sourcehunt_report_shows_what_the_exploiter_reported(tmp_path: Path) -> 
     assert "- **Exploit notes:** Worked after a leak. \\#\\# Forged section" in lines
 
 
+def test_sarif_keeps_the_evidence_of_every_finding_with_the_same_cwe(tmp_path: Path) -> None:
+    """One rule per CWE, but each result carries its own details."""
+    findings = [
+        Finding(
+            id=name,
+            file=f"src/{name}.c",
+            line_number=7,
+            cwe="CWE-787",
+            description=f"overflow in {name}",
+            crash_evidence=f"crash in {name}",
+        )
+        for name in ("first", "second")
+    ]
+    paths = write_sourcehunt_report(
+        output_dir=str(tmp_path),
+        session_id="session",
+        repo_url="repo",
+        findings=findings,
+        verified_findings=[],
+        spent_per_tier={},
+        formats=["sarif"],
+    )
+
+    [run] = json.loads(Path(paths["sarif"]).read_text(encoding="utf-8"))["runs"]
+    assert [rule["id"] for rule in run["tool"]["driver"]["rules"]] == ["CWE-787"]
+    first, second = run["results"]
+    assert "crash in first" in first["properties"]["details"]
+    assert "crash in second" in second["properties"]["details"]
+    assert "crash in first" not in second["properties"]["details"]
+
+
 def test_general_reports_escape_html_and_markdown_tables() -> None:
     result = SimpleNamespace(
         target="<img src=x onerror=alert(1)>",

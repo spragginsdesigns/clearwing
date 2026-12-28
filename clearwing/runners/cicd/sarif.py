@@ -27,6 +27,7 @@ class SARIFGenerator:
         - level: error/warning/note based on severity
         - message with description
         - locations (target info)
+        - properties.details, when the finding has details
 
         Args:
             findings: List of finding dicts with keys description, severity,
@@ -76,6 +77,10 @@ class SARIFGenerator:
                 "message": {"text": description},
                 "locations": [{"physicalLocation": physical}],
             }
+            if details:
+                # The rule is shared by every finding with this ID, so it only
+                # has the first one's details. Each result keeps its own.
+                result["properties"] = {"details": details}
             results.append(result)
 
         sarif: dict[str, Any] = {
