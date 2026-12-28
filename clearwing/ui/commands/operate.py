@@ -6,6 +6,7 @@ import logging
 import sys
 from typing import Any
 
+from rich.markup import escape
 from rich.panel import Panel
 from rich.prompt import Prompt
 
@@ -114,7 +115,7 @@ def handle(cli, args):
         display_content = content[:2000] + ("..." if len(content) > 2000 else "")
         cli.console.print(
             Panel(
-                display_content,
+                escape(display_content),
                 title=f"[bold {style}]{label}[/bold {style}]",
                 border_style=style,
             )
@@ -123,7 +124,7 @@ def handle(cli, args):
     def on_escalate(question: str) -> str:
         cli.console.print(
             Panel(
-                question,
+                escape(question),
                 title="[bold yellow]Operator Escalation[/bold yellow]",
                 border_style="yellow",
             )
@@ -187,20 +188,22 @@ def handle(cli, args):
         for f in result.findings:
             sev = f.get("severity", "info")
             sev_style = {"critical": "red", "high": "red", "medium": "yellow"}.get(sev, "white")
-            cli.console.print(f"  [{sev_style}][{sev.upper()}][/{sev_style}] {_finding_text(f)}")
+            cli.console.print(
+                f"  [{sev_style}][{sev.upper()}][/{sev_style}] {escape(_finding_text(f))}"
+            )
 
     if result.flags_found:
         cli.console.print(
             f"\n[bold magenta]Flags found ({len(result.flags_found)}):[/bold magenta]"
         )
         for f in result.flags_found:
-            cli.console.print(f"  [magenta]{f.get('flag', '?')}[/magenta]")
+            cli.console.print(f"  [magenta]{escape(str(f.get('flag', '?')))}[/magenta]")
 
     if result.escalation_question:
-        cli.console.print(f"\n[yellow]Escalation: {result.escalation_question}[/yellow]")
+        cli.console.print(f"\n[yellow]Escalation: {escape(result.escalation_question)}[/yellow]")
 
     if result.error:
-        cli.console.print(f"\n[red]Error: {result.error}[/red]")
+        cli.console.print(f"\n[red]Error: {escape(result.error)}[/red]")
 
     has_critical = any(f.get("severity") in ("critical", "high") for f in result.findings)
     sys.exit(2 if has_critical else (1 if result.status != "completed" else 0))

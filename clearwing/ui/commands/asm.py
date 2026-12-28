@@ -16,6 +16,8 @@ from __future__ import annotations
 import sys
 from typing import Any
 
+from rich.markup import escape
+
 from clearwing.asm.assets import AssetStore
 from clearwing.asm.scope import Scope, ScopeError
 
@@ -228,7 +230,7 @@ def _handle_list(cli, args) -> None:
             for atype, n in sorted(store.stats(args.target).items()):
                 cli.console.print(f"[bold]{atype}[/bold] ({n})")
                 for asset in store.known_assets(args.target, atype):
-                    cli.console.print(f"    {asset.value}")
+                    cli.console.print(f"    {escape(asset.value)}")
     finally:
         store.close()
 

@@ -2,6 +2,8 @@
 
 import sys
 
+from rich.markup import escape
+
 from ...runners.cicd import CICDRunner
 
 
@@ -76,6 +78,6 @@ def handle(cli, args):
     for finding in result.findings:
         sev = finding.get("severity", "info").upper()
         desc = finding.get("description", "")
-        cli.console.print(f"  [{sev}] {desc}")
+        cli.console.print(f"  [{sev}] {escape(str(desc))}")
 
     sys.exit(result.exit_code)

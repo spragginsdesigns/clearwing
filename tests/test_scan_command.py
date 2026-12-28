@@ -46,8 +46,10 @@ class FakeOSScanner:
 
 
 class FakeVulnerabilityScanner:
+    vulnerabilities = VULNERABILITIES
+
     async def scan(self, *args: object) -> list[dict]:
-        return VULNERABILITIES
+        return self.vulnerabilities
 
     async def close(self) -> None:
         pass
@@ -140,6 +142,18 @@ def test_scan_text_that_looks_like_markup_does_not_stop_the_report(
 
     assert "banner [/etc/passwd]" in out.read_text()
     assert "banner [/etc/passwd]" in output.getvalue()
+
+
+def test_live_vulnerability_line_prints_bracketed_text_literally(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    vulnerability = {**VULNERABILITIES[0], "description": "reads [/etc/passwd] as [root]"}
+    monkeypatch.setattr(FakeVulnerabilityScanner, "vulnerabilities", [vulnerability])
+    output = io.StringIO()
+
+    _run_scan(output)
+
+    assert f"! {CVE} - reads [/etc/passwd] as [root]" in output.getvalue()
 
 
 @pytest.mark.parametrize("command", [["history"], ["report", TARGET]])
