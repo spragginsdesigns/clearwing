@@ -27,10 +27,12 @@ class Database:
                     ip_address TEXT UNIQUE NOT NULL,
                     hostname TEXT,
                     os TEXT,
-                    last_scan TIMESTAMP
+                    last_scan TIMESTAMP,
+                    scan_state TEXT
                 )
             """
             )
+            self._add_scan_state_column(cursor)
 
             # Ports table
             cursor.execute(
@@ -43,6 +45,22 @@ class Database:
                     state TEXT,
                     service TEXT,
                     version TEXT,
+                    FOREIGN KEY (target_id) REFERENCES targets(id)
+                )
+            """
+            )
+
+            # Services table
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS services (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    target_id INTEGER NOT NULL,
+                    port INTEGER NOT NULL,
+                    protocol TEXT,
+                    service TEXT,
+                    version TEXT,
+                    banner TEXT,
                     FOREIGN KEY (target_id) REFERENCES targets(id)
                 )
             """
@@ -80,6 +98,24 @@ class Database:
 
             conn.commit()
 
+    @staticmethod
+    def _add_scan_state_column(cursor: sqlite3.Cursor) -> None:
+        """Add targets.scan_state to a database file created before it existed.
+
+        Rows already in the file keep NULL there: their state was never stored.
+        """
+
+        def column_is_missing() -> bool:
+            columns = cursor.execute("PRAGMA table_info(targets)").fetchall()
+            return "scan_state" not in [name for _, name, *_ in columns]
+
+        if column_is_missing():
+            # Take the write lock and look again, in case another process that
+            # opened the same file has just added the column.
+            cursor.execute("BEGIN IMMEDIATE")
+            if column_is_missing():
+                cursor.execute("ALTER TABLE targets ADD COLUMN scan_state TEXT")
+
     def save_scan_result(self, scan_result: Any) -> int:
         """
         Save scan results to database.
@@ -96,13 +132,35 @@ class Database:
             # Insert or update target
             cursor.execute(
                 """
-                INSERT OR REPLACE INTO targets (ip_address, os, last_scan)
-                VALUES (?, ?, ?)
+                INSERT OR REPLACE INTO targets (ip_address, os, last_scan, scan_state)
+                VALUES (?, ?, ?, ?)
             """,
-                (scan_result.target, scan_result.os_info, datetime.now()),
+                (
+                    scan_result.target,
+                    scan_result.os_info,
+                    datetime.now(),
+                    scan_result.state.value,
+                ),
             )
 
             target_id = cursor.lastrowid
+
+            # Insert services
+            for service in scan_result.services:
+                cursor.execute(
+                    """
+                    INSERT INTO services (target_id, port, protocol, service, version, banner)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                    (
+                        target_id,
+                        service["port"],
+                        service.get("protocol"),
+                        service["service"],
+                        service.get("version"),
+                        service.get("banner"),
+                    ),
+                )
 
             # Insert ports
             for port in scan_result.open_ports:
@@ -184,7 +242,7 @@ class Database:
             return [dict(row) for row in cursor.fetchall()]
 
     def get_target_findings(self, target_id: int) -> dict[str, list[dict[str, Any]]]:
-        """Get a target's ports, vulnerabilities and exploits, using ScanResult's keys.
+        """Get a target's ports, services, vulnerabilities and exploits, using ScanResult's keys.
 
         SELECT DISTINCT because save_scan_result matches vulnerabilities to ports by
         number and exploits to vulnerabilities by CVE, so one finding can be stored
@@ -204,6 +262,17 @@ class Database:
                 (target_id,),
             )
             open_ports = [dict(row) for row in cursor.fetchall()]
+
+            cursor.execute(
+                """
+                SELECT port, service, banner, version, protocol
+                FROM services
+                WHERE target_id = ?
+                ORDER BY port, protocol
+            """,
+                (target_id,),
+            )
+            services = [dict(row) for row in cursor.fetchall()]
 
             cursor.execute(
                 """
@@ -235,6 +304,7 @@ class Database:
 
         return {
             "open_ports": open_ports,
+            "services": services,
             "vulnerabilities": vulnerabilities,
             "exploits": exploits,
         }

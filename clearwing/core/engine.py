@@ -24,6 +24,8 @@ class ScanState(Enum):
     REPORTING = "reporting"
     COMPLETED = "completed"
     ERROR = "error"
+    # Only for a scan loaded from a database that did not store the state yet.
+    UNKNOWN = "unknown"
 
 
 @dataclass

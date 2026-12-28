@@ -49,13 +49,16 @@ def _stored_scan_result(
 ) -> ScanResult:
     """Rebuild a ScanResult from stored rows, leaving what is not stored empty."""
     last_scan = target["last_scan"]
+    # NULL for a scan stored before the database had this column.
+    scan_state = target["scan_state"]
     return ScanResult(
         target=target["ip_address"],
         start_time=None,
         end_time=datetime.fromisoformat(last_scan) if last_scan else None,
         os_info=target["os"],
-        state=ScanState.COMPLETED,
+        state=ScanState(scan_state) if scan_state else ScanState.UNKNOWN,
         open_ports=findings["open_ports"],
+        services=findings["services"],
         vulnerabilities=findings["vulnerabilities"],
         exploits=findings["exploits"],
     )
