@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 import json
+import logging
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -278,3 +280,37 @@ def test_stage_coverage_reflects_execution(monkeypatch, tmp_path, stop):
         output = io.StringIO()
         _run_cli(output, "report", TARGET, "-f", fmt)
         assert f"services={stop}" in output.getvalue()
+
+
+@pytest.fixture
+def restore_logging() -> Iterator[None]:
+    """Undo what --verbose does to the process-wide "clearwing" logger."""
+    logger = logging.getLogger("clearwing")
+    level, handlers = logger.level, list(logger.handlers)
+    yield
+    logger.setLevel(level)
+    logger.handlers[:] = handlers
+
+
+@pytest.mark.parametrize(("flags", "shown"), [([], 0), (["--verbose"], 1)])
+def test_verbose_shows_scanner_debug_messages_on_stderr(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    restore_logging: None,
+    flags: list[str],
+    shown: int,
+) -> None:
+    class UnprivilegedOSScanner:
+        async def detect(self, *args: object) -> str:
+            logging.getLogger("clearwing.scanning.os_scanner").debug("OS probe refused")
+            return "Unknown"
+
+    monkeypatch.setattr(engine, "OSScanner", UnprivilegedOSScanner)
+
+    _run_scan(io.StringIO(), *flags)
+
+    captured = capsys.readouterr()
+    assert captured.err.count("DEBUG: OS probe refused") == shown
+    assert "OS probe refused" not in captured.out
+    # The engine prints its own progress; --verbose must not repeat it.
+    assert (captured.out + captured.err).count("Starting port scan") == 1

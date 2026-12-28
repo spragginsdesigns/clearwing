@@ -1,6 +1,7 @@
 """Scan subcommand."""
 
 import asyncio
+import logging
 import sqlite3
 from typing import Any
 
@@ -19,7 +20,9 @@ def add_parser(subparsers):
     parser.add_argument(
         "-t", "--threads", type=int, default=100, help="Number of concurrent threads"
     )
-    parser.add_argument("-s", "--stealth", action="store_true", help="Stealth mode")
+    parser.add_argument(
+        "-s", "--stealth", action="store_true", help="Accepted, but has no effect yet"
+    )
     parser.add_argument("-e", "--exploit", action="store_true", help="Attempt exploitation")
     parser.add_argument("-o", "--output", help="Output file for report")
     parser.add_argument(
@@ -29,12 +32,17 @@ def add_parser(subparsers):
         default="text",
         help="Report format",
     )
-    parser.add_argument("-v", "--verbose", action="store_true", help="Verbose output")
+    parser.add_argument(
+        "-v", "--verbose", action="store_true", help="Show debug messages on stderr"
+    )
     return parser
 
 
 def handle(cli, args):
     """Run a scan."""
+    if args.verbose:
+        _show_debug_messages()
+
     cli.console.print(Panel.fit(f"[bold blue]Scanning target: {args.target}[/bold blue]"))
 
     # Parse ports
@@ -103,6 +111,19 @@ def handle(cli, args):
     if args.output:
         ReportGenerator().save(cli.engine.scan_result, args.output, args.format)
         cli.console.print(f"[green]Report saved to {args.output}[/green]")
+
+
+def _show_debug_messages() -> None:
+    """Send the debug messages of Clearwing's own modules to stderr.
+
+    Not logging.basicConfig(): the engine's "Clearwing" logger already prints to
+    stdout, so a handler on the root logger would show its messages twice.
+    """
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+    logger = logging.getLogger("clearwing")
+    logger.addHandler(handler)
+    logger.setLevel(logging.DEBUG)
 
 
 def _parse_ports(ports_str: str) -> list:
