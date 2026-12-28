@@ -271,6 +271,21 @@ class TestNdayPipeline:
         assert result.attempted == 1
         assert result.failed == 1
 
+    @pytest.mark.asyncio
+    async def test_failed_build_stops_its_sandbox(self):
+        llm = AsyncMock()
+        llm.aask_text.return_value.first_text = (
+            '[{"cve_id": "CVE-2024-1111", "exploitability": "LIKELY_EXPLOITABLE"}]'
+        )
+        sandbox = MagicMock()
+        sandbox.exec.side_effect = RuntimeError("container died")
+
+        pipeline = NdayPipeline(llm=llm, sandbox_factory=MagicMock(return_value=sandbox))
+        result = await pipeline.arun([NdayCandidate(cve_id="CVE-2024-1111")])
+
+        assert result.build_failed == 1
+        sandbox.stop.assert_called_once_with()
+
 
 # --- Validation tests --------------------------------------------------------
 
