@@ -20,6 +20,7 @@ from typing import Any
 from rich.console import Console, Group
 from rich.live import Live
 from rich.logging import RichHandler
+from rich.markup import escape
 from rich.panel import Panel
 from rich.progress import BarColumn, Progress, TaskID
 from rich.rule import Rule
@@ -376,9 +377,9 @@ def _build_panel(
             end = rd.get("end_line", -1)
             lines = f"{start}-{end}" if end != -1 else f"{start}+"
             reads_table.add_row(
-                f"[dim]{hunter}[/dim]",
+                f"[dim]{escape(str(hunter))}[/dim]",
                 f"[dim yellow]{sandbox}[/dim yellow]",
-                file,
+                escape(str(file)),
                 lines,
             )
         renderables.append(reads_table)
