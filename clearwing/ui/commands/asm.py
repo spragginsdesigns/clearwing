@@ -250,7 +250,7 @@ def _sweep(cli, store, scope_name, asm_cfg, max_parallel: int = 10) -> list[dict
             threat_intel=asm_cfg.get("threat_intel", True),
         )
     except Exception as exc:  # scanning is best-effort
-        cli.console.print(f"[yellow]Sweep skipped:[/yellow] {exc}")
+        cli.console.print(f"[yellow]Sweep skipped:[/yellow] {escape(str(exc))}")
         return []
     cli.console.print(
         f"[green]+[/green] scanned {len(result.hosts_scanned)} hosts, {len(result.findings)} findings"
