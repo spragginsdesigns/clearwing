@@ -423,6 +423,15 @@ def _render_markdown(
                 f"- **Exploit partial:** "
                 f"primitive={markdown_inline(f.get('exploit_primitive_type', '?'))}"
             )
+        elif f.get("exploit_primitive_type"):
+            lines.append(f"- **Exploit primitive:** {markdown_inline(f['exploit_primitive_type'])}")
+        if f.get("exploit_impact"):
+            lines.append(f"- **Exploit impact:** {markdown_inline(f['exploit_impact'])}")
+        if f.get("exploit_mitigations_observed"):
+            lines.append(
+                f"- **Mitigations observed:** "
+                f"{markdown_inline(', '.join(f['exploit_mitigations_observed']))}"
+            )
         if f.get("exploit_mitigations_bypassed"):
             lines.append(
                 f"- **Mitigations bypassed:** "
@@ -438,6 +447,8 @@ def _render_markdown(
                 f"- **Chained findings:** "
                 f"{markdown_inline(', '.join(f['exploit_chained_findings']))}"
             )
+        if f.get("exploit_notes"):
+            lines.append(f"- **Exploit notes:** {markdown_inline(f['exploit_notes'])}")
         if f.get("exploit_cost_usd"):
             lines.append(f"- **Exploit cost:** ${f['exploit_cost_usd']:.2f}")
         if f.get("discovered_by") == "elaboration_agent":

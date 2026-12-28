@@ -16,6 +16,7 @@ from clearwing.sourcehunt.disclosure import (
     DisclosureTemplate,
     write_bundle,
 )
+from clearwing.sourcehunt.exploiter import ExploiterResult, apply_exploiter_result
 from clearwing.sourcehunt.findings_pool import FindingsPool
 from clearwing.sourcehunt.historical_findings_db import HistoricalFindingsDB
 from clearwing.sourcehunt.patcher import AutoPatcher
@@ -104,6 +105,36 @@ def test_sourcehunt_report_prints_fields_kept_under_extra(tmp_path: Path) -> Non
     [saved] = json.loads(Path(paths["json"]).read_text(encoding="utf-8"))["findings"]
     assert saved["extra"] == finding.extra
     assert "exploit_partial" not in saved
+
+
+def test_sourcehunt_report_shows_what_the_exploiter_reported(tmp_path: Path) -> None:
+    """Impact, primitive, observed mitigations and notes print as inert single lines."""
+    finding = Finding(id="f1", file="src/a.c", line_number=7, description="overflow")
+    result = ExploiterResult(
+        finding_id="f1",
+        attempted=True,
+        success=True,
+        exploit="./poc",
+        impact="code_execution",
+        mitigations=["ASLR", "<b>canary</b>"],
+        notes="Worked after a leak.\n## Forged section",
+        primitive_type="arbitrary_write",
+    )
+    apply_exploiter_result(finding, result)
+    paths = write_sourcehunt_report(
+        output_dir=str(tmp_path),
+        session_id="session",
+        repo_url="repo",
+        findings=[finding],
+        verified_findings=[],
+        spent_per_tier={},
+    )
+
+    lines = Path(paths["markdown"]).read_text(encoding="utf-8").splitlines()
+    assert "- **Exploit primitive:** arbitrary\\_write" in lines
+    assert "- **Exploit impact:** code\\_execution" in lines
+    assert "- **Mitigations observed:** ASLR, &lt;b&gt;canary&lt;/b&gt;" in lines
+    assert "- **Exploit notes:** Worked after a leak. \\#\\# Forged section" in lines
 
 
 def test_general_reports_escape_html_and_markdown_tables() -> None:
