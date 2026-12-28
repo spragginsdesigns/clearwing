@@ -49,6 +49,23 @@ class TestCapabilities:
         assert caps.context_window == 200000
         assert caps.reasoning.levels == ("low", "high")  # normalized
 
+    @pytest.mark.parametrize("value", [False, "false", " False ", 0])
+    def test_from_dict_reads_false_as_text(self, value):
+        """A quoted "false" in the config file is a string, and bool("false") is True."""
+        caps = ModelCapabilities.from_dict(
+            {"reasoning": {"supported": value, "can_disable": value}, "tools": value}
+        )
+        assert caps.reasoning.supported is False
+        assert caps.reasoning.can_disable is False
+        assert caps.tools is False
+        profile = InferenceProfile(reasoning="high")
+        [problem] = validate_inference("reviewer", "some-model", profile, caps)
+        assert "does not support" in problem
+
+    def test_from_dict_reasoning_false_as_text(self):
+        caps = ModelCapabilities.from_dict({"reasoning": "false"})
+        assert caps.reasoning.supported is False
+
     def test_from_dict_reasoning_bool(self):
         caps = ModelCapabilities.from_dict({"reasoning": False})
         assert caps.reasoning.supported is False
