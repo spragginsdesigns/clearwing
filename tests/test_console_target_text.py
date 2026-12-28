@@ -6,6 +6,7 @@ Rich drops "[root]" as a style tag and raises MarkupError on "[/etc/passwd]".
 from __future__ import annotations
 
 import io
+import time
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,8 @@ from clearwing.agent import operator
 from clearwing.agent.operator import OperatorConfig, OperatorResult
 from clearwing.asm import assets
 from clearwing.runners.cicd.runner import CICDResult
+from clearwing.sourcehunt import disclosure_workflow
+from clearwing.sourcehunt.disclosure_db import DisclosureDB
 from clearwing.ui.cli import CLI
 from clearwing.ui.commands import ci
 
@@ -92,3 +95,42 @@ def test_asm_list_prints_asset_values_literally(
     store.close()
 
     assert url in _run_cli("asm", "list", "example_com")
+
+
+def test_disclose_prints_finding_text_literally(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLEARWING_HOME", str(tmp_path))
+    finding = {
+        "id": "[f1]",
+        # A Next.js route file: the brackets are part of the real path.
+        "file": "app/[slug]/page.tsx",
+        "line_number": 9,
+        "cwe": "[cwe]",
+        "severity": "high",
+        "description": TARGET_TEXT,
+        "crash_evidence": TARGET_TEXT,
+        "evidence_level": "root_cause_explained",
+        "verified": True,
+    }
+    db = DisclosureDB()
+    db.queue_findings([finding], "https://example.com/[repo]", "session-1")
+    db.close()
+
+    queue = _run_cli("disclose", "queue")
+    assert "[f1]" in queue
+    assert "app/[slug]/page.tsx:9" in queue
+    assert "[cwe]" in queue
+    assert TARGET_TEXT in _run_cli("disclose", "review", "[f1]")
+    assert "Finding [f1] validated." in _run_cli("disclose", "validate", "[f1]")
+    sent = _run_cli("disclose", "send", "[f1]")
+    assert "Disclosure sent for [f1]." in sent
+    assert TARGET_TEXT in sent
+    assert "https://example.com/[repo]" in _run_cli("disclose", "status")
+
+    # Alerts start 60 days after the disclosure.
+    sixty_one_days_later = time.time() + 61 * 86400
+    monkeypatch.setattr(disclosure_workflow.time, "time", lambda: sixty_one_days_later)
+    timeline = _run_cli("disclose", "timeline")
+    assert "[f1]" in timeline
+    assert "https://example.com/[repo]" in timeline

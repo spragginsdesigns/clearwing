@@ -14,6 +14,7 @@ Subcommands:
 
 from __future__ import annotations
 
+from rich.markup import escape
 from rich.table import Table
 
 from clearwing.core.event_payloads import DisclosureUpdatePayload
@@ -138,10 +139,10 @@ def _handle_queue(cli, args, db, workflow):
     for f in findings:
         sev = f.get("severity_verified") or f.get("severity") or "?"
         table.add_row(
-            f["id"][:20],
+            escape(f["id"][:20]),
             sev.upper(),
-            f"{f.get('file', '?')}:{f.get('line_number', '?')}",
-            f.get("cwe", ""),
+            f"{escape(str(f.get('file', '?')))}:{f.get('line_number', '?')}",
+            escape(f.get("cwe") or ""),
             f.get("stability_classification", ""),
             f["state"],
             f"{f['priority_score']:.0f}",
@@ -154,7 +155,7 @@ def _handle_review(cli, args, db, workflow):
     from clearwing.sourcehunt.state import DisclosureState
 
     context = workflow.format_review_context(args.finding_id)
-    cli.console.print(context)
+    cli.console.print(context, markup=False)
 
     finding = db.get_finding(args.finding_id)
     if finding and finding["state"] == DisclosureState.PENDING_REVIEW.value:
@@ -174,7 +175,7 @@ def _handle_validate(cli, args, db, workflow):
     try:
         finding = db.get_finding(args.finding_id)
         if not finding:
-            cli.console.print(f"[red]Finding {args.finding_id} not found.[/red]")
+            cli.console.print(f"[red]Finding {escape(args.finding_id)} not found.[/red]")
             return
         if finding["state"] == "pending_review":
             from clearwing.sourcehunt.state import DisclosureState
@@ -192,16 +193,16 @@ def _handle_validate(cli, args, db, workflow):
                 detail=args.notes or "",
             )
         )
-        cli.console.print(f"[green]Finding {args.finding_id} validated.[/green]")
+        cli.console.print(f"[green]Finding {escape(args.finding_id)} validated.[/green]")
     except ValueError as e:
-        cli.console.print(f"[red]{e}[/red]")
+        cli.console.print(f"[red]{escape(str(e))}[/red]")
 
 
 def _handle_reject(cli, args, db, workflow):
     try:
         finding = db.get_finding(args.finding_id)
         if not finding:
-            cli.console.print(f"[red]Finding {args.finding_id} not found.[/red]")
+            cli.console.print(f"[red]Finding {escape(args.finding_id)} not found.[/red]")
             return
         workflow.reject(args.finding_id, args.reviewer, args.reason)
         EventBus().emit_disclosure_update(
@@ -213,16 +214,16 @@ def _handle_reject(cli, args, db, workflow):
                 detail=args.reason,
             )
         )
-        cli.console.print(f"[green]Finding {args.finding_id} rejected.[/green]")
+        cli.console.print(f"[green]Finding {escape(args.finding_id)} rejected.[/green]")
     except ValueError as e:
-        cli.console.print(f"[red]{e}[/red]")
+        cli.console.print(f"[red]{escape(str(e))}[/red]")
 
 
 def _handle_send(cli, args, db, workflow):
     try:
         finding = db.get_finding(args.finding_id)
         if not finding:
-            cli.console.print(f"[red]Finding {args.finding_id} not found.[/red]")
+            cli.console.print(f"[red]Finding {escape(args.finding_id)} not found.[/red]")
             return
         if finding["state"] == "validated":
             pass  # send_disclosure handles the transitions
@@ -243,13 +244,13 @@ def _handle_send(cli, args, db, workflow):
             )
         )
         cli.console.print(
-            f"[green]Disclosure sent for {args.finding_id}. 90-day CVD clock started.[/green]"
+            f"[green]Disclosure sent for {escape(args.finding_id)}. 90-day CVD clock started.[/green]"
         )
         for fmt, body in templates.items():
             cli.console.print(f"\n[bold]--- {fmt.upper()} Template ---[/bold]")
-            cli.console.print(body[:3000])
+            cli.console.print(body[:3000], markup=False)
     except ValueError as e:
-        cli.console.print(f"[red]{e}[/red]")
+        cli.console.print(f"[red]{escape(str(e))}[/red]")
 
 
 def _handle_status(cli, args, db, workflow):
@@ -273,7 +274,7 @@ def _handle_status(cli, args, db, workflow):
         repo_table.add_column("Repo", style="magenta")
         repo_table.add_column("Count", style="bold")
         for repo, count in sorted(stats["by_repo"].items()):
-            repo_table.add_row(repo, str(count))
+            repo_table.add_row(escape(repo), str(count))
         cli.console.print(repo_table)
 
 
@@ -297,8 +298,8 @@ def _handle_timeline(cli, args, db, workflow):
         remaining = a["days_remaining"]
         style = "bold red" if remaining <= 0 else ("yellow" if remaining <= 15 else "")
         table.add_row(
-            a["finding_id"][:20],
-            a["repo_url"],
+            escape(a["finding_id"][:20]),
+            escape(a["repo_url"]),
             (a.get("severity") or "?").upper(),
             str(a["days_elapsed"]),
             str(remaining),
@@ -346,4 +347,4 @@ def _handle_commitments(cli, args, db, workflow):
     log = CommitmentLog()
     fmt = getattr(args, "commitment_format", "markdown")
     output = log.format_public_table(fmt=fmt)
-    cli.console.print(output)
+    cli.console.print(output, markup=False)
