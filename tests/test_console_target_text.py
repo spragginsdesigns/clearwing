@@ -184,3 +184,17 @@ def test_parallel_prints_scan_errors_literally(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(ParallelExecutor, "run", fake_run)
 
     assert f"Error: {TARGET_TEXT}" in _run_cli("parallel", "--targets", TARGET)
+
+
+def test_asm_sweep_prints_the_error_literally(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
+        raise RuntimeError(TARGET_TEXT)
+
+    monkeypatch.setenv("CLEARWING_HOME", str(tmp_path))
+    monkeypatch.setattr("clearwing.asm.sweep.sweep_scope", fail)
+
+    printed = _run_cli("asm", "sweep", "example.com", "--output-dir", str(tmp_path))
+
+    assert f"Sweep skipped: {TARGET_TEXT}" in printed
