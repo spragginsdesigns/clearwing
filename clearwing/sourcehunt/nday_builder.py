@@ -109,6 +109,12 @@ class NdayBuilder:
         except Exception as e:
             build.build_log += f"Build failed: {e}\n"
             logger.warning("N-day build failed for %s", candidate.cve_id, exc_info=True)
+            # The pipeline skips a failed build, so nothing else would stop this.
+            try:
+                sandbox.stop()
+            except Exception:
+                logger.debug("N-day sandbox stop failed", exc_info=True)
+            build.sandbox = None
 
         return build
 
