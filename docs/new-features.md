@@ -22,19 +22,19 @@ Features added in specs 001–018 with happy-path user acceptance testing proced
 | # | Feature | Flag / Config |
 |---|---------|---------------|
 | 7 | 4-axis validator (REAL/TRIGGERABLE/IMPACTFUL/GENERAL) | `--validator-mode v2` (default) |
-| 8 | Findings pool + cross-campaign dedup | `--enable-findings-pool` (default on) |
-| 9 | Three-band budget promotion (fast→standard→deep) | `--starting-band`, `--max-band` |
+| 8 | Findings pool + cross-campaign dedup | On by default; `--no-findings-pool` to disable |
+| 9 | Three-band budget promotion (fast→standard→deep) | Set by `--depth`; `--starting-band` pins every run to one band |
 | 10 | Entry-point sharding | `--shard-entry-points` (auto at depth=deep) |
-| 11 | Subsystem hunting | `--enable-subsystem-hunt`, `--subsystem-paths` |
+| 11 | Subsystem hunting | `--subsystem-hunt`, `--subsystem PATH` |
 | 12 | Agentic exploit development | `--no-exploit` to disable |
-| 13 | Exploit elaboration | `--enable-elaboration` |
+| 13 | Exploit elaboration | `--elaborate-pipeline` |
 | 14 | PoC stability verification | Enabled by default with sandbox |
 | 15 | Variant loop (sibling bug surfacing) | `--no-variant-loop` to disable |
-| 16 | Auto-patcher | `--enable-auto-patch` |
+| 16 | Auto-patcher | `--auto-patch` |
 | 17 | Behavioral monitor | `--no-behavior-monitor` to disable |
-| 18 | Artifact store (encrypted exploits) | `--enable-artifact-store` |
+| 18 | Artifact store (encrypted exploits) | `--encrypt-artifacts` |
 | 19 | SHA-3 cryptographic commitments | Auto on `root_cause_explained` findings |
-| 20 | Severity calibration tracking | `--enable-calibration` (default on) |
+| 20 | Severity calibration tracking | Always on; `--calibrate SESSION_ID` to enter human ratings |
 
 ### Infrastructure
 
@@ -233,11 +233,11 @@ ls ~/.clearwing/historical_findings.db 2>/dev/null || echo "check results dir"
 
 ```bash
 clearwing sourcehunt https://github.com/DaveGamble/cJSON \
-    --depth deep --starting-band fast --max-band deep
+    --depth deep
 
 # Verify in logs:
-# - "Promoting <file> from fast to standard band" messages
-# - spent_per_band shows distribution across fast/standard/deep
+# - "Promoting <file> from standard to deep band" messages
+# - spent_per_band shows distribution across standard/deep
 # - Report includes band_stats with promotion counts
 grep -i "promot" ./results/sourcehunt/sh-*/report.md
 ```
@@ -259,8 +259,7 @@ clearwing sourcehunt https://github.com/FFmpeg/FFmpeg \
 
 ```bash
 clearwing sourcehunt https://github.com/FFmpeg/FFmpeg \
-    --depth standard --enable-subsystem-hunt \
-    --subsystem-paths libavcodec/h264
+    --depth standard --subsystem 'libavcodec/h264*'
 
 # Verify:
 # - Logs show "Subsystem hunt: N targets identified"
@@ -274,8 +273,8 @@ clearwing sourcehunt https://github.com/FFmpeg/FFmpeg \
 # All integrated into the standard pipeline — exercise via:
 clearwing sourcehunt https://github.com/DaveGamble/cJSON \
     --depth deep \
-    --enable-elaboration \
-    --enable-auto-patch
+    --elaborate-pipeline \
+    --auto-patch
 
 # Verify for each:
 # [12] Exploit: logs show "Agentic exploiter" attempts
@@ -290,7 +289,7 @@ clearwing sourcehunt https://github.com/DaveGamble/cJSON \
 ```bash
 # These are automatically active (or opt-in):
 clearwing sourcehunt https://github.com/DaveGamble/cJSON \
-    --depth standard --enable-artifact-store
+    --depth standard --encrypt-artifacts
 
 # Verify:
 # [17] Behavior: logs show "Behavior monitor" alerts if any
