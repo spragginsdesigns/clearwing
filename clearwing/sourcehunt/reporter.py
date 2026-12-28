@@ -118,11 +118,12 @@ def write_sourcehunt_report(
     session_dir.mkdir(parents=True, exist_ok=True)
 
     paths: dict[str, str] = {}
+    flat_findings = _lift_extra_fields(findings)
 
     if "sarif" in formats:
         sarif_path = session_dir / "findings.sarif"
         sarif = SARIFGenerator().generate(
-            findings=_to_sarif_findings(findings),
+            findings=_to_sarif_findings(flat_findings),
             target=repo_url,
             tool_name="clearwing-sourcehunt",
         )
@@ -135,7 +136,7 @@ def write_sourcehunt_report(
         md = _render_markdown(
             session_id=session_id,
             repo_url=repo_url,
-            findings=findings,
+            findings=flat_findings,
             verified_findings=verified_findings,
             spent_per_tier=spent_per_tier,
             band_stats=band_stats,
@@ -218,6 +219,15 @@ def write_sourcehunt_report(
 
 
 # --- Format-specific helpers ------------------------------------------------
+
+
+def _lift_extra_fields(findings: Any) -> Any:
+    """Copy each finding's "extra" fields up to the top level for rendering.
+
+    redact_tree turns a Finding into a plain dict, which loses Finding.get()'s
+    lookup in "extra". The markdown and SARIF code reads those fields by name.
+    """
+    return [{**(f.get("extra") or {}), **f} for f in findings]
 
 
 def _to_sarif_findings(findings: list[Finding]) -> list[dict]:
