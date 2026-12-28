@@ -7,6 +7,7 @@ from typing import Any
 from ..data.database import Database
 from ..exploitation.exploiters import MetasploitBridge, RCEExploiter
 from ..reporting import ReportGenerator
+from ..reporting.safety import redact_text
 from ..scanning import OSScanner, PortScanner, ServiceScanner, VulnerabilityScanner
 from .config import Config, ScanConfig
 from .logger import setup_logger
@@ -115,8 +116,10 @@ class CoreEngine:
 
         except Exception as e:
             self.scan_result.state = ScanState.ERROR
-            self.scan_result.errors.append(str(e))
-            self.logger.error(f"Scan error: {e}")
+            self.scan_result.end_time = datetime.now()
+            message = redact_text(str(e))
+            self.scan_result.errors.append(message)
+            self.logger.error("Scan error: %s", message)
 
         return self.scan_result
 
