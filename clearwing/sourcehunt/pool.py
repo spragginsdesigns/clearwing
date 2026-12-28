@@ -701,11 +701,18 @@ class HunterPool:
                 break
 
         while in_flight:
-            done, _pending = await asyncio.wait(
-                list(in_flight.keys()),
-                timeout=timeout,
-                return_when=asyncio.FIRST_COMPLETED,
-            )
+            try:
+                done, _pending = await asyncio.wait(
+                    list(in_flight.keys()),
+                    timeout=timeout,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+            except asyncio.CancelledError:
+                # asyncio.wait() leaves its tasks running when it is cancelled.
+                for task in in_flight:
+                    task.cancel()
+                await asyncio.gather(*in_flight, return_exceptions=True)
+                raise
             if timeout is not None and not done:
                 logger.warning(
                     "tier %s had no completed hunters within %ss; marking %d in-flight items as timeout",
