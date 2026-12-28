@@ -26,10 +26,12 @@ Every scan is a TCP connect scan, followed by service detection (banner
 grab), OS detection and a CVE lookup for the services found. There are no
 flags to turn these steps on or off.
 
-The report is always printed, and the scan is always stored in
-`clearwing.db` in the current directory; `-o` only adds the report file.
-Each target keeps its latest scan. Retrieve it later from the same directory
-with `clearwing report <target>` or `clearwing history`.
+The report is always printed, and the scan is stored in `clearwing.db` in
+the current directory; `-o` only adds the report file. If the database cannot
+be written, for example in a read-only directory, `scan` prints a warning and
+finishes normally. Every scan of a target is kept. Retrieve the latest from the
+same directory with `clearwing report <target>`, or list them with
+`clearwing history <target>`.
 
 ## `asm` — attack-surface management
 

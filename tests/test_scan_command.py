@@ -199,6 +199,23 @@ def test_failed_write_still_stores_the_scan(tmp_path: Path) -> None:
     assert Database().get_target(TARGET) is not None
 
 
+@pytest.mark.parametrize("with_output", [False, True])
+def test_unusable_database_is_a_warning_and_keeps_the_report(
+    tmp_path: Path, with_output: bool
+) -> None:
+    # A directory at the database path: SQLite cannot open it, as in a read-only folder.
+    (tmp_path / "clearwing.db").mkdir()
+    out = tmp_path / "report.txt"
+    output = io.StringIO()
+
+    _run_scan(output, *(["-o", str(out)] if with_output else []))
+
+    assert f"[{CVE}] Apache Struts remote code execution" in output.getvalue()
+    warnings = [line for line in output.getvalue().splitlines() if "not stored" in line]
+    assert warnings == ["Warning: scan not stored in the database: unable to open database file"]
+    assert out.exists() == with_output
+
+
 def test_without_output_prints_the_report_and_writes_no_report_file(tmp_path: Path) -> None:
     output = io.StringIO()
 
