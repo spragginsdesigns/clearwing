@@ -6,6 +6,7 @@ import asyncio
 import json
 import signal
 import subprocess
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -200,6 +201,40 @@ class TestRecursiveHuntCancellation:
         run.cancel()
         with pytest.raises(asyncio.CancelledError):
             await run
+
+        await asyncio.wait_for(cancelled.wait(), timeout=5)
+
+    @pytest.mark.asyncio
+    async def test_cancel_reaches_a_hunt_that_has_only_just_started(
+        self, repository, tmp_path, monkeypatch, manager
+    ):
+        """The hunt can start on the event loop before the worker thread has
+        stored its handle. A cancel that lands in that gap must still stop it."""
+        started, cancelled = asyncio.Event(), asyncio.Event()
+        handle_stored = threading.Event()
+        schedule = asyncio.run_coroutine_threadsafe
+
+        def schedule_then_pause(coroutine, loop):
+            future = schedule(coroutine, loop)
+            handle_stored.wait(timeout=30)  # hold the worker thread in the gap
+            return future
+
+        async def hunt(_path):
+            started.set()
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        runner = _recursive_runner(repository, tmp_path, monkeypatch, hunt)
+        monkeypatch.setattr(asyncio, "run_coroutine_threadsafe", schedule_then_pause)
+        run = asyncio.create_task(runner.arun())
+        await asyncio.wait_for(started.wait(), timeout=30)
+        run.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+        handle_stored.set()
 
         await asyncio.wait_for(cancelled.wait(), timeout=5)
 
