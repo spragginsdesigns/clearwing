@@ -6,6 +6,7 @@ from .budget import (
     SpendLedger,
     spend_metadata,
 )
+from .json_extract import json_bool
 from .messages import (
     AIMessage,
     BaseMessage,
@@ -42,6 +43,7 @@ __all__ = [
     "extract_json_array",
     "extract_json_object",
     "extract_text_content",
+    "json_bool",
     "last_finish_reason",
     "spend_metadata",
 ]
