@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 class CICDResult:
     """Result of a CI/CD penetration testing run."""
 
-    exit_code: int  # 0=clean, 1=medium findings, 2=critical/high findings
+    exit_code: int  # 0=clean, 1=medium findings, 2=critical/high findings, 3=incomplete
     target: str
     depth: str
     findings: list[dict[str, Any]]  # {description, severity, cve, details}
@@ -30,6 +30,7 @@ class CICDResult:
     cost_usd: float
     tokens_used: int
     output_path: str | None
+    incomplete_reason: str | None = None
 
 
 class CICDRunner:
@@ -133,23 +134,30 @@ class CICDRunner:
         }
 
         # 4. Run agent loop with timeout
-        timeout_seconds = self.timeout_minutes * 60
-        deadline = start_time + timeout_seconds
+        deadline = start_time + self.timeout_minutes * 60
 
-        async def _drive(run_cost: RunCost) -> None:
+        async def _drive(run_cost: RunCost) -> str | None:
             async for _event in graph.astream(initial_state, config, stream_mode="values"):
-                if time.monotonic() > deadline:
-                    break
+                if time.monotonic() >= deadline:
+                    return "timeout"
                 if run_cost.is_over_limit():
-                    break
+                    return "cost_limit"
+            return None
+
+        async def run_with_timeout(run_cost: RunCost) -> str | None:
+            remaining = deadline - time.monotonic()
+            return await asyncio.wait_for(_drive(run_cost), timeout=remaining)
 
         # ParallelExecutor runs several of these in one process, so cost and
         # limit are kept per run instead of on the shared CostTracker totals.
         with CostTracker().track_run(self.cost_limit) as run_cost:
             try:
-                asyncio.run(_drive(run_cost))
+                reason = asyncio.run(run_with_timeout(run_cost))
+            except asyncio.TimeoutError:
+                reason = "timeout"
             except Exception:
                 logger.warning("CI/CD agent loop failed", exc_info=True)
+                reason = "error"
 
         # 5. Collect findings
         final_state = graph.get_state(config)
@@ -161,7 +169,9 @@ class CICDRunner:
         findings = self._collect_findings(vulnerabilities, exploit_results)
 
         # 6. Generate output
-        exit_code = self._determine_exit_code(findings)
+        if not reason and getattr(final_state, "next", ()):
+            reason = "paused"
+        exit_code = 3 if reason else self._determine_exit_code(findings)
         duration = time.monotonic() - start_time
 
         result = CICDResult(
@@ -173,10 +183,11 @@ class CICDRunner:
             cost_usd=run_cost.cost_usd,
             tokens_used=run_cost.tokens,
             output_path=self.output_path,
+            incomplete_reason=reason,
         )
 
         if self.output_path:
-            self._write_output(findings)
+            self._write_output(findings, reason)
 
         return result
 
@@ -254,17 +265,23 @@ class CICDRunner:
             return "low"
         return "info"
 
-    def _write_output(self, findings: list[dict[str, Any]]) -> None:
+    def _write_output(self, findings: list[dict[str, Any]], reason: str | None = None) -> None:
         """Write scan results to the configured output path."""
         if self.output_format == "sarif":
             generator = SARIFGenerator()
             output = generator.generate(findings, self.target)
+            if reason:
+                output["runs"][0]["invocations"] = [
+                    {"executionSuccessful": False, "exitCode": 3, "exitCodeDescription": reason}
+                ]
         else:
             output = {
                 "target": self.target,
                 "depth": self.depth,
                 "findings": findings,
             }
+            if reason:
+                output["incomplete_reason"] = reason
 
         with open(self.output_path, "w", encoding="utf-8") as f:
             json.dump(output, f, indent=2)

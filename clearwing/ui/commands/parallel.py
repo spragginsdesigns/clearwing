@@ -77,10 +77,11 @@ def handle(cli, args):
         results = executor.run()
     except KeyboardInterrupt:
         executor.cancel()
-        results = list(executor._results.values())
+        cli.console.print(executor.get_summary())
         cli.console.print("\n[yellow]Scan cancelled by user.[/yellow]")
+        sys.exit(1)
 
     cli.console.print(f"\n{executor.get_summary()}")
 
-    has_error = any(r.status == "error" for r in results)
+    has_error = any(r.status != "completed" for r in results)
     sys.exit(1 if has_error else 0)

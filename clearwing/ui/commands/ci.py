@@ -66,7 +66,10 @@ def handle(cli, args):
         cli.console.print(f"[red]Error: {exc}[/red]")
         sys.exit(1)
 
-    cli.console.print("\n[bold]Scan complete[/bold]")
+    if result.incomplete_reason:
+        cli.console.print(f"[red]Scan incomplete ({result.incomplete_reason})[/red]")
+    else:
+        cli.console.print("\n[bold]Scan complete[/bold]")
     cli.console.print(f"  Duration: {result.duration_seconds:.1f}s")
     cli.console.print(f"  Findings: {len(result.findings)}")
     cli.console.print(f"  Cost: ${result.cost_usd:.4f}")

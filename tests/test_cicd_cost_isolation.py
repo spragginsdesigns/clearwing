@@ -193,3 +193,81 @@ def test_spend_inside_a_tool_counts_toward_the_run(use_llms):
 
     assert llm.made == 1  # 1k + 5k nested tokens are over the limit after one step
     assert result.cost_usd == pytest.approx(_cost(1_000, 5_000))
+
+
+@pytest.mark.parametrize("stop", ["error", "timeout", "cost_limit", None])
+def test_ci_completion(use_llms, stop, tmp_path, capsys):
+    import argparse
+    import json
+
+    from rich.console import Console
+
+    from clearwing.ui.commands import ci
+
+    def before_call(index):
+        if stop == "error":
+            raise RuntimeError("synthetic failure")
+
+    use_llms({None: _ScriptedLLM([1000, 1000], before_call)})
+    parser = argparse.ArgumentParser()
+    ci.add_parser(parser.add_subparsers())
+    path = tmp_path / "ci.json"
+    args = parser.parse_args(["ci", "--target", "127.0.0.1", "--output-path", str(path)])
+    if stop == "timeout":
+        args.timeout = 0
+    if stop == "cost_limit":
+        args.cost_limit = _cost(500)
+    with pytest.raises(SystemExit) as exc:
+        ci.handle(SimpleNamespace(console=Console()), args)
+    assert exc.value.code == (3 if stop else 0)
+    assert json.loads(path.read_text()).get("incomplete_reason") == stop
+    assert ("Scan complete" in capsys.readouterr().out) == (stop is None)
+
+
+def test_incomplete_run_in_sarif_and_parallel(use_llms, tmp_path):
+    import json
+
+    use_llms({"limited": _ScriptedLLM([1000])})
+    path = tmp_path / "run.sarif"
+    config = ParallelScanConfig(
+        targets=["127.0.0.1"],
+        runner_factory=lambda target, config: _runner(
+            "limited", timeout_minutes=0, output_path=str(path), output_format="sarif"
+        ),
+    )
+    (result,) = ParallelExecutor(config).run()
+    assert result.status == "error"
+    assert result.error == "timeout"
+    invocation = json.loads(path.read_text())["runs"][0]["invocations"][0]
+    assert invocation["executionSuccessful"] is False
+    assert invocation["exitCode"] == 3
+
+
+@pytest.mark.parametrize("status", ["timeout", "cancelled", "interrupt", "completed"])
+def test_parallel_exit(monkeypatch, status):
+    import argparse
+
+    from rich.console import Console
+
+    from clearwing.ui.commands import parallel
+
+    def finish(self):
+        if status == "interrupt":
+            raise KeyboardInterrupt
+        return [SimpleNamespace(status=status)]
+
+    monkeypatch.setattr(ParallelExecutor, "run", finish)
+    parser = argparse.ArgumentParser()
+    parallel.add_parser(parser.add_subparsers())
+    args = parser.parse_args(["parallel", "--targets", "127.0.0.1"])
+    with pytest.raises(SystemExit) as exc:
+        parallel.handle(SimpleNamespace(console=Console()), args)
+    assert exc.value.code == (0 if status == "completed" else 1)
+
+
+def test_last_reply_crosses_deadline(use_llms, monkeypatch):
+    # Advance only the runner clock. A synchronous reply can block the loop timer.
+    clock = SimpleNamespace(now=0)
+    monkeypatch.setattr(cicd_module, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    use_llms({"slow": _ScriptedLLM([1000], lambda index: setattr(clock, "now", 60))})
+    assert _runner("slow", timeout_minutes=1).run().incomplete_reason == "timeout"

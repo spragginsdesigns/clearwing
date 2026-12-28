@@ -450,9 +450,11 @@ class ParallelExecutor:
 
             duration = time.time() - start
 
+            reason = getattr(cicd_result, "incomplete_reason", None)
             result = TargetResult(
                 target=key,
-                status="completed" if cicd_result.exit_code >= 0 else "error",
+                status="error" if reason or cicd_result.exit_code < 0 else "completed",
+                error=reason or "",
                 session_id=getattr(runner, "_session_id", ""),
                 findings=cicd_result.findings,
                 duration_seconds=duration,
