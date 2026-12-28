@@ -2,6 +2,7 @@
 
 from . import (
     asm,
+    audit,
     bench,
     campaign,
     ci,
@@ -33,6 +34,7 @@ ALL_COMMANDS = [
     doctor,
     scan,
     asm,
+    audit,
     report,
     history,
     config,
