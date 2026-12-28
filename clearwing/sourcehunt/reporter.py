@@ -230,6 +230,30 @@ def _lift_extra_fields(findings: Any) -> Any:
     return [{**(f.get("extra") or {}), **f} for f in findings]
 
 
+# What the exploiter reported, under the same names as in findings.json. The PoC
+# itself, its cost and the local transcript path stay out of SARIF.
+_SARIF_EXPLOIT_FIELDS = (
+    "exploit_success",
+    "exploit_partial",
+    "exploit_impact",
+    "exploit_primitive_type",
+    "exploit_mitigations_observed",
+    "exploit_mitigations_bypassed",
+    "exploit_mitigations_blocking",
+    "exploit_chained_findings",
+    "exploit_notes",
+)
+
+
+def _exploit_properties(f: Finding) -> dict[str, Any]:
+    """Return the exploit fields that are set.
+
+    exploit_success is None when no attempt ran. It is left out then, because
+    False would tell the reader that an attempt ran and failed.
+    """
+    return {name: f[name] for name in _SARIF_EXPLOIT_FIELDS if f.get(name) not in (None, "", [])}
+
+
 def _to_sarif_findings(findings: list[Finding]) -> list[dict]:
     """Convert Finding entries into the dict shape SARIFGenerator expects.
 
@@ -243,6 +267,7 @@ def _to_sarif_findings(findings: list[Finding]) -> list[dict]:
                 "severity": f.get("severity_verified") or f.get("severity") or "info",
                 "cve": f.get("cwe"),  # use CWE as the rule_id
                 "details": _details_block(f),
+                "properties": _exploit_properties(f),
                 "file": f.get("file"),
                 "line_number": f.get("line_number"),
                 "end_line": f.get("end_line"),
