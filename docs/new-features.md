@@ -339,15 +339,15 @@ clearwing scan 127.0.0.1 -p 22,80,443
 # Verify: returns results without needing sudo
 
 # [27] NVD timeout — no traceback spam:
-clearwing scan 127.0.0.1 --detect-services 2>&1 | grep -c "Traceback"
+clearwing scan 127.0.0.1 2>&1 | grep -c "Traceback"
 # Should be 0
 
 # [28] aiohttp session — no "Unclosed client session" warning:
-clearwing scan 127.0.0.1 --detect-services 2>&1 | grep -i "unclosed"
+clearwing scan 127.0.0.1 2>&1 | grep -i "unclosed"
 # Should be empty
 
 # [29] Version formatting:
-clearwing scan <host-with-http> --detect-services
+clearwing scan <host-with-http>
 # Verify: shows "HTTP v2.4.41" or "HTTP (nginx)" — never "vNone"
 
 # [30] Doctor macOS:
