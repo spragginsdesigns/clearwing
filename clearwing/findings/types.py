@@ -202,7 +202,7 @@ class Finding:
 
     # Exploit triage
     exploit: str | None = None
-    exploit_success: bool | None = None
+    exploit_success: bool | None = None  # None = no attempt ran
 
     # Auto-patch (v0.3)
     auto_patch: str | None = None
