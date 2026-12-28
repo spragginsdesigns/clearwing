@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from ...sandbox.image_prestage import DEFAULT_BASE_IMAGE_TAGS, ImagePinStore, run_prestage
@@ -138,7 +139,7 @@ def handle(cli, args) -> None:
     for profile in sorted(manifest.pins):
         pin = manifest.pins[profile]
         if profile in result.failed:
-            status = f"[red]failed[/]: {result.failed[profile]}"
+            status = f"[red]failed[/]: {escape(result.failed[profile])}"
         elif profile in result.staged:
             status = "[green]staged[/]"
         elif profile in result.reused:
@@ -167,7 +168,7 @@ def _handle_export(console, store, args) -> None:
     console.print("[bold]Pinning base image digests…[/]")
     result = run_prestage(store, offline=bool(args.offline), force=True, profiles=args.profiles)
     if result.failed:
-        console.print(f"[red]Base pinning failed:[/] {result.failed}")
+        console.print(f"[red]Base pinning failed:[/] {escape(str(result.failed))}")
         raise SystemExit(1)
     manifest = store.load()
 
@@ -178,11 +179,11 @@ def _handle_export(console, store, args) -> None:
         args.export,
         pin_manifest=manifest,
         build_fn=lambda profile, base_ref: backend.build_offline_image(
-            profile, base_ref, on_output=lambda ln: console.log(ln)
+            profile, base_ref, on_output=lambda ln: console.log(escape(ln))
         ),
         feature_packages=backend._all_feature_packages(),
         profiles=args.profiles,
-        on_output=lambda ln: console.print(f"[dim]{ln}[/]"),
+        on_output=lambda ln: console.print(f"[dim]{escape(ln)}[/]"),
     )
     if args.json:
         import json
@@ -206,7 +207,7 @@ def _handle_import(console, store, args) -> None:
     try:
         manifest = import_bundle(args.import_dir, pin_store=store)
     except (RuntimeError, OSError) as e:
-        console.print(f"[red]Import failed:[/] {e}")
+        console.print(f"[red]Import failed:[/] {escape(str(e))}")
         raise SystemExit(1) from e
     if args.json:
         import json
