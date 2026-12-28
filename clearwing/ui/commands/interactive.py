@@ -6,6 +6,7 @@ import os
 import socket
 from datetime import datetime
 
+from rich.markup import escape
 from rich.panel import Panel
 from rich.prompt import Confirm, Prompt
 
@@ -208,7 +209,7 @@ def _run_interactive_legacy(cli, args, session=None):
             if not self._started:
                 self._console.print("\n[bold cyan]Agent:[/bold cyan] ", end="")
                 self._started = True
-            self._console.print(delta, end="", highlight=False)
+            self._console.print(delta, end="", highlight=False, markup=False)
 
         def finish(self):
             if self._started:
@@ -257,7 +258,7 @@ def _run_interactive_legacy(cli, args, session=None):
                         for task in tasks:
                             if hasattr(task, "interrupts") and task.interrupts:
                                 for intr in task.interrupts:
-                                    prompt = str(intr.value)
+                                    prompt = escape(str(intr.value))
                                     approved = Confirm.ask(
                                         f"[bold yellow]APPROVAL REQUIRED:[/bold yellow] {prompt}"
                                     )
@@ -311,7 +312,7 @@ def _run_interactive_legacy(cli, args, session=None):
             cli.console.print("\n[yellow]Interrupted.[/yellow]")
             continue
         except Exception as e:
-            cli.console.print(f"[red]Error: {e}[/red]")
+            cli.console.print(f"[red]Error: {escape(str(e))}[/red]")
             continue
 
     # Cleanup Kali container if active
