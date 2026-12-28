@@ -400,6 +400,39 @@ class TestFindingLoading:
         single = load_finding_from_session(str(tmp_path), "session-001", "f-impact")
         assert "achieves info_disclosure." in _build_elaboration_prompt(single)
 
+    def test_exploiter_notes_and_mitigations_survive_the_written_report(self, tmp_path):
+        """What the exploiter learned from a failed attempt is still there after a reload."""
+        finding = Finding(
+            id="f-notes",
+            file="src/codec_a.c",
+            severity="high",
+            verified=True,
+            evidence_level="crash_reproduced",
+        )
+        reply = {
+            "exploit_success": False,
+            "mitigations_observed": ["ASLR", "stack canary"],
+            "notes": "The canary stopped the overwrite.",
+        }
+        llm = AsyncMock()
+        llm.aask_text.return_value = ChatResponse(content=[{"text": json.dumps(reply)}])
+        apply_exploiter_result(finding, asyncio.run(Exploiter(llm).aattempt(finding)))
+        write_sourcehunt_report(
+            output_dir=str(tmp_path),
+            session_id="session-001",
+            repo_url="target",
+            findings=[finding],
+            verified_findings=[finding],
+            spent_per_tier={},
+            formats=["json"],
+        )
+
+        [loaded] = load_session_findings(str(tmp_path), "session-001")
+        single = load_finding_from_session(str(tmp_path), "session-001", "f-notes")
+        for reloaded in (loaded, single):
+            assert reloaded.get("exploit_notes") == "The canary stopped the overwrite."
+            assert reloaded.get("exploit_mitigations_observed") == ["ASLR", "stack canary"]
+
     def test_find_latest_session(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             for sid in ["session-001", "session-002"]:
