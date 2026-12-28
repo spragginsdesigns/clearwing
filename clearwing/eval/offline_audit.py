@@ -109,3 +109,31 @@ def check(policy: dict, snapshot: dict) -> tuple[dict, int]:
         "cases": outcomes,
         "counts": counts,
     }, code
+
+
+def _status(history: list[str]) -> str:
+    """Classify the last transition without treating missing data as a fix."""
+    if "unknown" in history:
+        return "unknown"
+    if history[-1] == "pass":
+        if history[-2] == "fail":
+            return "fixed"
+        return "still_fixed" if "fail" in history else "unchanged_pass"
+    if history[-2] == "fail":
+        return "still_failing"
+    return "returned" if "fail" in history[:-2] else "new_failure"
+
+
+def verify(policy: dict, snapshots: list[dict]) -> tuple[dict, int]:
+    """Re-evaluate the whole series against a single policy."""
+    if len(snapshots) < 2:
+        raise ValueError("Need a baseline and a recheck")
+    reports = [check(policy, snapshot)[0] for snapshot in snapshots]
+    runs = [report["run"] for report in reports]
+    if runs != sorted(set(runs)):
+        raise ValueError("Supply distinct snapshots in increasing run order")
+
+    history = {key: [report["cases"][key] for report in reports] for key in policy["cases"]}
+    statuses = {key: _status(outcomes) for key, outcomes in history.items()}
+    code = 3 if "unknown" in statuses.values() else int("fail" in reports[-1]["cases"].values())
+    return {"scope": policy["scope"], "runs": runs, "history": history, "statuses": statuses}, code

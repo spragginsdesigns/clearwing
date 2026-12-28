@@ -13,6 +13,11 @@ def add_parser(subparsers):
     check = actions.add_parser("check", help="Check a local snapshot against an explicit policy")
     check.add_argument("policy", type=Path)
     check.add_argument("snapshot", type=Path)
+    verify = actions.add_parser(
+        "verify", help="Track policy fixes and regressions across snapshots"
+    )
+    verify.add_argument("policy", type=Path)
+    verify.add_argument("snapshots", type=Path, nargs="+", help="Oldest first, at least two")
     return parser
 
 
@@ -38,14 +43,19 @@ def _read(path):
 
 
 def handle(cli, args):
-    from clearwing.eval.offline_audit import check, score
+    from clearwing.eval.offline_audit import check, score, verify
 
     try:
         if args.action == "check":
             result, code = check(_read(args.policy), _read(args.snapshot))
+        elif args.action == "verify":
+            result, code = verify(_read(args.policy), [_read(path) for path in args.snapshots])
         else:
             result, code = score(_read(args.labels), [_read(path) for path in args.reports])
     except (ValueError, OSError):
-        result, code = {"error": "Invalid audit file, case IDs or scope"}, 2
+        result, code = (
+            {"error": "Invalid audit input. Check file roles, case IDs, scope and run order."},
+            2,
+        )
     cli.console.out(json.dumps(result, sort_keys=True), highlight=False)
     raise SystemExit(code)

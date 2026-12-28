@@ -107,3 +107,47 @@ def test_values_do_not_appear_in_output(tmp_path):
     )
     result = run("check", policy, snapshot, code=1)
     assert "sensitive-value" not in json.dumps(result)
+
+
+def test_fix_holds_or_returns():
+    root = Path(__file__).parents[1] / "evaluations" / "audit"
+    files = [root / f"{name}.json" for name in ("policy", "before", "after", "recheck")]
+    fixed = run("verify", *files[:3])
+    assert fixed["statuses"]["setting.audit_logging"] == "fixed"
+    assert fixed["statuses"]["access.viewer.other.read"] == "fixed"
+    recheck = run("verify", *files, code=1)
+    assert recheck["runs"] == [1, 2, 3]
+    assert recheck["statuses"] == {
+        "access.viewer.own.read": "unchanged_pass",
+        "access.viewer.other.read": "still_fixed",
+        "setting.audit_logging": "returned",
+        "setting.retention_days": "unchanged_pass",
+    }
+    assert recheck["history"]["setting.audit_logging"] == ["fail", "pass", "fail"]
+    assert "error" in run("verify", *files[:3], files[2], code=2)
+    assert "error" in run("verify", files[0], files[2], files[1], code=2)
+
+
+def test_partial_evidence_cannot_verify_remediation(tmp_path):
+    wanted = {"setting.a": True, "setting.b": True, "setting.c": True}
+    policy = save(tmp_path / "policy", wanted, kind="policy")
+    first = save(
+        tmp_path / "one", {**wanted, "setting.a": False, "setting.b": False}, kind="snapshot", run=1
+    )
+    later = save(tmp_path / "two", {"setting.b": False, "setting.c": False}, kind="snapshot", run=2)
+    result = run("verify", policy, first, later, code=3)
+    assert result["statuses"] == {
+        "setting.a": "unknown",
+        "setting.b": "still_failing",
+        "setting.c": "new_failure",
+    }
+
+
+def test_latest_pass_does_not_hide_an_evidence_gap(tmp_path):
+    policy = save(tmp_path / "policy", {"setting.a": True}, kind="policy")
+    series = [
+        save(tmp_path / str(i), cases, kind="snapshot", run=i)
+        for i, cases in enumerate([{"setting.a": False}, {}, {"setting.a": True}], start=1)
+    ]
+    result = run("verify", policy, *series, code=3)
+    assert result["statuses"]["setting.a"] == "unknown"
