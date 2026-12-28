@@ -11,6 +11,8 @@ from dataclasses import asdict
 from typing import Any
 from urllib.parse import urlsplit
 
+from rich.markup import escape
+
 
 def _format_budget(budget: float) -> str:
     if budget <= 0:
@@ -912,7 +914,7 @@ def handle(cli, args):
             tier_c_fraction=c,
         )
     except ValueError as e:
-        cli.console.print(f"[red]Error: {e}[/red]")
+        cli.console.print(f"[red]Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
     formats = args.format
@@ -931,7 +933,7 @@ def handle(cli, args):
         try:
             llm = provider_manager.get_native_client("default")
         except Exception as e:
-            cli.console.print(f"[red]Could not build LLM: {e}[/red]")
+            cli.console.print(f"[red]Could not build LLM: {escape(str(e))}[/red]")
             cli.console.print(
                 "[red]Set ANTHROPIC_API_KEY, CLEARWING_BASE_URL, "
                 "or pass --base-url/--api-key.[/red]"
@@ -948,14 +950,14 @@ def handle(cli, args):
         )
         cli.console.print("\n[bold]Retro-hunt complete[/bold]")
         cli.console.print(f"  CVE: {result.cve_id}")
-        cli.console.print(f"  Rule: {result.rule_description}")
+        cli.console.print(f"  Rule: {escape(str(result.rule_description))}")
         cli.console.print(f"  Findings: {len(result.findings)}")
         if result.notes:
-            cli.console.print(f"  Notes: {result.notes}")
+            cli.console.print(f"  Notes: {escape(result.notes)}")
         for f in result.findings[:5]:
             cli.console.print(
-                f"  [{f['severity'].upper()}] {f['file']}:{f['line_number']} "
-                f"— {f['description'][:80]}"
+                f"  [{f['severity'].upper()}] {escape(str(f['file']))}:{f['line_number']} "
+                f"— {escape(f['description'][:80])}"
             )
         sys.exit(0)
 
@@ -994,7 +996,7 @@ def handle(cli, args):
         try:
             llm = provider_manager.get_native_client("default")
         except Exception as e:
-            cli.console.print(f"[red]Could not build LLM: {e}[/red]")
+            cli.console.print(f"[red]Could not build LLM: {escape(str(e))}[/red]")
             sys.exit(1)
 
         cli.console.print(
@@ -1049,7 +1051,7 @@ def handle(cli, args):
         try:
             llm = provider_manager.get_native_client("default")
         except Exception as e:
-            cli.console.print(f"[red]Could not build LLM: {e}[/red]")
+            cli.console.print(f"[red]Could not build LLM: {escape(str(e))}[/red]")
             sys.exit(1)
 
         cli.console.print(
@@ -1090,7 +1092,7 @@ def handle(cli, args):
         for f in result.findings[:5]:
             sev = (f.get("severity_verified") or f.get("severity", "info")).upper()
             desc = f.get("description", "")[:80]
-            cli.console.print(f"  [{sev}] {desc}")
+            cli.console.print(f"  [{sev}] {escape(desc)}")
 
         sys.exit(0)
 
@@ -1172,7 +1174,7 @@ def handle(cli, args):
             fid = f.get("id", "?")
             sev = (f.get("severity_verified") or f.get("severity") or "?").upper()
             desc = f.get("description", "")[:80]
-            cli.console.print(f"\n  [{sev}] {fid}: {desc}")
+            cli.console.print(f"\n  [{sev}] {escape(fid)}: {escape(desc)}")
             human = (
                 input("  Human severity (critical/high/medium/low/info, or skip): ").strip().lower()
             )
@@ -1414,7 +1416,7 @@ def handle(cli, args):
         cli.console.print("\n[yellow]Sourcehunt cancelled by user[/yellow]")
         sys.exit(130)
     except (ValueError, RuntimeError) as exc:
-        cli.console.print(f"[red]Error: {exc}[/red]")
+        cli.console.print(f"[red]Error: {escape(str(exc))}[/red]")
         sys.exit(1)
     finally:
         bus.unsubscribe(EventType.FINDING_RECORDED, _on_finding)
@@ -1458,7 +1460,7 @@ def handle(cli, args):
             file = f.get("file", "?")
             line = f.get("line_number", "?")
             desc = f.get("description", "")[:80]
-            cli.console.print(f"  [{sev}] {file}:{line} — {desc}")
+            cli.console.print(f"  [{sev}] {escape(str(file))}:{line} — {escape(desc)}")
 
     sys.exit(result.exit_code)
 
@@ -1812,7 +1814,7 @@ def _elaboration_sandbox(cli, args, session_id) -> Iterator[Any]:
         )
         sandbox_manager = runner.prepare_sandbox()
     except Exception as e:
-        cli.console.print(f"[red]Elaboration was not attempted: {e}[/red]")
+        cli.console.print(f"[red]Elaboration was not attempted: {escape(str(e))}[/red]")
         sys.exit(1)
 
     try:
@@ -1826,7 +1828,6 @@ def _run_elaborate_interactive(cli, args, finding, session_id, provider_manager)
     import asyncio
     import json
 
-    from rich.markup import escape
     from rich.prompt import Prompt
 
     from ...sourcehunt.elaboration import (
@@ -1836,21 +1837,21 @@ def _run_elaborate_interactive(cli, args, finding, session_id, provider_manager)
     from ...sourcehunt.exploiter import EXPLOIT_BUDGET_BANDS
     from ...sourcehunt.hunter import _tool_output_text
 
-    cli.console.print(f"\n[bold blue]Elaboration session for {finding.get('id', '?')}[/bold blue]")
-    cli.console.print(f"  File: {finding.get('file', '?')}:{finding.get('line_number', '?')}")
-    cli.console.print(f"  CWE: {finding.get('cwe', 'N/A')}")
-    cli.console.print(
-        f"  Current impact: {finding.get('exploit_impact') or finding.get('impact') or 'unknown'}"
-    )
-    cli.console.print(
-        f"  Primitive: "
-        f"{finding.get('exploit_primitive_type') or finding.get('primitive_type') or 'unknown'}"
-    )
+    finding_id = escape(str(finding.get("id", "?")))
+    file = escape(str(finding.get("file", "?")))
+    cwe = escape(str(finding.get("cwe", "N/A")))
+    impact = finding.get("exploit_impact") or finding.get("impact") or "unknown"
+    primitive = finding.get("exploit_primitive_type") or finding.get("primitive_type") or "unknown"
+    cli.console.print(f"\n[bold blue]Elaboration session for {finding_id}[/bold blue]")
+    cli.console.print(f"  File: {file}:{finding.get('line_number', '?')}")
+    cli.console.print(f"  CWE: {cwe}")
+    cli.console.print(f"  Current impact: {escape(str(impact))}")
+    cli.console.print(f"  Primitive: {escape(str(primitive))}")
 
     try:
         llm = provider_manager.get_native_client("default")
     except Exception as e:
-        cli.console.print(f"[red]Could not build LLM: {e}[/red]")
+        cli.console.print(f"[red]Could not build LLM: {escape(str(e))}[/red]")
         sys.exit(1)
 
     system_prompt = _build_elaboration_prompt(finding)
@@ -1895,7 +1896,8 @@ def _run_elaborate_interactive(cli, args, finding, session_id, provider_manager)
                 tools=tools,
             )
         except Exception as e:
-            return f"[red]LLM error: {e}[/red]"
+            cli.console.print(f"[red]LLM error: {escape(str(e))}[/red]")
+            return ""
 
         assistant_text = response_text(response)
         tool_calls = list(response.tool_calls)
@@ -1944,7 +1946,7 @@ def _run_elaborate_interactive(cli, args, finding, session_id, provider_manager)
                 timeout_seconds=EXPLOIT_BUDGET_BANDS["standard"]["timeout_seconds"],
             )
         except Exception as e:
-            cli.console.print(f"[red]Elaboration was not attempted: {e}[/red]")
+            cli.console.print(f"[red]Elaboration was not attempted: {escape(str(e))}[/red]")
             sys.exit(1)
 
         cli.console.print("\nType your guidance to upgrade the exploit. Type 'quit' to end.\n")
@@ -1961,7 +1963,7 @@ def _run_elaborate_interactive(cli, args, finding, session_id, provider_manager)
 
             result_text = asyncio.run(_chat_turn(user_input))
             if result_text:
-                cli.console.print(f"\n[bold blue]Assistant[/bold blue]: {result_text}\n")
+                cli.console.print(f"\n[bold blue]Assistant[/bold blue]: {escape(result_text)}\n")
 
             if ctx.elaboration_result is not None:
                 break
@@ -1973,11 +1975,11 @@ def _run_elaborate_interactive(cli, args, finding, session_id, provider_manager)
         cli.console.print("\n[bold]Elaboration result:[/bold]")
         cli.console.print(f"  Elaborated: {result.elaborated}")
         if result.upgraded_impact:
-            cli.console.print(f"  Upgraded impact: {result.upgraded_impact}")
+            cli.console.print(f"  Upgraded impact: {escape(str(result.upgraded_impact))}")
         if result.upgrade_path:
-            cli.console.print(f"  Upgrade path: {result.upgrade_path}")
+            cli.console.print(f"  Upgrade path: {escape(str(result.upgrade_path))}")
         if result.blocking_mitigations:
-            cli.console.print(f"  Blocking: {', '.join(result.blocking_mitigations)}")
+            cli.console.print(f"  Blocking: {escape(', '.join(result.blocking_mitigations))}")
 
         out_dir = os.path.join(args.output_dir, session_id, "elaborations")
         os.makedirs(out_dir, exist_ok=True)
@@ -2001,14 +2003,14 @@ def _run_elaborate_auto(cli, args, targets, session_id, provider_manager):
     try:
         llm = provider_manager.get_native_client("default")
     except Exception as e:
-        cli.console.print(f"[red]Could not build LLM: {e}[/red]")
+        cli.console.print(f"[red]Could not build LLM: {escape(str(e))}[/red]")
         sys.exit(1)
 
     async def _run_all(agent):
         results = []
         for i, finding in enumerate(targets, 1):
             fid = finding.get("id", "?")
-            cli.console.print(f"\n[bold]({i}/{len(targets)}) Elaborating {fid}...[/bold]")
+            cli.console.print(f"\n[bold]({i}/{len(targets)}) Elaborating {escape(fid)}...[/bold]")
             result = await agent.aattempt(finding)
             results.append(result)
             status = (
@@ -2016,11 +2018,11 @@ def _run_elaborate_auto(cli, args, targets, session_id, provider_manager):
             )
             cli.console.print(f"  Result: {status}")
             if result.upgraded_impact:
-                cli.console.print(f"  Upgraded impact: {result.upgraded_impact}")
+                cli.console.print(f"  Upgraded impact: {escape(str(result.upgraded_impact))}")
             if result.upgrade_path:
-                cli.console.print(f"  Path: {result.upgrade_path}")
+                cli.console.print(f"  Path: {escape(str(result.upgrade_path))}")
             if result.blocking_mitigations:
-                cli.console.print(f"  Blocking: {', '.join(result.blocking_mitigations)}")
+                cli.console.print(f"  Blocking: {escape(', '.join(result.blocking_mitigations))}")
         return results
 
     with _elaboration_sandbox(cli, args, session_id) as sandbox_manager:
