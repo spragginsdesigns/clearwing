@@ -252,6 +252,24 @@ class TestSecurityHardening:
         assert err is not None
         assert "Invalid parameter name" in err
 
+    @pytest.mark.parametrize("name", ["class", "def", "import", "None"])
+    def test_python_keywords_are_rejected_as_names(self, approve, name):
+        assert _validate_tool_name(name) is False
+
+        result = create_custom_tool.invoke(
+            {
+                "tool_name": "keyword_param_tool",
+                "description": "d",
+                "parameters": [{"name": name, "type": "str"}],
+                "python_code": "return 'x'",
+            }
+        )
+
+        assert result["success"] is False
+        assert f"Invalid parameter name: {name!r}" in result["message"]
+        assert "keyword_param_tool" not in _CUSTOM_TOOL_REGISTRY
+        assert not (CUSTOM_TOOLS_DIR / "keyword_param_tool.py").exists()
+
     def test_parameter_type_allowlist(self):
         err = _validate_parameters([{"name": "x", "type": "__import__('os')"}])
         assert err is not None
