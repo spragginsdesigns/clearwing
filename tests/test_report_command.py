@@ -360,3 +360,50 @@ def test_failed_rescan_does_not_verify_a_fix():
     assert report["only_before"][0]["cve"] == CVE
     assert report["states"] == ["completed", "error"]
     assert "resolved" not in report
+
+
+def _row_counts() -> dict[str, int]:
+    """Count the rows of every table, so a table added later is checked too."""
+    with sqlite3.connect("clearwing.db") as conn:
+        tables = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name != 'sqlite_sequence'"
+        ).fetchall()
+        return {
+            name: conn.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0] for (name,) in tables
+        }
+
+
+def _store_two_scans_of(target: str) -> None:
+    scan = _scan_result()
+    scan.target = target
+    scan.errors = ["one stage failed"]
+    scan.stages = {"ports": "completed"}
+    Database().save_scan_result(scan)
+    Database().save_scan_result(scan)
+
+
+def test_delete_target_removes_every_scan_and_its_rows_only() -> None:
+    before = _row_counts()
+    _store_two_scans_of("198.51.100.7")
+    stored = _row_counts()
+    assert all(stored[table] > before[table] for table in stored)  # every table has rows to lose
+
+    Database().delete_target("198.51.100.7")
+
+    assert _row_counts() == before
+    assert Database().get_target(TARGET) is not None
+
+
+def test_delete_target_that_fails_midway_deletes_nothing() -> None:
+    _store_two_scans_of("198.51.100.7")
+    with sqlite3.connect("clearwing.db") as conn:
+        conn.execute(
+            "CREATE TRIGGER keep_targets BEFORE DELETE ON targets"
+            " BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        )
+    stored = _row_counts()
+
+    with pytest.raises(sqlite3.IntegrityError, match="refused"):
+        Database().delete_target("198.51.100.7")
+
+    assert _row_counts() == stored
