@@ -13,7 +13,7 @@ import clearwing.agent.tools.ops.dynamic_tool_creator as dtc_mod
 from clearwing.agent.tooling import as_native_tool_spec
 from clearwing.agent.tools.ops.dynamic_tool_creator import (
     _CUSTOM_TOOL_REGISTRY,
-    CUSTOM_TOOLS_DIR,
+    _custom_tools_dir,
     _validate_parameters,
     _validate_tool_name,
     create_custom_tool,
@@ -42,13 +42,24 @@ def approve(enabled):
         yield
 
 
+def test_import_creates_no_temp_directory(tmp_path):
+    # A new process, because this one has already imported the module.
+    subprocess.run(
+        [sys.executable, "-c", "from clearwing.agent.tools import get_all_tools; get_all_tools()"],
+        env={**os.environ, "TMPDIR": str(tmp_path)},
+        check=True,
+    )
+
+    assert list(tmp_path.glob("clearwing_custom_tools_*")) == []
+
+
 class TestDynamicToolCreator:
     @pytest.fixture(autouse=True)
     def cleanup_custom_tools(self):
         """Remove any test-created tool files after each test."""
         yield
         for name in ("test_greeting", "test_adder"):
-            path = CUSTOM_TOOLS_DIR / f"{name}.py"
+            path = _custom_tools_dir() / f"{name}.py"
             if path.exists():
                 path.unlink()
         # Clear registry
@@ -68,7 +79,7 @@ class TestDynamicToolCreator:
         assert result["tool_name"] == "test_greeting"
 
         # Verify file was written to the ephemeral temp dir, not the package tree
-        tool_file = CUSTOM_TOOLS_DIR / "test_greeting.py"
+        tool_file = _custom_tools_dir() / "test_greeting.py"
         assert tool_file.exists()
         content = tool_file.read_text()
         assert "test_greeting" in content
@@ -268,7 +279,7 @@ class TestSecurityHardening:
         assert result["success"] is False
         assert f"Invalid parameter name: {name!r}" in result["message"]
         assert "keyword_param_tool" not in _CUSTOM_TOOL_REGISTRY
-        assert not (CUSTOM_TOOLS_DIR / "keyword_param_tool.py").exists()
+        assert not (_custom_tools_dir() / "keyword_param_tool.py").exists()
 
     def test_parameter_type_allowlist(self):
         err = _validate_parameters([{"name": "x", "type": "__import__('os')"}])
@@ -298,16 +309,16 @@ class TestSecurityHardening:
             }
         )
         assert result["success"] is True
-        content = (CUSTOM_TOOLS_DIR / "test_greeting.py").read_text()
+        content = (_custom_tools_dir() / "test_greeting.py").read_text()
         # The raw triple-quote sequence must not survive into the generated file.
         assert '"""\nimport os' not in content
-        (CUSTOM_TOOLS_DIR / "test_greeting.py").unlink()
+        (_custom_tools_dir() / "test_greeting.py").unlink()
 
     def test_temp_dir_outside_package_tree(self):
         import clearwing
 
         pkg_root = str(clearwing.__path__[0])
-        assert not str(CUSTOM_TOOLS_DIR).startswith(pkg_root)
+        assert not str(_custom_tools_dir()).startswith(pkg_root)
 
     def test_stub_runs_in_isolated_docker_container(self, approve):
         create_custom_tool.invoke(
@@ -337,7 +348,7 @@ class TestSecurityHardening:
         assert "--pids-limit=128" in argv
         # The tool dir is mounted read-only and the file executed from /tool
         mount = argv[argv.index("-v") + 1]
-        assert mount == f"{CUSTOM_TOOLS_DIR}:/tool:ro"
+        assert mount == f"{_custom_tools_dir()}:/tool:ro"
         assert argv[-3:] == ["python", "-I", "/tool/test_greeting.py"]
         # No host interpreter anywhere in the invocation
         assert sys.executable not in argv
