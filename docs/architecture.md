@@ -135,7 +135,9 @@ input for the next:
    pattern generation, compounding finding density inside one run.
 9. **Exploit triage** — only on findings with sanitizer crash
    evidence (`>= crash_reproduced`). Successful PoC bumps severity
-   to critical.
+   to critical. `exploit_success` is `false` only when an attempt ran
+   and failed. If it never ran (for example, the sandbox did not
+   start), the field stays `null` and `exploit_notes` has the reason.
 10. **Auto-patch** (opt-in) — on verified critical/high findings
     with `>= root_cause_explained`, write a minimal fix, recompile,
     re-run the PoC. Only validated patches (PoC stops crashing after
