@@ -37,7 +37,7 @@ from clearwing.sourcehunt.elaboration import (
     load_session_findings,
     prioritize_for_elaboration,
 )
-from clearwing.sourcehunt.exploiter import Exploiter, apply_exploiter_result
+from clearwing.sourcehunt.exploiter import Exploiter, ExploiterResult, apply_exploiter_result
 from clearwing.sourcehunt.reporter import write_sourcehunt_report
 from clearwing.sourcehunt.runner import SourceHuntRunner
 from clearwing.sourcehunt.state import ElaborationResult, Finding
@@ -399,6 +399,43 @@ class TestFindingLoading:
 
         single = load_finding_from_session(str(tmp_path), "session-001", "f-impact")
         assert "achieves info_disclosure." in _build_elaboration_prompt(single)
+
+    def test_primitive_of_a_full_exploit_reaches_the_elaboration_prompt(self, tmp_path):
+        """A full exploit is elaborated too, so its primitive must be kept like a partial's."""
+        finding = Finding(
+            id="f-full",
+            file="src/codec_a.c",
+            severity="high",
+            verified=True,
+            evidence_level="crash_reproduced",
+        )
+        result = ExploiterResult(
+            finding_id="f-full",
+            attempted=True,
+            success=True,
+            exploit="./poc",
+            impact="code_execution",
+            mitigations=[],
+            notes="",
+            primitive_type="arbitrary_write",
+        )
+        apply_exploiter_result(finding, result)
+        write_sourcehunt_report(
+            output_dir=str(tmp_path),
+            session_id="session-001",
+            repo_url="target",
+            findings=[finding],
+            verified_findings=[finding],
+            spent_per_tier={},
+            formats=["json"],
+        )
+
+        [loaded] = load_session_findings(str(tmp_path), "session-001")
+        assert prioritize_for_elaboration([loaded]) == [loaded]
+        assert "Primitive available:\narbitrary_write" in _build_elaboration_prompt(loaded)
+
+        as_dict = apply_exploiter_result(_make_finding(exploit_primitive_type=""), result)
+        assert "Primitive available:\narbitrary_write" in _build_elaboration_prompt(as_dict)
 
     def test_exploiter_notes_and_mitigations_survive_the_written_report(self, tmp_path):
         """What the exploiter learned from a failed attempt is still there after a reload."""

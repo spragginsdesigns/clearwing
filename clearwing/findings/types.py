@@ -362,8 +362,8 @@ class Finding:
             self.extra["exploit_duration_seconds"] = duration_seconds
         if partial is not None and partial:
             self.extra["exploit_partial"] = True
-            if primitive_type is not None:
-                self.extra["exploit_primitive_type"] = primitive_type
+        if primitive_type is not None:
+            self.extra["exploit_primitive_type"] = primitive_type
 
     def apply_patch_result(
         self,
