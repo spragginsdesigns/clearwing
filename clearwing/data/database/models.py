@@ -3,6 +3,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from clearwing.reporting.safety import redact_text
+
 
 class Database:
     """SQLite database for storing scan results and configurations."""
@@ -38,6 +40,15 @@ class Database:
             self._add_scan_state_column(cursor)
             self._allow_multiple_scans(cursor)
             cursor.execute("CREATE INDEX IF NOT EXISTS scans_by_address ON targets(ip_address, id)")
+
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS scan_errors (
+                    scan_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+                    position INTEGER NOT NULL,
+                    message TEXT NOT NULL,
+                    PRIMARY KEY(scan_id, position)
+                )
+            """)
 
             # Ports table
             cursor.execute(
@@ -205,6 +216,11 @@ class Database:
 
             target_id = cursor.lastrowid
 
+            cursor.executemany(
+                "INSERT INTO scan_errors VALUES (?, ?, ?)",
+                [(target_id, i, redact_text(error)) for i, error in enumerate(scan_result.errors)],
+            )
+
             # Insert services
             for service in scan_result.services:
                 cursor.execute(
@@ -300,6 +316,13 @@ class Database:
             )
             row = cursor.fetchone()
             return dict(row) if row else None
+
+    def get_scan_errors(self, scan_id: int) -> list[str]:
+        with sqlite3.connect(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT message FROM scan_errors WHERE scan_id = ? ORDER BY position", (scan_id,)
+            )
+            return [row[0] for row in rows]
 
     def list_scans(self, ip_address: str) -> list[dict[str, Any]]:
         """One row per attempt, regardless of how many findings it produced."""

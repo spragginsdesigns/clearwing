@@ -127,7 +127,11 @@ class ReportGenerator:
                 lines.append(f"    CVSS Score: {vuln.get('cvss', 'N/A')}")
                 lines.extend(_evidence_lines(vuln))
         else:
-            lines.append("  No vulnerabilities found")
+            lines.append(
+                "  No findings recorded"
+                if scan_result.state.value != "completed"
+                else "  No vulnerabilities found"
+            )
         lines.append("")
 
         lines.append("-" * 70)
@@ -191,6 +195,10 @@ class ReportGenerator:
         start_time = html_escape(str(scan_result.start_time or "Unknown"))
         end_time = html_escape(str(scan_result.end_time or "In Progress"))
         os_info = html_escape(str(scan_result.os_info or "Unknown"))
+        errors = "".join(
+            f"<li>{html_escape(redact_text(error))}</li>" for error in scan_result.errors
+        )
+        error_section = f"<h2>Errors</h2><ul>{errors}</ul>" if errors else ""
         html = f"""
 <!DOCTYPE html>
 <html>
@@ -213,6 +221,8 @@ class ReportGenerator:
     <p><strong>Target:</strong> {target}</p>
     <p><strong>Scan Time:</strong> {start_time} - {end_time}</p>
     <p><strong>OS Detected:</strong> {os_info}</p>
+    <p><strong>State:</strong> {html_escape(scan_result.state.value)}</p>
+    {error_section}
     
     <h2>Open Ports</h2>
     <table>
@@ -275,11 +285,18 @@ class ReportGenerator:
 
     def _generate_markdown(self, scan_result: Any) -> str:
         """Generate Markdown report."""
+        errors = "\n".join(
+            f"- {markdown_inline(redact_text(error))}" for error in scan_result.errors
+        )
+        error_section = f"\n## Errors\n\n{errors}\n" if errors else ""
         md = f"""# Clearwing Scan Report
 
 **Target:** {markdown_inline(scan_result.target)}
 **Scan Time:** {markdown_inline(scan_result.start_time or "Unknown")} - {markdown_inline(scan_result.end_time or "In Progress")}
 **OS Detected:** {markdown_inline(scan_result.os_info or "Unknown")}
+
+**State:** {markdown_inline(scan_result.state.value)}
+{error_section}
 
 ## Open Ports
 

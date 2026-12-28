@@ -206,3 +206,26 @@ def test_without_output_prints_the_report_and_writes_no_report_file(tmp_path: Pa
 
     assert f"[{CVE}] Apache Struts remote code execution" in output.getvalue()
     assert [path.name for path in tmp_path.iterdir()] == ["clearwing.db"]
+
+
+@pytest.mark.parametrize("fmt", ["text", "html", "markdown", "json"])
+def test_scan_errors_survive_storage_and_rendering(monkeypatch, tmp_path, fmt):
+    async def fail(*args):
+        raise RuntimeError("fixture failure <b>oops</b> password=private123")
+
+    monkeypatch.setattr(FakeServiceScanner, "detect", fail)
+    direct = tmp_path / "direct"
+    stored = tmp_path / "stored"
+    _run_scan(io.StringIO(), "-o", str(direct), "-f", fmt)
+    _run_cli(io.StringIO(), "report", TARGET, "-o", str(stored), "-f", fmt)
+    for path in (direct, stored):
+        report = path.read_text()
+        assert "fixture failure" in report
+        assert "private123" not in report
+        assert "In Progress" not in report
+        if fmt in {"markdown", "html"}:
+            assert "<b>" not in report
+            assert "State:" in report and "error" in report
+        if fmt == "json":
+            assert json.loads(report)["state"] == "error"
+    assert b"private123" not in (tmp_path / "clearwing.db").read_bytes()
