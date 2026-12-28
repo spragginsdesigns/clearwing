@@ -190,7 +190,8 @@ debug, inject printf, etc.) and mitigation-applicability reasoning.
 
 ```bash
   [--elaborate FINDING_ID]      # interactive HITL session to upgrade a finding
-  [--elaborate-auto]            # autonomous elaboration agent (no human guidance)
+  [--elaborate-auto]            # autonomous elaboration agent (no human guidance);
+                                # add --elaborate FINDING_ID to choose one finding
   [--elaborate-top N]           # elaborate top N findings by severity/primitive
   [--elaborate-cap PERCENT]     # cap at N% of verified findings (default: 10%)
   [--elaborate-session SESSION_ID]  # session to load findings from

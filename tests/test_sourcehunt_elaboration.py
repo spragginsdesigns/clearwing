@@ -571,7 +571,9 @@ def sandbox_class(monkeypatch):
 
 class TestElaborateCommand:
     @staticmethod
-    def _run_cli(tmp_path, monkeypatch, typed: list[str], *options: str) -> tuple[int, str]:
+    def _run_cli(
+        tmp_path, monkeypatch, typed: list[str], *options: str, findings: list | None = None
+    ) -> tuple[int, str]:
         """Run ``sourcehunt --elaborate*`` on a saved session with several providers set up.
 
         ``typed`` holds the lines the user enters. Returns the exit code and output.
@@ -580,7 +582,9 @@ class TestElaborateCommand:
 
         session = tmp_path / "out" / "session-1"
         session.mkdir(parents=True)
-        (session / "findings.json").write_text(json.dumps({"findings": [_make_finding()]}))
+        (session / "findings.json").write_text(
+            json.dumps({"findings": findings or [_make_finding()]})
+        )
 
         parser = argparse.ArgumentParser()
         sourcehunt.add_parser(parser.add_subparsers())
@@ -732,6 +736,37 @@ class TestElaborateAutoSandbox:
             TestElaborateCommand._run_cli(tmp_path, monkeypatch, [], "--elaborate-auto")
 
         sandbox_class.return_value.cleanup.assert_called_once_with(remove_image=False)
+
+    def test_one_chosen_finding_runs_without_a_prompt(self, tmp_path, monkeypatch, sandbox_class):
+        attempted = []
+
+        async def attempt(_agent, finding):
+            attempted.append(finding["id"])
+            return ElaborationResult(original_finding_id=finding["id"], elaborated=True)
+
+        monkeypatch.setattr(ElaborationAgent, "aattempt", attempt)
+        findings = [_make_finding(), _make_finding(id="hunter-xyz", severity="low")]
+        options = ["--elaborate", "hunter-xyz", "--elaborate-auto"]
+
+        # Nothing is typed, so asking the user for input would fail the test.
+        code, output = TestElaborateCommand._run_cli(
+            tmp_path, monkeypatch, [], *options, findings=findings
+        )
+
+        assert code == 0
+        assert attempted == ["hunter-xyz"]
+        assert "1/1 upgraded" in output
+
+    def test_a_chosen_finding_must_be_eligible(self, tmp_path, monkeypatch, sandbox_class):
+        options = ["--elaborate", "hunter-abc", "--elaborate-auto"]
+
+        code, output = TestElaborateCommand._run_cli(
+            tmp_path, monkeypatch, [], *options, findings=[_make_finding(verified=False)]
+        )
+
+        assert code == 0
+        assert "No findings eligible for elaboration" in output
+        sandbox_class.assert_not_called()
 
     def test_clone_is_removed_when_the_sandbox_fails(self, tmp_path, sandbox_class, monkeypatch):
         sandbox_class.return_value.prepare_environment.side_effect = RuntimeError("no Docker")
