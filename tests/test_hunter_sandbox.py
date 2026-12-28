@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -347,3 +349,37 @@ class TestSpawnLeaks:
             manager.spawn(cpus=-1)
 
         assert list(scratch_root.iterdir()) == []
+
+    def test_sandbox_that_starts_during_cleanup_is_stopped(
+        self, temp_repo: Path, scratch_root: Path, backend
+    ):
+        starting, cleaned_up = threading.Event(), threading.Event()
+        instance = backend.create.return_value
+
+        def slow_start():
+            starting.set()
+            assert cleaned_up.wait(timeout=10)
+
+        instance.start.side_effect = slow_start
+        manager = HunterSandbox(repo_path=str(temp_repo), backend=backend)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            spawning = pool.submit(manager.spawn)
+            assert starting.wait(timeout=10)
+            manager.cleanup()
+            instance.stop.assert_not_called()  # it is not running yet
+            cleaned_up.set()
+            with pytest.raises(RuntimeError, match="cleaned up"):
+                spawning.result(timeout=10)
+
+        instance.stop.assert_called_once_with()
+        assert list(scratch_root.iterdir()) == []
+
+    def test_spawn_after_cleanup_is_refused(self, temp_repo: Path, backend):
+        manager = HunterSandbox(repo_path=str(temp_repo), backend=backend)
+        manager.cleanup()
+
+        with pytest.raises(RuntimeError, match="cleaned up"):
+            manager.spawn()
+
+        backend.create.assert_not_called()

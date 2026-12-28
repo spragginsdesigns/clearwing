@@ -127,6 +127,7 @@ class HunterSandbox:
         self._image_tag: str | None = None
         self._variant_images = self._variant_environments
         self._spawned: list[SandboxInstance] = []
+        self._closed = False  # set by cleanup(); spawn() then refuses
         self._default_cpus = None if default_cpus is None else float(default_cpus)
         self._resolved_default_cpus: float | None = None
         self._available_cpus: float | None = None
@@ -352,7 +353,9 @@ class HunterSandbox:
                 ``gvisor_runtime``, so a caller cannot drop it by forgetting it.
 
         Returns a SandboxInstance ready for exec/write/read.
+        Raises RuntimeError once ``cleanup()`` has been called.
         """
+        self._require_open()
         runtime = runtime or self.gvisor_runtime
         if runtime and runtime != self._enhanced_runtime:
             # The backend was built for one runtime and would start that one.
@@ -415,6 +418,10 @@ class HunterSandbox:
             sb.scratch_host_dir = scratch_host_dir
             sb.variant = chosen
             self._spawned.append(sb)
+            # cleanup() may have run in another thread while this one was
+            # starting the sandbox. Check only after recording it: whichever
+            # thread comes second then sees the other's change and stops it.
+            self._require_open()
             logger.debug(
                 "Sandbox instance started environment=%s in %.2fs",
                 environment_ref,
@@ -455,10 +462,14 @@ class HunterSandbox:
     def cleanup(self, remove_image: bool = False) -> None:
         """Stop instances and optionally release their environments.
 
+        This closes the manager: a later ``spawn()`` raises, and one that is
+        still starting a sandbox in another thread stops it and raises.
+
         ``remove_image`` is retained as a compatibility name. A non-Docker
         provider may release an overlay, pod template, or another cached
         substrate instead of an OCI image.
         """
+        self._closed = True
         for sb in self._spawned:
             self._release(sb, sb.scratch_host_dir)
         self._spawned.clear()
@@ -469,6 +480,10 @@ class HunterSandbox:
                     self.backend.release_environment(environment_ref)
                 except Exception:
                     logger.debug("HunterSandbox environment release failed", exc_info=True)
+
+    def _require_open(self) -> None:
+        if self._closed:
+            raise RuntimeError("this sandbox manager was cleaned up; create a new one")
 
     @staticmethod
     def _release(sb: SandboxInstance | None, scratch_host_dir: str | None) -> None:
