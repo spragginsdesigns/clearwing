@@ -18,6 +18,7 @@ from clearwing.agent import operator
 from clearwing.agent.operator import OperatorConfig, OperatorResult
 from clearwing.asm import assets
 from clearwing.runners.cicd.runner import CICDResult
+from clearwing.runners.parallel.executor import ParallelExecutor, TargetResult
 from clearwing.sourcehunt import disclosure_workflow
 from clearwing.sourcehunt.disclosure_db import DisclosureDB
 from clearwing.ui.cli import CLI
@@ -172,3 +173,14 @@ def test_interactive_prints_agent_text_literally(
     assert f"APPROVAL REQUIRED: run: {TARGET_TEXT}" in capsys.readouterr().out
     assert f"reply {TARGET_TEXT}" in printed
     assert f"Error: {TARGET_TEXT}" in printed
+
+
+def test_parallel_prints_scan_errors_literally(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_run(executor: ParallelExecutor) -> list[TargetResult]:
+        result = TargetResult(target=TARGET, status="error", error=TARGET_TEXT)
+        executor._results[TARGET] = result
+        return [result]
+
+    monkeypatch.setattr(ParallelExecutor, "run", fake_run)
+
+    assert f"Error: {TARGET_TEXT}" in _run_cli("parallel", "--targets", TARGET)
