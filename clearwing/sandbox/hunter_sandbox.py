@@ -376,6 +376,8 @@ class HunterSandbox:
             environment_ref = self._prepare_variant_environment(chosen)
             self._variant_environments[key] = environment_ref
 
+        resolved_cpus = self._resolve_cpu_limit(cpus)
+
         # Build mounts list
         mounts: list[tuple[str, str, str]] = []
         if not writable_workspace:
@@ -392,7 +394,6 @@ class HunterSandbox:
         # Mark the variant so hunter tools can introspect the active instrumentation.
         env["CLEARWING_SANITIZER_VARIANT"] = ",".join(chosen)
 
-        resolved_cpus = self._resolve_cpu_limit(cpus)
         cfg = SandboxRunConfig(
             policy="sourcehunt",
             isolation="enhanced" if runtime else "default",
@@ -405,37 +406,42 @@ class HunterSandbox:
             pids_limit=512,
         )
 
-        sb = self.backend.create(environment_ref, cfg)
-        _t = time.monotonic()
-        sb.start()
-        logger.debug(
-            "Sandbox instance started environment=%s in %.2fs",
-            environment_ref,
-            time.monotonic() - _t,
-        )
+        sb: SandboxInstance | None = None
+        try:
+            sb = self.backend.create(environment_ref, cfg)
+            _t = time.monotonic()
+            sb.start()
+            # Register before the slow copy, so cleanup() can already stop it.
+            sb.scratch_host_dir = scratch_host_dir
+            sb.variant = chosen
+            self._spawned.append(sb)
+            logger.debug(
+                "Sandbox instance started environment=%s in %.2fs",
+                environment_ref,
+                time.monotonic() - _t,
+            )
 
-        if writable_workspace:
-            sb.copy_tree_into(self.repo_path, "/workspace")
-            try:
-                baseline = sb.exec(
-                    "cd /workspace && "
-                    "rm -rf /workspace/.git && "
-                    "find . -name .git -type f -delete && "
-                    "git init -q && git add -A && "
-                    "git -c user.name=clearwing -c user.email=clearwing@localhost "
-                    "commit -m initial -q && git rev-parse HEAD",
-                    timeout=120,
-                )
-                if baseline.exit_code != 0:
-                    raise RuntimeError(baseline.stderr or "git baseline creation failed")
-                sb.workspace_baseline_commit = baseline.stdout.strip()
-            except Exception:
-                logger.warning("git init in writable workspace failed", exc_info=True)
-
-        # Stash scratch host dir + variant on the container for cleanup / introspection
-        sb.scratch_host_dir = scratch_host_dir
-        sb.variant = chosen
-        self._spawned.append(sb)
+            if writable_workspace:
+                sb.copy_tree_into(self.repo_path, "/workspace")
+                try:
+                    baseline = sb.exec(
+                        "cd /workspace && "
+                        "rm -rf /workspace/.git && "
+                        "find . -name .git -type f -delete && "
+                        "git init -q && git add -A && "
+                        "git -c user.name=clearwing -c user.email=clearwing@localhost "
+                        "commit -m initial -q && git rev-parse HEAD",
+                        timeout=120,
+                    )
+                    if baseline.exit_code != 0:
+                        raise RuntimeError(baseline.stderr or "git baseline creation failed")
+                    sb.workspace_baseline_commit = baseline.stdout.strip()
+                except Exception:
+                    logger.warning("git init in writable workspace failed", exc_info=True)
+        except BaseException:  # includes Ctrl-C during the copy
+            # The caller never receives this sandbox, so it cannot stop it.
+            self._release(sb, scratch_host_dir)
+            raise
         return sb
 
     @property
@@ -454,16 +460,7 @@ class HunterSandbox:
         substrate instead of an OCI image.
         """
         for sb in self._spawned:
-            try:
-                sb.stop()
-            except Exception:
-                logger.debug("HunterSandbox cleanup container failed", exc_info=True)
-            scratch = sb.scratch_host_dir
-            if scratch:
-                try:
-                    shutil.rmtree(scratch, ignore_errors=True)
-                except Exception:
-                    pass
+            self._release(sb, sb.scratch_host_dir)
         self._spawned.clear()
 
         if remove_image:
@@ -472,6 +469,17 @@ class HunterSandbox:
                     self.backend.release_environment(environment_ref)
                 except Exception:
                     logger.debug("HunterSandbox environment release failed", exc_info=True)
+
+    @staticmethod
+    def _release(sb: SandboxInstance | None, scratch_host_dir: str | None) -> None:
+        """Stop one instance and delete its host scratch directory."""
+        if sb is not None:
+            try:
+                sb.stop()
+            except Exception:
+                logger.debug("HunterSandbox cleanup container failed", exc_info=True)
+        if scratch_host_dir:
+            shutil.rmtree(scratch_host_dir, ignore_errors=True)
 
     # --- Context manager ----------------------------------------------------
 
