@@ -159,6 +159,41 @@ def test_sandbox_startup_failure_does_not_exit_process():
         asyncio.run(pool._run_one_hunter(config.files[0], cost_limit=1.0))
 
 
+def test_cancelling_the_pool_stops_its_hunters_and_their_sandboxes():
+    events = []
+
+    class _BusyHunter:
+        async def arun(self):
+            events.append("hunting")
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                events.append("cancelled")
+                raise
+
+    config = HuntPoolConfig(
+        files=[_ft("a.c", 5, 5), _ft("b.c", 5, 5)],
+        repo_path="/tmp/repo",
+        sandbox_factory=lambda: MagicMock(stop=lambda: events.append("sandbox stopped")),
+        hunter_factory=lambda *_args: (_BusyHunter(), MagicMock()),
+        max_parallel=2,
+        redundancy_override=1,
+    )
+
+    async def cancel_while_hunting():
+        run = asyncio.create_task(HunterPool(config).arun())
+        while events.count("hunting") < 2:
+            await asyncio.sleep(0.01)
+        run.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+        # Checked before asyncio.run() cancels whatever is left over.
+        assert events.count("cancelled") == 2
+        assert events.count("sandbox stopped") == 2
+
+    asyncio.run(asyncio.wait_for(cancel_while_hunting(), timeout=30))
+
+
 # --- Within-tier priority ordering -----------------------------------------
 
 
