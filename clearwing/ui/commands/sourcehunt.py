@@ -515,7 +515,8 @@ def add_parser(subparsers):
         "--elaborate",
         metavar="FINDING_ID",
         default=None,
-        help="Launch interactive HITL session to elaborate a finding from a previous run.",
+        help="Launch interactive HITL session to elaborate a finding from a previous run. "
+        "With --elaborate-auto, the autonomous agent elaborates that finding instead.",
     )
     parser.add_argument(
         "--elaborate-auto",
@@ -1120,6 +1121,8 @@ def handle(cli, args):
                     f"[red]Finding {args.elaborate} not found in session {session_id}[/red]"
                 )
                 sys.exit(1)
+
+        if args.elaborate and not args.elaborate_auto:
             _run_elaborate_interactive(
                 cli,
                 args,
@@ -1128,10 +1131,14 @@ def handle(cli, args):
                 provider_manager,
             )
         else:
-            all_findings = load_session_findings(args.output_dir, session_id)
-            verified = [f for f in all_findings if f.get("verified")]
-            cap = args.elaborate_top or args.elaborate_cap or "10%"
-            targets = prioritize_for_elaboration(verified, cap)
+            if args.elaborate:
+                # The user chose the finding, so only its eligibility is checked.
+                targets = prioritize_for_elaboration([finding], 1)
+            else:
+                all_findings = load_session_findings(args.output_dir, session_id)
+                verified = [f for f in all_findings if f.get("verified")]
+                cap = args.elaborate_top or args.elaborate_cap or "10%"
+                targets = prioritize_for_elaboration(verified, cap)
             if not targets:
                 cli.console.print("[yellow]No findings eligible for elaboration.[/yellow]")
                 sys.exit(0)
