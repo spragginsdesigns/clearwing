@@ -21,6 +21,7 @@ import subprocess
 import time
 import uuid
 from collections.abc import Callable
+from concurrent.futures import Future
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -1751,14 +1752,21 @@ class SourceHuntRunner:
             #    async per-unit hunt back onto THIS loop so the LLM/sandbox
             #    clients stay on the loop they were created on.
             main_loop = asyncio.get_running_loop()
+            # The orchestrator hunts one unit at a time, so one variable is enough.
+            current_hunt: Future[UnitHuntResult] | None = None
+
+            def cancel_current_hunt() -> None:
+                if current_hunt is not None:
+                    current_hunt.cancel()  # also cancels its task on main_loop
 
             def hunt_and_verify(unit: HuntUnit) -> UnitHuntResult:
+                nonlocal current_hunt
                 ft = by_path.get(unit.file_path)
                 if ft is None:
                     from .recursive_hunt_adapter import UnitHuntResult
 
                     return UnitHuntResult("error", 0.0)
-                fut = asyncio.run_coroutine_threadsafe(
+                current_hunt = asyncio.run_coroutine_threadsafe(
                     self._recursive_hunt_unit(
                         unit,
                         file_target=ft,
@@ -1770,7 +1778,7 @@ class SourceHuntRunner:
                     ),
                     main_loop,
                 )
-                return fut.result()
+                return current_hunt.result()
 
             hunt_fn = RecursiveHuntFn(
                 hunt_and_verify=hunt_and_verify,
@@ -1815,7 +1823,7 @@ class SourceHuntRunner:
             # §10.2 watchdog: the per-unit hunt runs in-process on a HunterPool
             # (sandbox = dind container), not as a `clearwing sourcehunt`
             # subprocess, so the operative zombie defence is the orchestrator's
-            # hard timeout (unit_hard_timeout) → abandon → ledger error →
+            # hard timeout (unit_hard_timeout) → cancel → ledger error →
             # bounded retry → quarantine (all wired + tested), plus the
             # process-wide ContainerRegistry atexit safety net.
             #
@@ -1839,6 +1847,7 @@ class SourceHuntRunner:
                 os.environ["CLEARWING_SANDBOX_EXTRA_LABELS"] = run_label
 
             def _recursive_kill(unit: Any) -> None:
+                cancel_current_hunt()
                 leaked = ""
                 try:
                     from ..sandbox.registry import ContainerRegistry
@@ -1898,6 +1907,7 @@ class SourceHuntRunner:
                 # Ctrl-C cancels this await but not the thread, which would go on
                 # to hunt the remaining files after the sandbox was released.
                 orchestrator.stop()
+                cancel_current_hunt()
             logger.info(
                 "Recursive run: hunted=%d excluded=%d findings=%d errors=%d reason=%s",
                 run_result.hunted,
