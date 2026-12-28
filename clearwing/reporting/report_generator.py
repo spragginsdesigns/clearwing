@@ -14,6 +14,26 @@ from clearwing.findings.live_checks import (
 from .safety import markdown_inline, markdown_table_cell, redact_text, redact_tree
 
 
+def _coverage(scan_result: Any) -> dict[str, Any] | None:
+    stages = getattr(scan_result, "stages", None)
+    if not stages:
+        return None
+    counts = {
+        status: list(stages.values()).count(status)
+        for status in ("completed", "skipped", "failed", "unsupported")
+    }
+    return {"planned": len(stages), "counts": counts, "stages": stages}
+
+
+def _coverage_line(scan_result: Any) -> str:
+    coverage = _coverage(scan_result)
+    if coverage is None:
+        return "Stage coverage unknown"
+    done = coverage["counts"]["completed"]
+    details = ", ".join(f"{stage}={result}" for stage, result in coverage["stages"].items())
+    return f"{done}/{coverage['planned']} stages completed ({details})"
+
+
 class ReportGenerator:
     """Report generation module supporting multiple formats."""
 
@@ -86,6 +106,7 @@ class ReportGenerator:
         lines.append(f"Scan End: {scan_result.end_time or 'In Progress'}")
         lines.append(f"OS Detected: {scan_result.os_info or 'Unknown'}")
         lines.append(f"State: {scan_result.state.value}")
+        lines.append(_coverage_line(scan_result))
         lines.append("")
 
         lines.append("-" * 70)
@@ -177,6 +198,7 @@ class ReportGenerator:
             "scan_end": scan_result.end_time.isoformat() if scan_result.end_time else None,
             "os_info": scan_result.os_info,
             "state": scan_result.state.value,
+            "coverage": _coverage(scan_result),
             "open_ports": scan_result.open_ports,
             "services": scan_result.services,
             # The JSON report prints a finding's whole check, headers included.
@@ -222,6 +244,7 @@ class ReportGenerator:
     <p><strong>Scan Time:</strong> {start_time} - {end_time}</p>
     <p><strong>OS Detected:</strong> {os_info}</p>
     <p><strong>State:</strong> {html_escape(scan_result.state.value)}</p>
+    <p>{html_escape(_coverage_line(scan_result))}</p>
     {error_section}
     
     <h2>Open Ports</h2>
@@ -296,6 +319,8 @@ class ReportGenerator:
 **OS Detected:** {markdown_inline(scan_result.os_info or "Unknown")}
 
 **State:** {markdown_inline(scan_result.state.value)}
+
+{markdown_inline(_coverage_line(scan_result))}
 {error_section}
 
 ## Open Ports

@@ -229,3 +229,35 @@ def test_scan_errors_survive_storage_and_rendering(monkeypatch, tmp_path, fmt):
         if fmt == "json":
             assert json.loads(report)["state"] == "error"
     assert b"private123" not in (tmp_path / "clearwing.db").read_bytes()
+
+
+@pytest.mark.parametrize("stop", ["completed", "failed", "unsupported", "skipped"])
+def test_stage_coverage_reflects_execution(monkeypatch, tmp_path, stop):
+    async def ports(*args):
+        return [] if stop == "skipped" else OPEN_PORTS
+
+    async def services(*args):
+        if stop == "unsupported":
+            raise NotImplementedError("missing dependency")
+        if stop == "failed":
+            raise RuntimeError("fixture failure")
+        return SERVICES
+
+    monkeypatch.setattr(FakePortScanner, "scan", ports)
+    monkeypatch.setattr(FakeServiceScanner, "detect", services)
+    path = tmp_path / "scan.json"
+    _run_scan(io.StringIO(), "-f", "json", "-o", str(path))
+    saved = io.StringIO()
+    _run_cli(saved, "report", TARGET, "-f", "json")
+    coverage = json.loads(path.read_text())["coverage"]
+    assert coverage == json.loads(saved.getvalue())["coverage"]
+    assert coverage["stages"]["services"] == stop
+    assert coverage["stages"]["ports"] == "completed"
+    assert coverage["counts"]["completed"] == {"completed": 4, "skipped": 2}.get(stop, 1)
+    assert sum(coverage["counts"].values()) == coverage["planned"] == 4
+    if stop in {"failed", "unsupported"}:
+        assert coverage["stages"]["os"] == "skipped"
+    for fmt in ("text", "markdown", "html"):
+        output = io.StringIO()
+        _run_cli(output, "report", TARGET, "-f", fmt)
+        assert f"services={stop}" in output.getvalue()

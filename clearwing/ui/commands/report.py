@@ -36,6 +36,7 @@ def handle(cli, args):
         return
 
     scan_result = _stored_scan_result(target, db.get_target_findings(target["id"]))
+    scan_result.stages = db.get_scan_stages(target["id"])
     scan_result.errors = db.get_scan_errors(target["id"])
     generator = ReportGenerator()
 

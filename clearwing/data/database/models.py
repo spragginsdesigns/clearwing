@@ -50,6 +50,14 @@ class Database:
                 )
             """)
 
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS scan_stages (
+                    scan_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+                    stage TEXT NOT NULL, outcome TEXT NOT NULL,
+                    PRIMARY KEY(scan_id, stage)
+                )
+            """)
+
             # Ports table
             cursor.execute(
                 """
@@ -221,6 +229,11 @@ class Database:
                 [(target_id, i, redact_text(error)) for i, error in enumerate(scan_result.errors)],
             )
 
+            cursor.executemany(
+                "INSERT INTO scan_stages VALUES (?, ?, ?)",
+                [(target_id, stage, outcome) for stage, outcome in scan_result.stages.items()],
+            )
+
             # Insert services
             for service in scan_result.services:
                 cursor.execute(
@@ -316,6 +329,15 @@ class Database:
             )
             row = cursor.fetchone()
             return dict(row) if row else None
+
+    def get_scan_stages(self, scan_id: int) -> dict[str, str]:
+        with sqlite3.connect(self.db_path) as conn:
+            return dict(
+                conn.execute(
+                    "SELECT stage, outcome FROM scan_stages WHERE scan_id = ? ORDER BY rowid",
+                    (scan_id,),
+                )
+            )
 
     def get_scan_errors(self, scan_id: int) -> list[str]:
         with sqlite3.connect(self.db_path) as conn:
