@@ -198,3 +198,27 @@ def test_asm_sweep_prints_the_error_literally(
     printed = _run_cli("asm", "sweep", "example.com", "--output-dir", str(tmp_path))
 
     assert f"Sweep skipped: {TARGET_TEXT}" in printed
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["sourcehunt-plan", "--ground-truth", "BAD", "--local-model=a", "--frontier-model=b"],
+        ["sourcehunt-observe", "--plan", "BAD", "--ground-truth", "BAD", "--session", "a=b"],
+        ["sourcehunt-baseline", "--plan", "BAD", "--observations", "BAD"],
+        ["sourcehunt-calibrate", "--observations", "BAD_LIST"],
+        ["sourcehunt-promote", "--retrospectives", "BAD"],
+    ],
+    ids=lambda arguments: arguments[0],
+)
+def test_eval_prints_the_details_of_a_validation_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: list[str]
+) -> None:
+    (tmp_path / "BAD").write_text('{"unexpected": 1}')
+    (tmp_path / "BAD_LIST").write_text('[{"unexpected": 1}]')
+    monkeypatch.chdir(tmp_path)
+
+    printed = _run_cli("eval", *arguments, "--output", "output.json")
+
+    # Pydantic puts what was wrong with the value in brackets.
+    assert "[type=" in printed
