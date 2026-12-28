@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import tempfile
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -15,15 +16,6 @@ from clearwing.sandbox.seccomp_profiles import write_seccomp_profile
 
 _CUSTOM_TOOL_REGISTRY: dict = {}
 
-# Generated tool source is written to an ephemeral temp directory rather than
-# the installed package tree so an attacker cannot persist code on disk or
-# poison the import path.
-CUSTOM_TOOLS_DIR = Path(tempfile.mkdtemp(prefix="clearwing_custom_tools_"))
-# mkdtemp makes the directory 0700. Container root has no capabilities, so on
-# native Linux it counts as "other" and could not reach the tool file. 0711 lets
-# it open a file by name without letting other host users list the directory.
-CUSTOM_TOOLS_DIR.chmod(0o711)
-
 _NAME_RE = re.compile(r"^[a-z_][a-z0-9_]{0,40}$")
 _ALLOWED_PARAM_TYPES: dict[str, type] = {
     "str": str,
@@ -33,6 +25,23 @@ _ALLOWED_PARAM_TYPES: dict[str, type] = {
     "dict": dict,
     "list": list,
 }
+
+
+@cache
+def _custom_tools_dir() -> Path:
+    """Return this process's directory for generated tools, created on the first call.
+
+    Generated tool source is written to an ephemeral temp directory rather than
+    the installed package tree so an attacker cannot persist code on disk or
+    poison the import path.
+    """
+    path = Path(tempfile.mkdtemp(prefix="clearwing_custom_tools_"))
+    # mkdtemp makes the directory 0700. Container root has no capabilities, so on
+    # native Linux it counts as "other" and could not reach the tool file. 0711 lets
+    # it open a file by name without letting other host users list the directory.
+    path.chmod(0o711)
+    return path
+
 
 TOOL_TEMPLATE = '''"""Auto-generated custom tool: {tool_name}"""
 import asyncio
@@ -267,8 +276,9 @@ def create_custom_tool(
         code=indented_code,
     )
 
-    CUSTOM_TOOLS_DIR.mkdir(parents=True, exist_ok=True)
-    file_path = CUSTOM_TOOLS_DIR / f"{tool_name}.py"
+    tools_dir = _custom_tools_dir()
+    tools_dir.mkdir(parents=True, exist_ok=True)  # in case /tmp was cleaned since
+    file_path = tools_dir / f"{tool_name}.py"
     file_path.write_text(file_content)
     file_path.chmod(0o644)  # readable in the container whatever the umask is
 
