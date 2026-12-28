@@ -686,15 +686,16 @@ hostnames separated by commas; CIDR ranges are not expanded.
 
 ```bash
 clearwing ci
-  --config CICD_CONFIG.yaml
-  [--sarif OUTPUT.sarif]      # write SARIF for GitHub Code Scanning
-  [--fail-on critical|high|medium|low]
-  [--baseline BASELINE.json]  # fail only on new findings
+  --target HOST
+  [--output json|sarif] [--output-path FILE]
+  [--timeout MINUTES] [--cost-limit DOLLARS]
 ```
 
-Designed to run inside GitHub Actions / GitLab CI. Zero interactive
-prompts; every tool that would normally trigger a guardrail approval
-gets denied by default.
+Completed runs exit 0 for low or no findings, 1 for medium and 2 for
+high or critical. Exit 3 means the run stopped early due to a timeout,
+cost limit, pending approval or agent error. Partial findings stay in
+the output. Check `incomplete_reason` in JSON or the unsuccessful
+invocation in SARIF before treating an empty report as clean.
 
 ## `report`, `history`, `sessions` — inspect prior runs
 
