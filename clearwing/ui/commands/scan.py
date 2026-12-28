@@ -85,9 +85,11 @@ def handle(cli, args):
     # on scan text such as "[/etc/passwd]" that looks like a Rich closing tag.
     cli.console.out(report, highlight=False)
 
+    # Every scan is stored, and before the file is written, so a bad output path
+    # does not lose it.
+    cli.engine.save_results()
+
     if args.output:
-        # Database first, so a bad output path does not lose the finished scan.
-        cli.engine.save_results()
         ReportGenerator().save(cli.engine.scan_result, args.output, args.format)
         cli.console.print(f"[green]Report saved to {args.output}[/green]")
 

@@ -1,4 +1,4 @@
-"""Tests for `clearwing scan -o`, run through the CLI with the network scanners faked."""
+"""Tests for `clearwing scan`, run through the CLI with the network scanners faked."""
 
 from __future__ import annotations
 
@@ -63,10 +63,14 @@ def fake_network(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(engine, "VulnerabilityScanner", FakeVulnerabilityScanner)
 
 
-def _run_scan(output: io.StringIO, *args: str) -> None:
+def _run_cli(output: io.StringIO, *args: str) -> None:
     cli = CLI()
     cli.console = Console(file=output, width=200)
-    cli.run(["scan", TARGET, *args])
+    cli.run(list(args))
+
+
+def _run_scan(output: io.StringIO, *args: str) -> None:
+    _run_cli(output, "scan", TARGET, *args)
 
 
 def test_json_output_file_holds_the_scan(tmp_path: Path) -> None:
@@ -138,10 +142,29 @@ def test_scan_text_that_looks_like_markup_does_not_stop_the_report(
     assert "banner [/etc/passwd]" in output.getvalue()
 
 
-def test_without_output_prints_the_report_and_writes_no_file(tmp_path: Path) -> None:
+@pytest.mark.parametrize("command", [["history"], ["report", TARGET]])
+def test_scan_without_output_can_be_read_back(command: list[str]) -> None:
+    _run_scan(io.StringIO())
+
+    output = io.StringIO()
+    _run_cli(output, *command)
+
+    assert TARGET in output.getvalue()
+    assert "Linux" in output.getvalue()
+    assert "not found" not in output.getvalue()
+
+
+def test_failed_write_still_stores_the_scan(tmp_path: Path) -> None:
+    with pytest.raises(OSError):
+        _run_scan(io.StringIO(), "-o", str(tmp_path))
+
+    assert Database().get_target(TARGET) is not None
+
+
+def test_without_output_prints_the_report_and_writes_no_report_file(tmp_path: Path) -> None:
     output = io.StringIO()
 
     _run_scan(output)
 
     assert f"[{CVE}] Apache Struts remote code execution" in output.getvalue()
-    assert list(tmp_path.iterdir()) == []
+    assert [path.name for path in tmp_path.iterdir()] == ["clearwing.db"]

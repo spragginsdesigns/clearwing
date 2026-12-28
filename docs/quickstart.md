@@ -80,8 +80,8 @@ Write a scan's report to a file with `-o`; `-f` picks the format (`text`,
 clearwing scan 192.168.1.10 -f json -o report.json
 ```
 
-A scan run with `-o` is also stored in `clearwing.db` in the current
-directory. View stored scans from the same directory:
+Every scan is also stored in `clearwing.db` in the current directory, with or
+without `-o`. View stored scans from the same directory:
 
 ```bash
 clearwing history
