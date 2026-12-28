@@ -1,14 +1,16 @@
-"""The recursive flow stops its containers and deletes its clone. No Docker."""
+"""Every sourcehunt flow stops its containers and deletes its clone. No Docker."""
 
 from __future__ import annotations
 
 import asyncio
 import signal
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from clearwing.sourcehunt.proof.engine import ProofFlowRunner, ProofRunConfig
 from clearwing.sourcehunt.runner import SourceHuntRunner
 
 
@@ -150,3 +152,24 @@ class TestRecursiveFlow:
 
 async def _keep_order(files, *_args):
     return files
+
+
+class TestProofFlow:
+    @pytest.mark.asyncio
+    async def test_clone_lasts_for_the_run_and_is_then_deleted(self, tmp_path):
+        origin = tmp_path / "origin.git"  # the suffix makes the flow clone it
+        origin.mkdir()
+        (origin / "app.py").write_text("def add(a, b):\n    return a + b\n")
+        git = ["git", "-C", str(origin), "-c", "user.name=t", "-c", "user.email=t@localhost"]
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "add", "app.py"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "initial"], check=True)
+
+        result = await ProofFlowRunner(
+            repo_url=str(origin),
+            config=ProofRunConfig(output_dir=str(tmp_path / "results"), falsify=False),
+        ).arun()
+
+        assert result.repo_path != str(origin)
+        assert result.files_analyzed == 1
+        assert not Path(result.repo_path).exists()
