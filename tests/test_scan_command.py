@@ -11,6 +11,7 @@ from rich.console import Console
 
 from clearwing.core import engine
 from clearwing.data.database import Database
+from clearwing.reporting import report_generator
 from clearwing.ui.cli import CLI
 
 TARGET = "192.0.2.10"
@@ -109,6 +110,29 @@ def test_output_file_uses_the_requested_format(
     report = out.read_text()
     assert heading in report
     assert CVE in report
+
+
+@pytest.mark.parametrize("report_format", ["text", "markdown", "html"])
+def test_output_file_is_utf8_when_the_system_default_is_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, report_format: str
+) -> None:
+    def open_like_windows(*args, encoding: str = "cp1252", **kwargs):
+        return open(*args, encoding=encoding, **kwargs)
+
+    # Shadows the builtin inside the module that writes the report.
+    monkeypatch.setattr(report_generator, "open", open_like_windows, raising=False)
+    description = "caf\u00e9 \u2192 \u65e5\u672c\u8a9e"  # cp1252 has the first word only
+    vulnerability = {**VULNERABILITIES[0], "description": description}
+    monkeypatch.setattr(FakeVulnerabilityScanner, "vulnerabilities", [vulnerability])
+    out = tmp_path / "report.out"
+
+    _run_scan(io.StringIO(), "-f", report_format, "-o", str(out))
+
+    report = out.read_bytes().decode("utf-8")
+    assert description in report
+    if report_format == "html":
+        # Without it a browser may read the file as cp1252 too.
+        assert '<meta charset="utf-8">' in report
 
 
 def test_output_still_stores_the_scan_in_the_database(tmp_path: Path) -> None:
