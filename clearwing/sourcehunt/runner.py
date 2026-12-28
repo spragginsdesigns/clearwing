@@ -1890,9 +1890,14 @@ class SourceHuntRunner:
                 files=stage_files,
                 detail=("resuming" if resume else "fresh"),
             )
-            run_result = await asyncio.to_thread(
-                orchestrator.run, run_id, seed_units, resume=resume
-            )
+            try:
+                run_result = await asyncio.to_thread(
+                    orchestrator.run, run_id, seed_units, resume=resume
+                )
+            finally:
+                # Ctrl-C cancels this await but not the thread, which would go on
+                # to hunt the remaining files after the sandbox was released.
+                orchestrator.stop()
             logger.info(
                 "Recursive run: hunted=%d excluded=%d findings=%d errors=%d reason=%s",
                 run_result.hunted,

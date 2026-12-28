@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import signal
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -114,6 +116,36 @@ class TestRecursiveFlow:
 
         assert result.files_hunted == 3
         assert manager.events[-1] == "cleanup"
+
+    def test_ctrl_c_starts_no_hunt_after_the_cleanup(
+        self, repository, tmp_path, monkeypatch, manager
+    ):
+        hunted = []
+
+        async def hunt(path):
+            hunted.append(path)
+            if len(hunted) == 1:
+                signal.raise_signal(signal.SIGINT)
+                # Still busy when Ctrl-C arrives; the shutdown cancels it.
+                await asyncio.sleep(60)
+            return []
+
+        runner = _recursive_runner(repository, tmp_path, monkeypatch, hunt)
+        with pytest.raises(KeyboardInterrupt):
+            runner.run()
+
+        assert manager.events == ["spawn", "cleanup"]
+        assert len(hunted) == 1
+
+        # The next run resumes: the interrupted file and the two after it.
+        resumed = []
+
+        async def finish(path):
+            resumed.append(path)
+            return []
+
+        _recursive_runner(repository, tmp_path, monkeypatch, finish).run()
+        assert sorted(resumed) == ["a.c", "b.c", "c.c"]
 
 
 async def _keep_order(files, *_args):
