@@ -63,9 +63,9 @@ generic webhook, and findings are prioritized with CISA KEV + EPSS.
 clearwing sourcehunt <repo_url_or_path>
   [--branch BRANCH]           # default: main
   [--depth quick|standard|deep]
-  [--budget USD]              # default: unlimited; 0 = unlimited
+  [--budget USD]              # default: unlimited; 0 = unlimited; not with --flow recursive
   [--max-parallel N]          # default: 8
-  [--tier-split A/B/C]        # default: 70/25/5
+  [--tier-split A/B/C]        # default: 70/25/5; not with --flow recursive
   [--no-verify]               # skip the adversarial verifier
   [--no-exploit]              # skip exploit triage
   [--auto-patch]              # opt-in validated patch generation
@@ -141,7 +141,7 @@ an individual rendered window may not exceed 512 KiB.
 ```bash
   [--starting-band fast|standard|deep]  # override auto band selection
   [--redundancy N]              # override redundancy count for high-ranked files
-  [--skip-tier-c]               # disable Tier C propagation audits
+  [--skip-tier-c]               # disable Tier C propagation audits; not with --flow recursive
 ```
 
 Three-band promotion system: fast ($2–5), standard ($10–25), deep

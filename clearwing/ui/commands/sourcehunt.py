@@ -13,6 +13,8 @@ from urllib.parse import urlsplit
 
 from rich.markup import escape
 
+_DEFAULT_TIER_SPLIT = "70/25/5"
+
 
 def _format_budget(budget: float) -> str:
     if budget <= 0:
@@ -460,7 +462,7 @@ def add_parser(subparsers):
     )
     parser.add_argument(
         "--tier-split",
-        default="70/25/5",
+        default=_DEFAULT_TIER_SPLIT,
         help="Budget split A/B/C as percentages "
         "(default: 70/25/5; e.g. 60/30/10 for more propagation audits)",
     )
@@ -892,6 +894,15 @@ def handle(cli, args):
             endpoint,
             task_model_overrides=task_model_overrides,
         )
+
+    # The recursive flow has no budget to split, and its runner refuses one.
+    recursive = args.flow == "recursive"
+    if recursive and (args.tier_split != _DEFAULT_TIER_SPLIT or args.skip_tier_c):
+        cli.console.print(
+            "[red]Error: --tier-split and --skip-tier-c do not apply to "
+            "--flow recursive, which has no budget[/red]"
+        )
+        sys.exit(1)
 
     # Parse tier-split
     try:
@@ -1340,7 +1351,7 @@ def handle(cli, args):
             input_price_per_million=getattr(args, "input_price_per_million", None),
             output_price_per_million=getattr(args, "output_price_per_million", None),
             max_parallel=args.max_parallel,
-            tier_budget=tier_budget,
+            tier_budget=None if recursive else tier_budget,
             output_dir=args.output_dir,
             output_formats=formats,
             no_verify=args.no_verify,
