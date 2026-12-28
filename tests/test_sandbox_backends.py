@@ -9,6 +9,7 @@ import socket
 import subprocess
 import tempfile
 import threading
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -449,9 +450,14 @@ def test_hunter_sandbox_threads_gvisor_runtime_to_backend(tmp_path: Path, monkey
 
 
 @pytest.fixture
-def started_runtimes(monkeypatch) -> list[str | None]:
-    """The Docker runtime of every container started, without a Docker daemon."""
+def started_runtimes(monkeypatch, tmp_path_factory) -> Iterator[list[str | None]]:
+    """The Docker runtime of every container started, without a Docker daemon.
+
+    Fails a test that does not clean up the manager it started them with.
+    """
     started: list[str | None] = []
+    scratch_root = tmp_path_factory.mktemp("scratch-root")
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch_root))
     monkeypatch.delenv("CLEARWING_SANDBOX_ENDPOINT", raising=False)
     monkeypatch.delenv("CLEARWING_SANDBOX_BACKEND", raising=False)
     for name, replacement in {
@@ -463,7 +469,8 @@ def started_runtimes(monkeypatch) -> list[str | None]:
     monkeypatch.setattr(SandboxContainer, "start", lambda self: started.append(self.config.runtime))
     monkeypatch.setattr(SandboxContainer, "copy_tree_into", MagicMock())
     monkeypatch.setattr(SandboxContainer, "exec", MagicMock(return_value=ExecResult(0, "", "", 0)))
-    return started
+    yield started
+    assert list(scratch_root.glob("clearwing-scratch-*")) == []
 
 
 @pytest.mark.parametrize(
@@ -482,27 +489,30 @@ def started_runtimes(monkeypatch) -> list[str | None]:
 )
 def test_every_stage_runs_under_the_managers_runtime(tmp_path, started_runtimes, start_sandbox):
     # None of these callers passes a runtime, so spawn() has to supply it.
-    start_sandbox(HunterSandbox(repo_path=str(tmp_path), gvisor_runtime="kata-runtime"))
+    with HunterSandbox(repo_path=str(tmp_path), gvisor_runtime="kata-runtime") as manager:
+        start_sandbox(manager)
 
     assert started_runtimes == ["kata-runtime"]
 
 
 def test_proof_sandbox_runs_under_the_configured_runtime(tmp_path, started_runtimes):
     config = ProofRunConfig(output_dir=str(tmp_path), gvisor_runtime="kata-runtime")
-    ProofFlowRunner(repo_url="test", config=config)._build_sandbox_runner(str(tmp_path), ["c"])
+    runner = ProofFlowRunner(repo_url="test", config=config)
+    runner._build_sandbox_runner(str(tmp_path), ["c"])
+    runner._sandbox.cleanup()  # run() does this when it ends
 
     assert started_runtimes == ["kata-runtime"]
 
 
 def test_spawn_runtime_argument(tmp_path, started_runtimes):
-    manager = HunterSandbox(repo_path=str(tmp_path))
-    manager.spawn()
-    manager.spawn(runtime="runsc")
-    assert started_runtimes == [None, "runsc"]
+    with HunterSandbox(repo_path=str(tmp_path)) as manager:
+        manager.spawn()
+        manager.spawn(runtime="runsc")
+        assert started_runtimes == [None, "runsc"]
 
-    # The backend would start runsc here, so do not pretend it started kata.
-    with pytest.raises(ValueError, match="gvisor_runtime='kata-runtime'"):
-        manager.spawn(runtime="kata-runtime")
+        # The backend would start runsc here, so do not pretend it started kata.
+        with pytest.raises(ValueError, match="gvisor_runtime='kata-runtime'"):
+            manager.spawn(runtime="kata-runtime")
 
 
 class _HangingBuildProcess:
