@@ -127,6 +127,63 @@ class TestSandboxContainerLifecycle:
         container.remove.assert_called_once()
 
 
+class _DockerWhoseStartFails:
+    """Docker's own order: create the container, then fail to start it."""
+
+    def __init__(self, error: BaseException):
+        self.error = error
+        self.existing = [self._container({}, "somebody-else")]
+
+    def _container(self, labels, name):
+        container = MagicMock(labels=labels)
+        container.name = name
+        container.remove.side_effect = lambda force: self.existing.remove(container)
+        return container
+
+    def run(self, **kwargs):
+        self.existing.append(self._container(kwargs.get("labels", {}), kwargs.get("name")))
+        raise self.error
+
+    def list(self, all=False, filters=None):
+        # A container that never started is not running, so Docker lists it
+        # only when asked for all of them.
+        key, _, value = filters["label"].partition("=")
+        return [c for c in self.existing if all and c.labels.get(key) == value]
+
+
+class TestFailedStart:
+    @pytest.mark.parametrize("runtime", [None, "runsc"])
+    @pytest.mark.parametrize("error", [OSError("cannot start"), KeyboardInterrupt()])
+    def test_created_container_is_removed(self, mock_docker, runtime, error):
+        client, _ = mock_docker
+        client.containers = _DockerWhoseStartFails(error)
+        sb = SandboxContainer(SandboxConfig(image="alpine", runtime=runtime))
+
+        expected = RuntimeError if runtime and isinstance(error, Exception) else type(error)
+        with pytest.raises(expected):
+            sb.start()
+
+        assert [c.name for c in client.containers.existing] == ["somebody-else"]
+        assert not sb.is_running
+
+    def test_cleanup_error_does_not_hide_the_start_error(self, mock_docker):
+        client, _ = mock_docker
+        client.containers.run.side_effect = OSError("cannot start")
+        client.containers.list.side_effect = ConnectionError("daemon is gone")
+
+        with pytest.raises(OSError, match="cannot start"):
+            SandboxContainer(SandboxConfig(image="alpine")).start()
+
+    def test_configured_labels_are_kept(self, mock_docker):
+        client, _ = mock_docker
+        config = SandboxConfig(image="alpine", labels={"managed-by": "clearwing", "run": "7"})
+        SandboxContainer(config).start()
+
+        labels = client.containers.run.call_args.kwargs["labels"]
+        assert {"managed-by": "clearwing", "run": "7"}.items() <= labels.items()
+        assert config.labels == {"managed-by": "clearwing", "run": "7"}
+
+
 class TestSandboxContainerExec:
     def test_exec_returns_exec_result(self, mock_docker):
         _, container = mock_docker

@@ -14,9 +14,13 @@ import os
 import subprocess
 import tarfile
 import time
+import uuid
 from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
+
+# Marks one start() attempt, so a container that never started can be found.
+START_ID_LABEL = "clearwing.start_id"
 
 
 @dataclass
@@ -140,15 +144,16 @@ class SandboxContainer:
             kwargs["group_add"] = self.config.group_add
         if self.config.name:
             kwargs["name"] = self.config.name
-        if self.config.labels:
-            kwargs["labels"] = self.config.labels
+        start_id = uuid.uuid4().hex
+        kwargs["labels"] = {**self.config.labels, START_ID_LABEL: start_id}
         # auto_remove conflicts with detached non-restart containers in some
         # docker versions; we'll handle removal manually in stop()
 
         try:
             self._container = client.containers.run(**kwargs)
-        except Exception as exc:
-            if not self.config.runtime:
+        except BaseException as exc:  # includes Ctrl-C while it starts
+            self._remove_unstarted(client, start_id)
+            if not self.config.runtime or not isinstance(exc, Exception):
                 raise
             # The caller asked for this runtime to contain untrusted code, so
             # never retry on the default one.
@@ -163,6 +168,24 @@ class SandboxContainer:
         ContainerRegistry.get().register(self)
 
         return self._container.id
+
+    @staticmethod
+    def _remove_unstarted(client, start_id: str) -> None:
+        """Remove the container of a failed start().
+
+        ``containers.run`` creates the container and then starts it. When the
+        second step fails it raises without returning the container, so stop()
+        has nothing to remove. The label finds it. The name would not be safe:
+        on a name conflict it belongs to somebody else's container.
+        """
+        try:
+            for container in client.containers.list(
+                all=True, filters={"label": f"{START_ID_LABEL}={start_id}"}
+            ):
+                container.remove(force=True)
+        except Exception:
+            # Keep the start error as the one the caller sees.
+            logger.warning("Could not remove a sandbox that failed to start", exc_info=True)
 
     def exec(
         self,
