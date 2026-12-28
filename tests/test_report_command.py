@@ -226,3 +226,32 @@ def test_old_database_accepts_a_new_scan() -> None:
 
     assert data["state"] == "completed"
     assert data["services"] == _scan_result().services
+
+
+@pytest.mark.parametrize("matched", [True, False])
+def test_stored_evidence_keeps_the_last_outcome_without_the_request(old_database, matched):
+    scan = _scan_result()
+    scan.vulnerabilities[0].update(
+        confidence="version_match" if matched else "unconfirmed",
+        version_matched=matched,
+        evidence_level="observed",
+        last_check={"passed": False, "reason": "private-value"},
+        check={"request": {"headers": {"Cookie": "private-value"}}},
+    )
+    Database().save_scan_result(scan)
+    report = json.loads(_run_report(TARGET, "-f", "json"))
+    (finding,) = report["vulnerabilities"]
+    assert finding["version_matched"] is matched
+    assert finding["confidence"] == scan.vulnerabilities[0]["confidence"]
+    assert finding["last_check"]["passed"] is False
+    assert "observed (last check failed)" in _run_report(TARGET)
+    assert b"private-value" not in Path("clearwing.db").read_bytes()
+
+
+def test_legacy_finding_needs_no_evidence_row(old_database):
+    with sqlite3.connect("clearwing.db") as conn:
+        conn.execute("INSERT INTO vulnerabilities (port_id, cve_id) VALUES (1, ?)", (CVE,))
+    (finding,) = json.loads(_run_report(TARGET, "-f", "json"))["vulnerabilities"]
+    assert finding["cve"] == CVE
+    assert "evidence_level" not in finding
+    assert "last_check" not in finding

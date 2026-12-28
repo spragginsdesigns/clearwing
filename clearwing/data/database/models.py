@@ -81,6 +81,17 @@ class Database:
             """
             )
 
+            # Only keep outcomes. Request data and failure details may contain credentials.
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS finding_evidence (
+                    vuln_id INTEGER PRIMARY KEY REFERENCES vulnerabilities(id) ON DELETE CASCADE,
+                    evidence_level TEXT,
+                    confidence TEXT,
+                    version_matched BOOLEAN,
+                    last_passed BOOLEAN
+                )
+            """)
+
             # Exploits table
             cursor.execute(
                 """
@@ -189,6 +200,22 @@ class Database:
 
                     vuln_id = cursor.lastrowid
 
+                    last = vuln.get("last_check")
+                    passed = last.get("passed") if isinstance(last, dict) else None
+                    matched = vuln.get("version_matched")
+                    cursor.execute(
+                        """INSERT INTO finding_evidence
+                           (vuln_id, evidence_level, confidence, version_matched, last_passed)
+                           VALUES (?, ?, ?, ?, ?)""",
+                        (
+                            vuln_id,
+                            vuln.get("evidence_level"),
+                            vuln.get("confidence"),
+                            matched if isinstance(matched, bool) else None,
+                            passed if isinstance(passed, bool) else None,
+                        ),
+                    )
+
                     # Insert exploits for this vulnerability
                     vuln_exploits = [
                         e for e in scan_result.exploits if e.get("cve") == vuln.get("cve")
@@ -277,15 +304,30 @@ class Database:
             cursor.execute(
                 """
                 SELECT DISTINCT v.cve_id AS cve, v.description, v.cvss_score AS cvss,
-                                p.port, p.service
+                                p.port, p.service, f.evidence_level, f.confidence,
+                                f.version_matched, f.last_passed
                 FROM vulnerabilities v
+                LEFT JOIN finding_evidence f ON f.vuln_id = v.id
                 JOIN ports p ON v.port_id = p.id
                 WHERE p.target_id = ?
                 ORDER BY p.port, v.cve_id
             """,
                 (target_id,),
             )
-            vulnerabilities = [dict(row) for row in cursor.fetchall()]
+            vulnerabilities = []
+            for row in cursor.fetchall():
+                finding = dict(row)
+                # Preserve the old shape for rows with no recorded evidence.
+                for key in ("evidence_level", "confidence"):
+                    if finding[key] is None:
+                        del finding[key]
+                matched = finding.pop("version_matched")
+                if matched is not None:
+                    finding["version_matched"] = bool(matched)
+                passed = finding.pop("last_passed")
+                if passed is not None:
+                    finding["last_check"] = {"passed": bool(passed)}
+                vulnerabilities.append(finding)
 
             cursor.execute(
                 """
