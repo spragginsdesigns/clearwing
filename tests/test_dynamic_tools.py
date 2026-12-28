@@ -206,6 +206,17 @@ class TestDynamicToolCreator:
 
         assert list(spec.schema["properties"]) == ["_token", "model_config", "schema"]
 
+    def test_missing_argument_is_named_and_starts_no_container(self, approve):
+        spec = self._create([{"name": "a", "type": "int"}, {"name": "b", "type": "int"}])
+        tool = _CUSTOM_TOOL_REGISTRY["test_greeting"]
+
+        with patch.object(dtc_mod, "_run_sandboxed") as run:
+            for invoke in (spec.invoke, tool.invoke):
+                with pytest.raises(TypeError, match=r"missing required arguments: b$"):
+                    invoke({"a": 1})
+
+        run.assert_not_called()
+
 
 class TestSecurityHardening:
     """Regression tests for the c14 sandbox hardening."""

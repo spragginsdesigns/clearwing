@@ -157,7 +157,12 @@ def _make_stub(
     param_names = [p["name"] for p in parameters]
 
     async def _stub(**kwargs: Any) -> str:
-        forwarded = {k: kwargs.get(k) for k in param_names}
+        # `**kwargs` accepts any call, so Python does not report a missing
+        # argument here the way it does for tools with a normal signature.
+        missing = [k for k in param_names if k not in kwargs]
+        if missing:
+            raise TypeError(f"{tool_name}() missing required arguments: {', '.join(missing)}")
+        forwarded = {k: kwargs[k] for k in param_names}
         return _run_sandboxed(file_path, forwarded)
 
     # `@tool` reads parameters from the function signature, and `**kwargs` has
