@@ -904,9 +904,10 @@ clearwing sourcehunt "$FFMPEG_DIR" \
   --output-dir "$CASE_DIR/results-nday"
 ```
 
-The N-day pipeline builds the vulnerable version, develops a working
-exploit using the agentic exploiter with sanitizer instrumentation, and
-validates against the patched version.
+The N-day pipeline is meant to build the vulnerable version, develop an
+exploit with the agentic exploiter, and validate it against the patched
+version. The command currently stops before the build and reports each CVE
+as "Build failed"; see [`sourcehunt --nday`](cli.md#sourcehunt---nday--n-day-exploit-pipeline).
 
 Budget bands for `--nday-budget` and `--exploit-budget`:
 - `standard` — $25 / 1 hour per CVE
