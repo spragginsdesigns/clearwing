@@ -1528,6 +1528,9 @@ class SourceHuntRunner:
             return UnitHuntResult("error", 0.0)
 
         if not findings:
+            # No findings means "clean" only if every hunter could finish.
+            if pool.hunt_failed:
+                return UnitHuntResult("error", 0.0)
             return UnitHuntResult("benign", 0.6)
 
         self._recursive_all_findings.extend(findings)
@@ -1920,9 +1923,19 @@ class SourceHuntRunner:
                 run_result.errors,
                 run_result.stopped_reason,
             )
+            if run_result.quarantined:
+                pipeline_status.record_degraded(
+                    "hunter_pool",
+                    f"{run_result.quarantined} file(s) not hunted: their hunt failed too often",
+                )
+                logger.warning(
+                    "Recursive run: %d file(s) will stay skipped until they change or %s is deleted",
+                    run_result.quarantined,
+                    ledger_path,
+                )
             self._emit_stage(
                 "hunt",
-                "completed",
+                "degraded" if run_result.quarantined else "completed",
                 findings_so_far=len(self._recursive_all_findings),
                 detail=(
                     f"hunted={run_result.hunted} excluded={run_result.excluded} "
