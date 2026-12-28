@@ -162,8 +162,13 @@ def test_sarif_keeps_the_evidence_of_every_finding_with_the_same_cwe(tmp_path: P
     )
 
     [run] = json.loads(Path(paths["sarif"]).read_text(encoding="utf-8"))["runs"]
-    assert [rule["id"] for rule in run["tool"]["driver"]["rules"]] == ["CWE-787"]
+    [rule] = run["tool"]["driver"]["rules"]
+    assert rule["id"] == "CWE-787"
+    assert rule["shortDescription"]["text"] == "CWE-787: Out-of-bounds Write"
+    assert "in first" not in json.dumps(rule)
     first, second = run["results"]
+    assert first["message"]["text"] == "overflow in first"
+    assert second["message"]["text"] == "overflow in second"
     assert "crash in first" in first["properties"]["details"]
     assert "crash in second" in second["properties"]["details"]
     assert "crash in first" not in second["properties"]["details"]

@@ -168,6 +168,29 @@ class TestSARIFGenerator:
         assert results[0]["ruleId"] == "VULN-0001"
         assert results[1]["ruleId"] == "VULN-0002"
 
+    @pytest.mark.parametrize(
+        ("cwe", "title", "number"),
+        [
+            ("CWE-89", "CWE-89: SQL Injection", "89"),
+            ("cwe-89: SQLi in login", "CWE-89: SQL Injection", "89"),
+            ("SQL injection (CWE-089)", "CWE-89: SQL Injection", "89"),
+            ("CWE-9999", "CWE-9999", "9999"),  # not in our name table
+        ],
+    )
+    def test_cwe_rule_describes_the_weakness_class(self, cwe, title, number):
+        findings = [{"description": "Login query", "cve": cwe, "details": "line 12"}]
+        run = self.generator.generate(findings, "repo")["runs"][0]
+        [rule] = run["tool"]["driver"]["rules"]
+
+        # The result finds its rule by this ID, so it stays as reported.
+        assert rule["id"] == run["results"][0]["ruleId"] == cwe
+        assert rule["shortDescription"]["text"] == title
+        assert title in rule["fullDescription"]["text"]
+        assert rule["helpUri"] == f"https://cwe.mitre.org/data/definitions/{number}.html"
+        assert rule["helpUri"] in rule["help"]["text"]
+        assert "Login query" not in str(rule)
+        assert "line 12" not in str(rule)
+
     def test_multiple_findings_same_cve(self):
         findings = [
             {
