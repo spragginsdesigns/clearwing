@@ -166,3 +166,19 @@ def extract_json_array(text: str) -> list[Any]:
 
     value = _extract(text, list)
     return value  # type: ignore[return-value]
+
+
+def json_bool(value: Any, *, default: bool) -> bool:
+    """Read a true/false field from model JSON, where it may arrive as text.
+
+    ``bool("false")`` is True in Python, so text is read by its meaning.
+    Anything other than a boolean or the word true/false gives *default*.
+    """
+
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        word = value.strip().lower()
+        if word in ("true", "false"):
+            return word == "true"
+    return default

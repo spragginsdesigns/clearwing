@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from clearwing.llm import extract_json_array, extract_json_object
+from clearwing.llm import extract_json_array, extract_json_object, json_bool
 
 
 def test_extract_object_ignores_braces_inside_strings() -> None:
@@ -34,3 +34,13 @@ def test_object_and_array_helpers_enforce_top_level_type() -> None:
         extract_json_object("[1, 2, 3]")
     with pytest.raises(ValueError, match="array"):
         extract_json_array('{"items": [1, 2, 3]}')
+
+
+@pytest.mark.parametrize("default", [True, False])
+def test_json_bool_reads_booleans_and_their_names_and_defaults_the_rest(default: bool) -> None:
+    for value in (True, "true", " TRUE\n"):
+        assert json_bool(value, default=default) is True
+    for value in (False, "false", " False "):
+        assert json_bool(value, default=default) is False
+    for value in (None, "", "yes", "not true", 0, 1, [], {"value": True}):
+        assert json_bool(value, default=default) is default
