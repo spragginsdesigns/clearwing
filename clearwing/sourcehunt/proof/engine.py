@@ -198,6 +198,7 @@ class ProofFlowRunner:
         self.command_runner = command_runner
         self.model_client_factory = model_client_factory
         self._sandbox: HunterSandbox | None = None
+        self._preprocessor: Preprocessor | None = None
         # One witness per candidate: it answers both obligations it can resolve.
         self._witness_results: dict[tuple[str, str], WitnessResult] = {}
 
@@ -873,6 +874,8 @@ class ProofFlowRunner:
         finally:
             if self._sandbox is not None:
                 self._sandbox.cleanup()
+            if self._preprocessor is not None:
+                self._preprocessor.cleanup()
 
     async def _investigate_candidates(
         self,
@@ -1168,7 +1171,9 @@ class ProofFlowRunner:
         )
 
     def _resolve_repository(self) -> str:
-        preprocessor = Preprocessor(
+        # Kept until arun() ends: a clone is deleted as soon as its owner is
+        # garbage collected.
+        self._preprocessor = Preprocessor(
             repo_url=self.repo_url,
             branch=self.branch,
             local_path=self.local_path,
@@ -1176,7 +1181,7 @@ class ProofFlowRunner:
             run_semgrep=False,
             tag_files=False,
         )
-        return str(preprocessor._clone_or_use_local())
+        return self._preprocessor.resolve_repository()
 
     def _compile_commands_path(self, repo_path: Path) -> Path:
         if self.config.compile_commands:
