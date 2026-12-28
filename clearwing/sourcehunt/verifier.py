@@ -29,6 +29,7 @@ from clearwing.llm import (
     BudgetExceeded,
     NativeToolSpec,
     extract_json_object,
+    json_bool,
 )
 from clearwing.reporting.safety import redact_text, redact_tree
 
@@ -382,7 +383,7 @@ class Verifier:
             reason = "JSON parse failed" if "{" in content else "no JSON in response"
             return self._error_result(finding, content, reason)
 
-        is_real = bool(parsed.get("is_real", False))
+        is_real = json_bool(parsed.get("is_real"), default=False)
         severity = parsed.get("severity")
         if severity not in ("critical", "high", "medium", "low", "info", None):
             severity = None

@@ -16,8 +16,10 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from genai_pyo3 import ChatResponse
 
+from clearwing.sourcehunt.state import Finding
 from clearwing.sourcehunt.verifier import (
     VERIFIER_SYSTEM_PROMPT_V01,
     VERIFIER_SYSTEM_PROMPT_V02,
@@ -369,6 +371,20 @@ class TestResponseParsing:
         assert result.severity_verified is None  # not_real → None
         assert "validates length" in result.counter_argument
         assert "validation in callers/main.c:42" in result.tie_breaker
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [("false", False), ("probably", False), (None, False), ("true", True), (" True ", True)],
+    )
+    def test_is_real_sent_as_text_is_read_by_its_meaning(self, value, expected):
+        """bool("false") is True, which marked a rejected finding as verified."""
+        reply = {"is_real": value, "severity": "high", "evidence_level": "suspicion"}
+        result = _run(Verifier(_mock_llm_returning_json(reply)).averify(_make_finding()))
+        assert result.outcome == ("confirmed" if expected else "refuted")
+
+        finding = apply_verifier_result(Finding(**_make_finding()), result)
+        assert finding.verified is expected
+        assert finding.severity_verified == ("high" if expected else None)
 
     def test_invalid_severity_clamped(self):
         llm = _mock_llm_returning_json(
