@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from clearwing.sandbox.backend import SandboxBackend, SandboxEnvironment
 from clearwing.sandbox.builders import BuildSystemDetector
 from clearwing.sandbox.hunter_sandbox import HunterSandbox
 
@@ -299,3 +301,49 @@ class TestHunterSandboxSpawn:
         sb.build_image()
         sb.cleanup(remove_image=True)
         mock_docker.images.remove.assert_called_once()
+
+
+class TestSpawnLeaks:
+    @pytest.fixture
+    def scratch_root(self, tmp_path: Path, monkeypatch) -> Path:
+        """Where spawn() creates its scratch directories during the test."""
+        root = tmp_path / "scratch-root"
+        root.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(root))
+        return root
+
+    @pytest.fixture
+    def backend(self) -> MagicMock:
+        backend = MagicMock(spec=SandboxBackend)
+        backend.name = "test"
+        backend.ensure_environment.return_value = SandboxEnvironment("env", cached=True)
+        backend.available_cpus.return_value = (4.0, "test")
+        return backend
+
+    @pytest.mark.parametrize("step", ["start", "copy_tree_into"])
+    @pytest.mark.parametrize("error", [RuntimeError("failed"), KeyboardInterrupt()])
+    def test_failed_spawn_releases_its_sandbox(
+        self, temp_repo: Path, scratch_root: Path, backend, step, error
+    ):
+        instance = backend.create.return_value
+        getattr(instance, step).side_effect = error
+        manager = HunterSandbox(repo_path=str(temp_repo), backend=backend)
+
+        with pytest.raises(type(error)):
+            manager.spawn(writable_workspace=True)
+
+        instance.stop.assert_called_once_with()
+        assert list(scratch_root.iterdir()) == []
+
+    def test_spawn_that_cannot_create_a_sandbox_leaves_no_scratch_dir(
+        self, temp_repo: Path, scratch_root: Path, backend
+    ):
+        backend.create.side_effect = RuntimeError("no such environment")
+        manager = HunterSandbox(repo_path=str(temp_repo), backend=backend)
+
+        with pytest.raises(RuntimeError, match="no such environment"):
+            manager.spawn()
+        with pytest.raises(ValueError, match="cpus"):
+            manager.spawn(cpus=-1)
+
+        assert list(scratch_root.iterdir()) == []
