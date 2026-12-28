@@ -383,7 +383,13 @@ class Verifier:
             reason = "JSON parse failed" if "{" in content else "no JSON in response"
             return self._error_result(finding, content, reason)
 
+        # Only an unreadable (or missing) answer changes with the default. That is
+        # not the verifier saying "not real", so it must not count as a refutation.
         is_real = json_bool(parsed.get("is_real"), default=False)
+        if is_real != json_bool(parsed.get("is_real"), default=True):
+            logger.warning("Verifier gave no clear is_real answer; got: %s", content[:300])
+            return self._error_result(finding, content, "no clear true/false is_real in response")
+
         severity = parsed.get("severity")
         if severity not in ("critical", "high", "medium", "low", "info", None):
             severity = None

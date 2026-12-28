@@ -374,7 +374,7 @@ class TestResponseParsing:
 
     @pytest.mark.parametrize(
         ("value", "expected"),
-        [("false", False), ("probably", False), (None, False), ("true", True), (" True ", True)],
+        [(False, False), ("false", False), ("true", True), (" True ", True)],
     )
     def test_is_real_sent_as_text_is_read_by_its_meaning(self, value, expected):
         """bool("false") is True, which marked a rejected finding as verified."""
@@ -385,6 +385,21 @@ class TestResponseParsing:
         finding = apply_verifier_result(Finding(**_make_finding()), result)
         assert finding.verified is expected
         assert finding.severity_verified == ("high" if expected else None)
+
+    @pytest.mark.parametrize(
+        "verdict", [{}, {"is_real": None}, {"is_real": "probably"}, {"is_real": 1}]
+    )
+    def test_unreadable_is_real_is_an_error_not_a_refutation(self, verdict):
+        """No clear answer is not the verifier saying the bug is not real."""
+        reply = {**verdict, "severity": "high", "evidence_level": "root_cause_explained"}
+        result = _run(Verifier(_mock_llm_returning_json(reply)).averify(_make_finding()))
+        assert result.outcome == "operational_error"
+        assert "is_real" in result.tie_breaker
+
+        finding = apply_verifier_result(Finding(**_make_finding()), result)
+        assert finding.verified is False
+        assert finding.severity_verified is None
+        assert finding.evidence_level == _make_finding()["evidence_level"]
 
     def test_invalid_severity_clamped(self):
         llm = _mock_llm_returning_json(
