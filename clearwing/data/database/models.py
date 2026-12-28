@@ -471,11 +471,31 @@ class Database:
             return [dict(row) for row in cursor.fetchall()]
 
     def delete_target(self, ip_address: str) -> None:
-        """Delete a target and all associated data."""
+        """Delete every stored scan of a target and all associated data."""
+        # Children first: each statement finds its rows through the parents, and SQLite
+        # does not enforce or cascade foreign keys unless a connection asks for it.
+        statements = (
+            """DELETE FROM exploits WHERE vuln_id IN (
+                SELECT v.id FROM vulnerabilities v
+                JOIN ports p ON v.port_id = p.id
+                JOIN targets t ON p.target_id = t.id WHERE t.ip_address = ?)""",
+            """DELETE FROM finding_evidence WHERE vuln_id IN (
+                SELECT v.id FROM vulnerabilities v
+                JOIN ports p ON v.port_id = p.id
+                JOIN targets t ON p.target_id = t.id WHERE t.ip_address = ?)""",
+            """DELETE FROM vulnerabilities WHERE port_id IN (
+                SELECT p.id FROM ports p
+                JOIN targets t ON p.target_id = t.id WHERE t.ip_address = ?)""",
+            "DELETE FROM ports WHERE target_id IN (SELECT id FROM targets WHERE ip_address = ?)",
+            "DELETE FROM services WHERE target_id IN (SELECT id FROM targets WHERE ip_address = ?)",
+            "DELETE FROM scan_errors WHERE scan_id IN (SELECT id FROM targets WHERE ip_address = ?)",
+            "DELETE FROM scan_stages WHERE scan_id IN (SELECT id FROM targets WHERE ip_address = ?)",
+            "DELETE FROM targets WHERE ip_address = ?",
+        )
+        # The connection block is one transaction, so an error undoes every delete.
         with sqlite3.connect(self.db_path) as conn:
-            cursor = conn.cursor()
-            cursor.execute("DELETE FROM targets WHERE ip_address = ?", (ip_address,))
-            conn.commit()
+            for statement in statements:
+                conn.execute(statement, (ip_address,))
 
     def search_vulnerabilities(self, cve_pattern: str = "%") -> list[dict[str, Any]]:
         """Search vulnerabilities by CVE pattern."""
