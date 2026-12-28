@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import signal
 import subprocess
 from pathlib import Path
@@ -148,6 +149,50 @@ class TestRecursiveFlow:
 
         _recursive_runner(repository, tmp_path, monkeypatch, finish).run()
         assert sorted(resumed) == ["a.c", "b.c", "c.c"]
+
+
+class TestRecursiveRunStatus:
+    """The status that a recursive run leaves in its session folder."""
+
+    @staticmethod
+    def _statuses(runner) -> tuple[str, str]:
+        session = Path(runner.output_dir) / runner.session_id
+        manifest = json.loads((session / "manifest.json").read_text())
+        summary = json.loads((session / "instrumentation" / "summary.json").read_text())
+        return manifest["status"], summary["stages"]["run"]["status"]
+
+    def test_a_finished_run_is_completed(self, repository, tmp_path, monkeypatch, manager):
+        async def hunt(_path):
+            return []
+
+        runner = _recursive_runner(repository, tmp_path, monkeypatch, hunt)
+        runner.run()
+
+        assert self._statuses(runner) == ("completed", "completed")
+
+    def test_a_crashed_run_is_failed(self, repository, tmp_path, monkeypatch, manager):
+        def fail(*_args, **_options):
+            raise RuntimeError("no client")
+
+        runner = _recursive_runner(repository, tmp_path, monkeypatch, None)
+        monkeypatch.setattr(runner, "_get_native_client", fail)
+        monkeypatch.setattr(runner, "_rank", _keep_order)
+
+        with pytest.raises(RuntimeError, match="no client"):
+            runner.run()
+
+        assert self._statuses(runner) == ("failed", "failed")
+
+    def test_an_interrupted_run_is_failed(self, repository, tmp_path, monkeypatch, manager):
+        async def hunt(_path):
+            signal.raise_signal(signal.SIGINT)
+            await asyncio.sleep(60)
+
+        runner = _recursive_runner(repository, tmp_path, monkeypatch, hunt)
+        with pytest.raises(KeyboardInterrupt):
+            runner.run()
+
+        assert self._statuses(runner) == ("failed", "failed")
 
 
 async def _keep_order(files, *_args):

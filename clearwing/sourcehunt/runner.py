@@ -1950,7 +1950,10 @@ class SourceHuntRunner:
             )
         finally:
             self.release_sandbox()
-            self._finalize_instrumentation("completed")
+            # Only the first status counts, and a finished run has recorded its
+            # own in _finalize_result(). So this marks a run that did not finish.
+            self._finalize_spend_ledger("failed")
+            self._finalize_instrumentation("failed")
 
     def _read_proof_manifest(self, session_id: str) -> dict[str, Any]:
         """Capture the proof manifest before final spend-ledger checkpointing."""
