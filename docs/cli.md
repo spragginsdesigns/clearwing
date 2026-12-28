@@ -862,3 +862,25 @@ for a match. Redirect the JSON output to a file for `audit score`. Use
 non-sensitive IDs. Output includes IDs and decisions, never raw values.
 When scoring numbered reports, supply a distinct run number for each.
 This command reads files only. The result depends on the supplied evidence.
+
+### Verify remediation over time
+
+```bash
+cd evaluations/audit
+clearwing audit verify policy.json before.json after.json recheck.json
+```
+
+Supply two or more snapshots in increasing run order. The command applies
+one policy to all of them. The example shows that the cross-tenant decision
+stayed fixed while the logging mismatch returned. The JSON includes each
+case's full decision history and the status of the last transition.
+
+A failure followed by a pass is `fixed`. A second pass after that is
+`still_fixed`. A pass followed by failure is `returned` if that case
+failed earlier, otherwise `new_failure`. Consecutive failures are
+`still_failing`. Cases that always passed are `unchanged_pass`.
+
+Any missing case in the supplied series yields `unknown` and exit 3.
+Otherwise the latest decisions determine the exit code, 1 for a remaining
+failure or 0 for all passing. Invalid inputs exit 2. Run numbers order
+the supplied records. They do not prove when the evidence was collected.
