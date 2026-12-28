@@ -1,0 +1,11 @@
+{
+  "scope": "demo",
+  "kind": "snapshot",
+  "run": 1,
+  "cases": {
+    "access.viewer.own.read": "allow",
+    "access.viewer.other.read": "allow",
+    "setting.audit_logging": false,
+    "setting.retention_days": 30
+  }
+}

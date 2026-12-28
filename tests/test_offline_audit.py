@@ -20,8 +20,8 @@ def run(*args, code=0):
     return json.loads(output.getvalue())
 
 
-def save(path, cases, scope="demo"):
-    path.write_text(json.dumps({"scope": scope, "cases": cases}), encoding="utf-8")
+def save(path, cases, scope="demo", **metadata):
+    path.write_text(json.dumps({"scope": scope, "cases": cases, **metadata}), encoding="utf-8")
     return path
 
 
@@ -58,3 +58,52 @@ def test_bad_inputs_are_rejected(tmp_path, bad):
     path = tmp_path / "bad"
     path.write_text(bad)
     assert "error" in run("score", labels, path, code=2)
+
+
+def test_policy_decisions_feed_the_scorer(tmp_path):
+    root = Path(__file__).parents[1] / "evaluations" / "audit"
+    policy = root / "policy.json"
+    assert "error" in run("check", policy, policy, code=2)
+    report = run("check", policy, root / "before.json", code=1)
+    assert report["cases"] == {
+        "access.viewer.own.read": "pass",
+        "access.viewer.other.read": "fail",
+        "setting.audit_logging": "fail",
+        "setting.retention_days": "pass",
+    }
+    assert report["counts"] == {"pass": 2, "fail": 2, "unknown": 0}
+    saved = tmp_path / "report"
+    saved.write_text(json.dumps(report))
+    labels = save(
+        tmp_path / "labels",
+        {
+            "access.viewer.own.read": "pass",
+            "access.viewer.other.read": "fail",
+            "setting.audit_logging": "fail",
+            "setting.retention_days": "pass",
+        },
+    )
+    assert run("score", labels, saved)["runs"][0]["counts"]["tp"] == 2
+    assert "error" in run("score", labels, saved, saved, code=2)
+    assert run("check", policy, root / "after.json")["counts"]["pass"] == 4
+
+
+def test_absent_unknown_and_mistyped_settings(tmp_path):
+    policy = save(tmp_path / "policy", {"setting.limit": 1, "access.a": "deny"}, kind="policy")
+    observed = save(tmp_path / "snapshot", {"setting.limit": True}, kind="snapshot", run=1)
+    result = run("check", policy, observed, code=3)
+    assert result["cases"] == {"setting.limit": "fail", "access.a": "unknown"}
+    for wrong in ({"access.a": "maybe"}, {"setting.unplanned": False}):
+        save(observed, wrong, kind="snapshot", run=2)
+        assert "error" in run("check", policy, observed, code=2)
+    save(observed, {}, scope="other", kind="snapshot", run=3)
+    assert "error" in run("check", policy, observed, code=2)
+
+
+def test_values_do_not_appear_in_output(tmp_path):
+    policy = save(tmp_path / "policy", {"setting.mode": "private"}, kind="policy")
+    snapshot = save(
+        tmp_path / "snapshot", {"setting.mode": "sensitive-value"}, kind="snapshot", run=1
+    )
+    result = run("check", policy, snapshot, code=1)
+    assert "sensitive-value" not in json.dumps(result)

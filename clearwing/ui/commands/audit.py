@@ -10,6 +10,9 @@ def add_parser(subparsers):
     score = actions.add_parser("score", help="Compare decisions against labeled cases")
     score.add_argument("labels", type=Path)
     score.add_argument("reports", type=Path, nargs="+")
+    check = actions.add_parser("check", help="Check a local snapshot against an explicit policy")
+    check.add_argument("policy", type=Path)
+    check.add_argument("snapshot", type=Path)
     return parser
 
 
@@ -35,10 +38,13 @@ def _read(path):
 
 
 def handle(cli, args):
-    from clearwing.eval.offline_audit import score
+    from clearwing.eval.offline_audit import check, score
 
     try:
-        result, code = score(_read(args.labels), [_read(path) for path in args.reports])
+        if args.action == "check":
+            result, code = check(_read(args.policy), _read(args.snapshot))
+        else:
+            result, code = score(_read(args.labels), [_read(path) for path in args.reports])
     except (ValueError, OSError):
         result, code = {"error": "Invalid audit file, case IDs or scope"}, 2
     cli.console.out(json.dumps(result, sort_keys=True), highlight=False)

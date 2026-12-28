@@ -10,6 +10,11 @@ def score(labels: dict, reports: list[dict]) -> tuple[dict, int]:
     if not reports:
         raise ValueError("Supply at least one report")
 
+    numbers = [report.get("run") for report in reports]
+    if any(number is not None for number in numbers):
+        if any(type(n) is not int or n < 1 for n in numbers) or len(set(numbers)) != len(numbers):
+            raise ValueError("Expected distinct run numbers")
+
     runs: list[dict[str, Any]] = []
     for report in reports:
         observed = report["cases"]
@@ -58,3 +63,49 @@ def score(labels: dict, reports: list[dict]) -> tuple[dict, int]:
 
 def _ratio(numerator: int, denominator: int) -> float | None:
     return numerator / denominator if denominator else None
+
+
+def _validate_value(key: str, value: Any) -> None:
+    kind, _, name = key.partition(".")
+    if not name.strip():
+        raise ValueError("Missing case name")
+    if kind == "access" and value in ("allow", "deny"):
+        return
+    if kind == "setting" and isinstance(value, (str, int, bool)):
+        return
+    raise ValueError("Invalid policy case")
+
+
+def check(policy: dict, snapshot: dict) -> tuple[dict, int]:
+    """Compare exported decisions and settings, without disclosing their values."""
+    if policy.get("kind") != "policy" or snapshot.get("kind") != "snapshot":
+        raise ValueError("Expected a policy and an independent snapshot")
+    if type(snapshot.get("run")) is not int or snapshot["run"] < 1:
+        raise ValueError("Missing positive run number")
+    expected = policy["cases"]
+    actual = snapshot["cases"]
+    if not expected or snapshot["scope"] != policy["scope"] or actual.keys() - expected.keys():
+        raise ValueError("Invalid or mismatched policy")
+
+    outcomes = {}
+    for key, required in expected.items():
+        _validate_value(key, required)
+        if key not in actual:
+            outcomes[key] = "unknown"
+            continue
+        observed = actual[key]
+        _validate_value(key, observed)
+        # JSON true must not satisfy an integer requirement of 1.
+        matches = type(observed) is type(required) and observed == required
+        outcomes[key] = "pass" if matches else "fail"
+
+    counts = {
+        status: list(outcomes.values()).count(status) for status in ("pass", "fail", "unknown")
+    }
+    code = 3 if counts["unknown"] else int(counts["fail"] > 0)
+    return {
+        "scope": policy["scope"],
+        "run": snapshot["run"],
+        "cases": outcomes,
+        "counts": counts,
+    }, code
