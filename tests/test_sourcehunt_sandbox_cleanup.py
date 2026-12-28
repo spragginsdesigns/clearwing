@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from clearwing.sourcehunt.proof.engine import ProofFlowRunner, ProofRunConfig
+from clearwing.sourcehunt.recursive_orchestrator import RecursiveConfig
 from clearwing.sourcehunt.runner import SourceHuntRunner
 
 
@@ -149,6 +150,58 @@ class TestRecursiveFlow:
 
         _recursive_runner(repository, tmp_path, monkeypatch, finish).run()
         assert sorted(resumed) == ["a.c", "b.c", "c.c"]
+
+
+class TestRecursiveHuntCancellation:
+    def test_the_watchdog_cancels_a_hunt_before_it_retries_the_file(
+        self, repository, tmp_path, monkeypatch, manager
+    ):
+        events = []
+
+        async def hunt(path):
+            events.append(f"start {path}")
+            if len(events) == 1:
+                try:
+                    await asyncio.sleep(60)
+                except asyncio.CancelledError:
+                    events.append(f"cancelled {path}")
+                    raise
+            return []
+
+        monkeypatch.setattr(
+            "clearwing.sourcehunt.recursive_orchestrator.RecursiveConfig",
+            lambda: RecursiveConfig(unit_hard_timeout=0.5),
+        )
+        result = _recursive_runner(repository, tmp_path, monkeypatch, hunt).run()
+
+        first = events[0].removeprefix("start ")
+        assert events[1] == f"cancelled {first}"
+        assert events.count(f"start {first}") == 2
+        assert result.files_hunted == 3
+
+    @pytest.mark.asyncio
+    async def test_cancelling_the_run_cancels_its_hunt(
+        self, repository, tmp_path, monkeypatch, manager
+    ):
+        """A campaign cancels one run while its own event loop keeps going."""
+        started, cancelled = asyncio.Event(), asyncio.Event()
+
+        async def hunt(_path):
+            started.set()
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        runner = _recursive_runner(repository, tmp_path, monkeypatch, hunt)
+        run = asyncio.create_task(runner.arun())
+        await asyncio.wait_for(started.wait(), timeout=30)
+        run.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+
+        await asyncio.wait_for(cancelled.wait(), timeout=5)
 
 
 class TestRecursiveRunStatus:
