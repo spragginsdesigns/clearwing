@@ -72,7 +72,7 @@ class ReportGenerator:
 
         path = Path(filepath)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             f.write(report)
 
     def _generate_text(self, scan_result: Any) -> str:
@@ -195,6 +195,7 @@ class ReportGenerator:
 <!DOCTYPE html>
 <html>
 <head>
+    <meta charset="utf-8">
     <title>Clearwing Report - {target}</title>
     <style>
         body {{ font-family: Arial, sans-serif; margin: 20px; }}
