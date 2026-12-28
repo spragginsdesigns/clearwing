@@ -19,6 +19,7 @@ import time
 from typing import TYPE_CHECKING
 
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.prompt import Confirm, Prompt
 
@@ -278,7 +279,7 @@ def _prompt_api_key(
                     console.print("[dim]Using stored credentials.[/dim]")
                     return ""
             except Exception as exc:
-                console.print(f"[yellow]Stored credentials expired: {exc}[/yellow]")
+                console.print(f"[yellow]Stored credentials expired: {escape(str(exc))}[/yellow]")
 
         console.print("")
         creds = login_openai_oauth(
@@ -308,7 +309,7 @@ def _prompt_api_key(
                     console.print("[dim]Using stored credentials.[/dim]")
                     return ""
             except Exception as exc:
-                console.print(f"[yellow]Stored credentials expired: {exc}[/yellow]")
+                console.print(f"[yellow]Stored credentials expired: {escape(str(exc))}[/yellow]")
 
         console.print("")
         creds = login_anthropic_oauth(
@@ -582,7 +583,7 @@ def _run_test_invoke(
             )
             elapsed_ms = int((time.monotonic() - start) * 1000)
         except Exception as exc:
-            console.print(f"\n[red]Test failed: {exc}[/red]")
+            console.print(f"\n[red]Test failed: {escape(str(exc))}[/red]")
             console.print(
                 "[yellow]The config was still written. "
                 "Run `clearwing doctor` for a fuller diagnosis.[/yellow]"
@@ -635,7 +636,7 @@ def _run_test_invoke(
         resp = asyncio.run(client.aask_text(system="", user="Reply with exactly the word PONG."))
         elapsed_ms = int((time.monotonic() - start) * 1000)
     except Exception as exc:
-        console.print(f"\n[red]Test failed: {exc}[/red]")
+        console.print(f"\n[red]Test failed: {escape(str(exc))}[/red]")
         console.print(
             "[yellow]The config was still written. "
             "Run `clearwing doctor` for a fuller diagnosis.[/yellow]"
