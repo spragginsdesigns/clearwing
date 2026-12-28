@@ -1,5 +1,6 @@
 """History subcommand."""
 
+from rich.markup import escape
 from rich.table import Table
 
 from ...data.database import Database
@@ -16,7 +17,7 @@ def handle(cli, args):
     db = Database()
 
     if args.target:
-        history = db.get_target_history(args.target)
+        history = db.list_scans(args.target)
     else:
         history = db.get_all_targets()
 
@@ -26,12 +27,18 @@ def handle(cli, args):
 
     table = Table(title="Scan History")
     table.add_column("Target", style="cyan")
+    table.add_column("ID")
+    table.add_column("State")
     table.add_column("OS", style="magenta")
     table.add_column("Last Scan", style="green")
 
     for target in history:
         table.add_row(
-            target["ip_address"], target.get("os", "Unknown"), target.get("last_scan", "Unknown")
+            escape(target["ip_address"]),
+            str(target["id"]),
+            escape(target["scan_state"] or "unknown"),
+            escape(target["os"] or "Unknown"),
+            target["last_scan"] or "Unknown",
         )
 
     cli.console.print(table)

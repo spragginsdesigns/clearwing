@@ -182,7 +182,7 @@ def test_exploit_stored_under_two_ports_is_reported_once() -> None:
     with sqlite3.connect("clearwing.db") as conn:
         latest_rows = conn.execute(
             "SELECT COUNT(*) FROM exploits e JOIN vulnerabilities v ON v.id = e.vuln_id"
-            " JOIN ports p ON p.id = v.port_id JOIN targets t ON t.id = p.target_id"
+            " JOIN ports p ON p.id = v.port_id WHERE p.target_id = (SELECT MAX(id) FROM targets)"
         ).fetchone()[0]
     assert latest_rows == 2
 
@@ -255,3 +255,70 @@ def test_legacy_finding_needs_no_evidence_row(old_database):
     assert finding["cve"] == CVE
     assert "evidence_level" not in finding
     assert "last_check" not in finding
+
+
+def test_failed_rescan_keeps_the_completed_run():
+    db = Database()
+    first = db.get_target(TARGET)["id"]
+    second = db.save_scan_result(ScanResult(target=TARGET, state=ScanState.ERROR))
+    assert [row["id"] for row in db.list_scans(TARGET)] == [second, first]
+    assert len(db.get_all_targets()) == 1
+    assert db.search_vulnerabilities() == []
+    assert json.loads(_run_report(TARGET, "-f", "json"))["state"] == "error"
+    previous = json.loads(_run_report(TARGET, "--scan-id", str(first), "-f", "json"))
+    assert previous["vulnerabilities"] == _scan_result().vulnerabilities
+    assert db.get_target("other.invalid", first) is None
+    assert db.get_target_history(TARGET)[-1]["id"] == first
+
+
+def test_migration_keeps_old_run_and_links(old_database):
+    db = Database()
+    db.save_scan_result(_scan_result())
+    assert len(Database().list_scans(TARGET)) == 2
+    old = json.loads(_run_report(TARGET, "--scan-id", "1", "-f", "json"))
+    assert old["state"] == "unknown"
+    assert old["open_ports"] == _scan_result().open_ports[:1]
+    with sqlite3.connect("clearwing.db") as conn:
+        assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+
+
+def test_history_shows_one_line_per_run():
+    Database().save_scan_result(ScanResult(target=TARGET, state=ScanState.ERROR))
+    cli = CLI()
+    output = io.StringIO()
+    cli.console = Console(file=output, width=120)
+    cli.run(["history", TARGET])
+    text = output.getvalue()
+    assert text.count(TARGET) == 2
+    assert text.index("error") < text.index("completed")
+
+
+def test_empty_legacy_table_does_not_recycle_a_deleted_id(old_database):
+    with sqlite3.connect("clearwing.db") as conn:
+        conn.execute("DELETE FROM targets")
+    db = Database()
+    current = db.save_scan_result(ScanResult(target=TARGET))
+    assert current > 1
+    assert not db.get_target_findings(current)["open_ports"]
+
+
+def test_unknown_schema_rolls_back(old_database):
+    with sqlite3.connect("clearwing.db") as conn:
+        conn.execute("ALTER TABLE targets ADD COLUMN custom TEXT DEFAULT 'keep'")
+    with pytest.raises(ValueError, match="customized"):
+        Database()
+    with sqlite3.connect("clearwing.db") as conn:
+        assert conn.execute("SELECT custom FROM targets").fetchone() == ("keep",)
+        assert "scan_state" not in [row[1] for row in conn.execute("PRAGMA table_info(targets)")]
+
+
+def test_migration_refuses_extra_unique_constraint(tmp_path):
+    path = tmp_path / "custom.db"
+    with sqlite3.connect(path) as conn:
+        conn.executescript(OLD_SCHEMA.replace("hostname TEXT", "hostname TEXT UNIQUE"))
+    with pytest.raises(ValueError, match="customized"):
+        Database(str(path))
+
+
+def test_invalid_id_never_returns_latest():
+    assert "not found" in _run_report(TARGET, "--scan-id", str(2**63))

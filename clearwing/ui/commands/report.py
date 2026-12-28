@@ -11,6 +11,7 @@ from ...reporting.report_generator import ReportGenerator
 def add_parser(subparsers):
     parser = subparsers.add_parser("report", help="Generate report from database")
     parser.add_argument("target", help="Target IP address")
+    parser.add_argument("--scan-id", type=int, help="Run ID from history (default: latest)")
     parser.add_argument("-o", "--output", help="Output file")
     parser.add_argument(
         "-f",
@@ -25,10 +26,13 @@ def add_parser(subparsers):
 def handle(cli, args):
     """Show report from database."""
     db = Database()
-    target = db.get_target(args.target)
+    target = db.get_target(args.target, args.scan_id)
 
     if not target:
-        cli.console.print(f"[red]Target {args.target} not found in database[/red]")
+        if args.scan_id is not None:
+            cli.console.out(f"Scan {args.scan_id} not found for {args.target}")
+        else:
+            cli.console.print(f"[red]Target {args.target} not found in database[/red]")
         return
 
     scan_result = _stored_scan_result(target, db.get_target_findings(target["id"]))

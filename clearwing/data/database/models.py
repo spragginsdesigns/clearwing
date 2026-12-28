@@ -19,12 +19,15 @@ class Database:
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()
 
+            # This connection only initializes the schema. SQLite's table rebuild
+            # temporarily removes the parent while keeping every child reference.
+            cursor.execute("PRAGMA foreign_keys = OFF")
             # Targets table
             cursor.execute(
                 """
                 CREATE TABLE IF NOT EXISTS targets (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    ip_address TEXT UNIQUE NOT NULL,
+                    ip_address TEXT NOT NULL,
                     hostname TEXT,
                     os TEXT,
                     last_scan TIMESTAMP,
@@ -33,6 +36,8 @@ class Database:
             """
             )
             self._add_scan_state_column(cursor)
+            self._allow_multiple_scans(cursor)
+            cursor.execute("CREATE INDEX IF NOT EXISTS scans_by_address ON targets(ip_address, id)")
 
             # Ports table
             cursor.execute(
@@ -127,6 +132,50 @@ class Database:
             if column_is_missing():
                 cursor.execute("ALTER TABLE targets ADD COLUMN scan_state TEXT")
 
+    @staticmethod
+    def _allow_multiple_scans(cursor: sqlite3.Cursor) -> None:
+        """Remove the legacy UNIQUE address constraint without changing any run IDs."""
+
+        def legacy() -> bool:
+            return any(row[3] == "u" for row in cursor.execute("PRAGMA index_list(targets)"))
+
+        if not legacy():
+            return
+        if not cursor.connection.in_transaction:
+            cursor.execute("BEGIN IMMEDIATE")
+        if not legacy():
+            return
+        # SQLite requires a table rebuild to remove an inline UNIQUE constraint.
+        # Refuse unknown extensions instead of silently dropping user data or triggers.
+        unique_columns = cursor.execute("""
+            SELECT info.name FROM pragma_index_list('targets') AS idx
+            JOIN pragma_index_info(idx.name) AS info WHERE idx.origin = 'u'
+        """).fetchall()
+        columns = [row[1] for row in cursor.execute("PRAGMA table_xinfo(targets)")]
+        if (
+            unique_columns != [("ip_address",)]
+            or columns != ["id", "ip_address", "hostname", "os", "last_scan", "scan_state"]
+            or cursor.execute(
+                "SELECT 1 FROM sqlite_master WHERE tbl_name='targets' AND type IN ('trigger','index') AND sql IS NOT NULL"
+            ).fetchone()
+        ):
+            raise ValueError("Cannot migrate a customized targets table automatically")
+        cursor.execute("""
+            CREATE TABLE scan_history_migration (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, ip_address TEXT NOT NULL,
+                hostname TEXT, os TEXT, last_scan TIMESTAMP, scan_state TEXT
+            )
+        """)
+        cursor.execute("INSERT INTO scan_history_migration SELECT * FROM targets")
+        # Never reuse an ID from a previously deleted scan with orphaned child rows.
+        cursor.execute("""
+            UPDATE sqlite_sequence SET seq = max(seq, COALESCE(
+                (SELECT seq FROM sqlite_sequence WHERE name='targets'), 0))
+            WHERE name='scan_history_migration'
+        """)
+        cursor.execute("DROP TABLE targets")
+        cursor.execute("ALTER TABLE scan_history_migration RENAME TO targets")
+
     def save_scan_result(self, scan_result: Any) -> int:
         """
         Save scan results to database.
@@ -140,10 +189,10 @@ class Database:
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()
 
-            # Insert or update target
+            # A scan ID identifies one run, even if a later attempt fails.
             cursor.execute(
                 """
-                INSERT OR REPLACE INTO targets (ip_address, os, last_scan, scan_state)
+                INSERT INTO targets (ip_address, os, last_scan, scan_state)
                 VALUES (?, ?, ?, ?)
             """,
                 (
@@ -238,14 +287,28 @@ class Database:
             conn.commit()
             return target_id
 
-    def get_target(self, ip_address: str) -> dict[str, Any] | None:
-        """Get target information by IP address."""
+    def get_target(self, ip_address: str, scan_id: int | None = None) -> dict[str, Any] | None:
+        """Get one run for this address, defaulting to the most recent."""
+        if scan_id is not None and not 0 < scan_id < 2**63:
+            return None
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
-            cursor.execute("SELECT * FROM targets WHERE ip_address = ?", (ip_address,))
+            cursor.execute(
+                "SELECT * FROM targets WHERE ip_address = ? AND (? IS NULL OR id = ?) ORDER BY id DESC LIMIT 1",
+                (ip_address, scan_id, scan_id),
+            )
             row = cursor.fetchone()
             return dict(row) if row else None
+
+    def list_scans(self, ip_address: str) -> list[dict[str, Any]]:
+        """One row per attempt, regardless of how many findings it produced."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                "SELECT * FROM targets WHERE ip_address = ? ORDER BY id DESC", (ip_address,)
+            )
+            return [dict(row) for row in rows]
 
     def get_target_history(self, ip_address: str) -> list[dict[str, Any]]:
         """Get scan history for a target."""
@@ -261,7 +324,7 @@ class Database:
                 LEFT JOIN vulnerabilities v ON p.id = v.port_id
                 LEFT JOIN exploits e ON v.id = e.vuln_id
                 WHERE t.ip_address = ?
-                ORDER BY t.last_scan DESC
+                ORDER BY t.id DESC
             """,
                 (ip_address,),
             )
@@ -356,7 +419,10 @@ class Database:
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
-            cursor.execute("SELECT * FROM targets ORDER BY last_scan DESC")
+            cursor.execute("""
+                SELECT * FROM targets WHERE id IN (SELECT MAX(id) FROM targets GROUP BY ip_address)
+                ORDER BY id DESC
+            """)
             return [dict(row) for row in cursor.fetchall()]
 
     def delete_target(self, ip_address: str) -> None:
@@ -378,6 +444,7 @@ class Database:
                 JOIN ports p ON v.port_id = p.id
                 JOIN targets t ON p.target_id = t.id
                 WHERE v.cve_id LIKE ?
+                  AND t.id IN (SELECT MAX(id) FROM targets GROUP BY ip_address)
             """,
                 (cve_pattern,),
             )

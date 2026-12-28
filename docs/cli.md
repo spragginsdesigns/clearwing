@@ -701,7 +701,8 @@ invocation in SARIF before treating an empty report as clean.
 
 ```bash
 clearwing history                   # all scanned targets, newest scan first
-clearwing history <target>          # one target
+clearwing history <target>          # one row per run with its ID and state
+clearwing report <target> --scan-id 7  # retrieve an earlier run for this target
 clearwing sessions                  # all interactive sessions
 clearwing report <target>           # text report of the target's latest stored scan
 clearwing report <target> -f html -o report.html  # -f text|json|html|markdown
