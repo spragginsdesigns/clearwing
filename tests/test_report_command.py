@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from rich.console import Console
 
-from clearwing.core.engine import ScanResult
+from clearwing.core.engine import ScanResult, ScanState
 from clearwing.data.database import Database
 from clearwing.ui.cli import CLI
 
@@ -19,6 +19,44 @@ CVE = "CVE-2017-5638"
 # Longer than the 80-column test console, and bracketed like Rich markup, so a
 # report printed through Rich's formatter would come out wrapped or with text missing.
 DESCRIPTION = "Apache Struts remote code execution [critical] " + "via the Content-Type header " * 3
+# The tables as they were created before scan state and services were stored.
+OLD_SCHEMA = """
+    CREATE TABLE targets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ip_address TEXT UNIQUE NOT NULL,
+        hostname TEXT,
+        os TEXT,
+        last_scan TIMESTAMP
+    );
+    CREATE TABLE ports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        target_id INTEGER NOT NULL,
+        port INTEGER NOT NULL,
+        protocol TEXT,
+        state TEXT,
+        service TEXT,
+        version TEXT,
+        FOREIGN KEY (target_id) REFERENCES targets(id)
+    );
+    CREATE TABLE vulnerabilities (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        port_id INTEGER NOT NULL,
+        cve_id TEXT,
+        cvss_score REAL,
+        description TEXT,
+        exploit_available BOOLEAN,
+        FOREIGN KEY (port_id) REFERENCES ports(id)
+    );
+    CREATE TABLE exploits (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        vuln_id INTEGER NOT NULL,
+        name TEXT,
+        success BOOLEAN,
+        output TEXT,
+        timestamp TIMESTAMP,
+        FOREIGN KEY (vuln_id) REFERENCES vulnerabilities(id)
+    );
+"""
 
 
 @pytest.fixture(autouse=True)
@@ -31,10 +69,20 @@ def stored_scan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def _scan_result() -> ScanResult:
     return ScanResult(
         target=TARGET,
+        state=ScanState.COMPLETED,
         os_info="Linux",
         open_ports=[
             {"port": 22, "protocol": "tcp", "state": "open", "service": "SSH"},
             {"port": 80, "protocol": "tcp", "state": "open", "service": "HTTP"},
+        ],
+        services=[
+            {
+                "port": 80,
+                "service": "HTTP",
+                "banner": "HTTP/1.1 200 OK",
+                "version": "Apache/2.4.49",
+                "protocol": "tcp",
+            }
         ],
         vulnerabilities=[
             {"cve": CVE, "description": DESCRIPTION, "cvss": 10.0, "port": 80, "service": "HTTP"}
@@ -43,6 +91,23 @@ def _scan_result() -> ScanResult:
             {"cve": CVE, "exploit_name": "Struts RCE", "success": True, "message": "uid=0(root)"}
         ],
     )
+
+
+@pytest.fixture
+def old_database(tmp_path: Path, stored_scan: None) -> None:
+    """Replace the database with one written before scan state and services were stored."""
+    (tmp_path / "clearwing.db").unlink()
+    with sqlite3.connect("clearwing.db") as conn:
+        conn.executescript(OLD_SCHEMA)
+        conn.execute(
+            "INSERT INTO targets (id, ip_address, os, last_scan)"
+            " VALUES (1, ?, 'Linux', '2026-01-02 03:04:05')",
+            (TARGET,),
+        )
+        conn.execute(
+            "INSERT INTO ports (target_id, port, protocol, state, service)"
+            " VALUES (1, 22, 'tcp', 'open', 'SSH')"
+        )
 
 
 def _run_report(*args: str) -> str:
@@ -63,6 +128,7 @@ def test_json_output_file_holds_the_stored_scan(tmp_path: Path) -> None:
     assert data["os_info"] == "Linux"
     assert data["state"] == "completed"
     assert data["open_ports"] == _scan_result().open_ports
+    assert data["services"] == _scan_result().services
     assert data["vulnerabilities"] == _scan_result().vulnerabilities
     assert data["exploits"] == _scan_result().exploits
     assert "Report written to" in printed
@@ -134,3 +200,29 @@ def test_rescan_reports_only_the_latest_scan() -> None:
 
     assert [port["port"] for port in data["open_ports"]] == [22]
     assert data["vulnerabilities"] == []
+
+
+def test_failed_scan_is_not_reported_as_completed() -> None:
+    Database().save_scan_result(ScanResult(target=TARGET, state=ScanState.ERROR))
+
+    assert json.loads(_run_report(TARGET, "-f", "json"))["state"] == "error"
+
+
+@pytest.mark.usefixtures("old_database")
+def test_scan_from_an_old_database_has_an_unknown_state() -> None:
+    data = json.loads(_run_report(TARGET, "-f", "json"))
+
+    assert data["state"] == "unknown"
+    assert data["scan_end"] == "2026-01-02T03:04:05"
+    assert data["services"] == []
+    assert data["open_ports"] == _scan_result().open_ports[:1]
+
+
+@pytest.mark.usefixtures("old_database")
+def test_old_database_accepts_a_new_scan() -> None:
+    Database().save_scan_result(_scan_result())
+
+    data = json.loads(_run_report(TARGET, "-f", "json"))
+
+    assert data["state"] == "completed"
+    assert data["services"] == _scan_result().services
