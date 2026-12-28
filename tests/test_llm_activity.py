@@ -1,5 +1,9 @@
+import io
 from unittest.mock import patch
 
+from rich.console import Console
+
+from clearwing.ui import llm_activity
 from clearwing.ui.llm_activity import (
     _estimated_remaining_seconds,
     _fmt_duration,
@@ -63,3 +67,14 @@ def test_trace_context_header_shows_pending_until_root_span_starts() -> None:
 
     assert header is not None
     assert header.plain == "trace-id pending  ·  span-id pending"
+
+
+def test_panel_shows_bracketed_file_paths(monkeypatch) -> None:
+    # A Next.js route file: the brackets are part of the real path.
+    path = "app/[slug]/page.tsx"
+    monkeypatch.setattr(llm_activity, "_recent_reads", [{"hunter_target": path, "file": path}])
+    output = io.StringIO()
+
+    Console(file=output, width=200).print(llm_activity._build_panel())
+
+    assert output.getvalue().count(path) == 2
