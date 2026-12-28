@@ -19,7 +19,13 @@ from clearwing.sandbox import HunterSandbox
 sandbox = HunterSandbox("/path/to/source")
 sandbox.prepare_environment()
 instance = sandbox.spawn()
+...
+sandbox.cleanup()
 ```
+
+`cleanup()` stops every sandbox and closes the manager. A later `spawn()` raises
+`RuntimeError`, and a sandbox that is still starting in another thread is
+stopped as soon as it is up. Create a new `HunterSandbox` to start again.
 
 On native Linux, the Docker backend runs a container that bind-mounts the
 source tree with the caller's uid and gid. Container root has every capability
