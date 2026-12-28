@@ -61,16 +61,17 @@ and known vulnerabilities:
 clearwing scan 192.168.1.10
 ```
 
-Scan a specific port range with service detection:
+Scan specific ports only:
 
 ```bash
-clearwing scan 192.168.1.10 -p 22,80,443,8080 --detect-services
+clearwing scan 192.168.1.10 -p 22,80,443,8080
 ```
 
-Scan a whole CIDR in parallel:
+Run the LLM agent against several hosts at once (needs an LLM provider;
+list each host, CIDR ranges are not expanded):
 
 ```bash
-clearwing parallel 192.168.1.0/24 --max-concurrent 10
+clearwing parallel --targets 192.168.1.10,192.168.1.11 --max-parallel 2
 ```
 
 Write a scan's report to a file with `-o`; `-f` picks the format (`text`,

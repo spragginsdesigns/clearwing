@@ -14,15 +14,17 @@ workflow and explains the non-obvious flags.
 
 ```bash
 clearwing scan <target>
-  [-p PORTS]              # 22,80,443 or 1-1024; default = top 1000
-  [--scan-type syn|connect]
-  [--threads N]
-  [--detect-services]     # banner grab + fingerprint
-  [--detect-os]           # TTL + TCP fingerprinting
-  [--vuln-scan]           # local CVE DB + NVD API lookup
+  [-p PORTS]              # 22,80,443 or 1-1024; default = a list of common ports
+  [-t N]                  # --threads; concurrent probes, default = 100
+  [-e]                    # --exploit; try exploits for confirmed versions
   [-f text|json|html|markdown]  # report format; default = text
   [-o FILE]               # write the report to FILE in the -f format
+  [-s] [-v]               # --stealth, --verbose: accepted, no effect yet
 ```
+
+Every scan is a TCP connect scan, followed by service detection (banner
+grab), OS detection and a CVE lookup for the services found. There are no
+flags to turn these steps on or off.
 
 The report is always printed, and the scan is always stored in
 `clearwing.db` in the current directory; `-o` only adds the report file.
@@ -666,13 +668,18 @@ the mission succeeds, runs out of budget, or exceeds max steps.
 ## `parallel` — scan multiple targets concurrently
 
 ```bash
-clearwing parallel <targets...>
-  [--max-concurrent N]        # default: 5
-  [--depth basic|standard|deep]
-  [--output-dir DIR]
+clearwing parallel --targets HOST,HOST,...
+  [--max-parallel N]          # default: 3
+  [--depth quick|standard|deep]  # default: standard
+  [--cost-limit DOLLARS]      # total across all targets
+  [--timeout MINUTES]         # per target; default: 30
+  [--model MODEL_NAME]
+  [--base-url URL]            # OpenAI-compatible endpoint
+  [--api-key KEY]             # credential for --base-url
 ```
 
-`<targets>` can be individual IPs, CIDR ranges, or a file (`-f`).
+Runs the LLM agent once per target. `--targets` takes IP addresses or
+hostnames separated by commas; CIDR ranges are not expanded.
 
 ## `ci` — non-interactive CI/CD entry point
 
@@ -691,7 +698,8 @@ gets denied by default.
 ## `report`, `history`, `sessions` — inspect prior runs
 
 ```bash
-clearwing history                   # all sessions, newest first
+clearwing history                   # all scanned targets, newest scan first
+clearwing history <target>          # one target
 clearwing sessions                  # all interactive sessions
 clearwing report <target>           # text report of the target's latest stored scan
 clearwing report <target> -f html -o report.html  # -f text|json|html|markdown

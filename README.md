@@ -200,7 +200,7 @@ sandbox service can set `CLEARWING_SANDBOX_ENDPOINT` to a Unix socket
 
 ```bash
 # Network scan a single target
-clearwing scan 192.168.1.10 -p 22,80,443 --detect-services
+clearwing scan 192.168.1.10 -p 22,80,443
 
 # Source-code hunt a repo (standard depth — sandboxed LLM hunters,
 # adversarial verifier, mechanism memory, variant loop)
