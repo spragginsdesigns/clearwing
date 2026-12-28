@@ -19,12 +19,16 @@ clearwing scan <target>
   [-e]                    # --exploit; try exploits for confirmed versions
   [-f text|json|html|markdown]  # report format; default = text
   [-o FILE]               # write the report to FILE in the -f format
-  [-s] [-v]               # --stealth, --verbose: accepted, no effect yet
+  [-v]                    # --verbose; show debug messages on stderr
+  [-s]                    # --stealth; accepted, no effect yet
 ```
 
 Every scan is a TCP connect scan, followed by service detection (banner
 grab), OS detection and a CVE lookup for the services found. There are no
 flags to turn these steps on or off.
+
+`-v` shows why a step came back empty, for example an OS probe that was
+refused because raw sockets need root.
 
 The report is always printed, and the scan is stored in `clearwing.db` in
 the current directory; `-o` only adds the report file. If the database cannot
