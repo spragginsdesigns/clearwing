@@ -16,6 +16,8 @@ import asyncio
 import logging
 import sys
 
+from rich.markup import escape
+
 
 def add_parser(subparsers):
     parser = subparsers.add_parser(
@@ -400,7 +402,7 @@ def _handle_compare(cli, args):
         a = load_eval_result(args.results[0])
         b = load_eval_result(args.results[1])
     except Exception as e:
-        cli.console.print(f"[red]Error loading results: {e}[/red]")
+        cli.console.print(f"[red]Error loading results: {escape(str(e))}[/red]")
         sys.exit(1)
 
     cli.console.print(
@@ -450,7 +452,7 @@ def _handle_sourcehunt_plan(cli, args):
         )
         target = plan.write(args.output)
     except Exception as exc:
-        cli.console.print(f"[red]Unable to build sourcehunt plan: {exc}[/red]")
+        cli.console.print(f"[red]Unable to build sourcehunt plan: {escape(str(exc))}[/red]")
         sys.exit(1)
     cli.console.print(f"[green]Wrote {len(plan.runs)} sourcehunt runs to {target}[/green]")
 
@@ -484,15 +486,13 @@ def _handle_sourcehunt_observe(cli, args):
             )
         target = write_observations(observations, args.output)
     except Exception as exc:
-        cli.console.print(f"[red]Unable to score sourcehunt sessions: {exc}[/red]")
+        cli.console.print(f"[red]Unable to score sourcehunt sessions: {escape(str(exc))}[/red]")
         sys.exit(1)
     cli.console.print(f"[green]Wrote {len(observations)} observations to {target}[/green]")
 
 
 def _handle_sourcehunt_run(cli, args):  # noqa: C901
     from pathlib import Path
-
-    from rich.markup import escape
 
     from ...eval.sourcehunt import (
         AblationPlan,
@@ -606,7 +606,7 @@ def _handle_sourcehunt_run(cli, args):  # noqa: C901
     try:
         observations = asyncio.run(execute_campaign())
     except Exception as exc:
-        cli.console.print(f"[red]Sourcehunt ablation campaign failed: {exc}[/red]")
+        cli.console.print(f"[red]Sourcehunt ablation campaign failed: {escape(str(exc))}[/red]")
         sys.exit(1)
     cli.console.print(
         f"[green]Completed {len(observations)} planned runs; checkpoint: {args.checkpoint}[/green]"
@@ -635,15 +635,13 @@ def _handle_sourcehunt_baseline(cli, args):
         markdown_target.parent.mkdir(parents=True, exist_ok=True)
         markdown_target.write_text(report.markdown(), encoding="utf-8")
     except Exception as exc:
-        cli.console.print(f"[red]Unable to aggregate sourcehunt baseline: {exc}[/red]")
+        cli.console.print(f"[red]Unable to aggregate sourcehunt baseline: {escape(str(exc))}[/red]")
         sys.exit(1)
     cli.console.print(f"[green]Wrote baseline to {target} and {markdown_target}[/green]")
 
 
 def _handle_sourcehunt_cutover(cli, args):
     from pathlib import Path
-
-    from rich.markup import escape
 
     from ...eval.sourcehunt import BaselineReport, decide_cutover
 
@@ -694,7 +692,9 @@ def _handle_sourcehunt_calibrate(cli, args):
         calibration = SchedulerCalibrationCompiler().compile(session_dirs)
         target = calibration.write(args.output)
     except Exception as exc:
-        cli.console.print(f"[red]Unable to calibrate sourcehunt scheduler: {exc}[/red]")
+        cli.console.print(
+            f"[red]Unable to calibrate sourcehunt scheduler: {escape(str(exc))}[/red]"
+        )
         sys.exit(1)
     cli.console.print(
         f"[green]Wrote {len(calibration.profiles)} scheduler profiles to {target}[/green]"
@@ -717,7 +717,7 @@ def _handle_sourcehunt_counterfactual(cli, args):
         report = evaluate_counterfactual_sessions(manifest, sessions)
         target = report.write(args.output)
     except Exception as exc:
-        cli.console.print(f"[red]Unable to evaluate counterfactual suite: {exc}[/red]")
+        cli.console.print(f"[red]Unable to evaluate counterfactual suite: {escape(str(exc))}[/red]")
         sys.exit(1)
     color = "green" if not report.score.failures else "yellow"
     cli.console.print(
@@ -738,7 +738,7 @@ def _handle_sourcehunt_promote(cli, args):
         registry = LearningRegistry.promote(bundles, existing=existing)
         target = registry.write(output)
     except Exception as exc:
-        cli.console.print(f"[red]Unable to promote sourcehunt learning: {exc}[/red]")
+        cli.console.print(f"[red]Unable to promote sourcehunt learning: {escape(str(exc))}[/red]")
         sys.exit(1)
     cli.console.print(
         f"[green]Wrote {len(registry.mechanisms)} promoted mechanisms to {target}[/green]"
@@ -757,7 +757,9 @@ def _handle_sourcehunt_learning_coverage(cli, args):
         )
         target = report.write(args.output)
     except Exception as exc:
-        cli.console.print(f"[red]Unable to compare sourcehunt learning coverage: {exc}[/red]")
+        cli.console.print(
+            f"[red]Unable to compare sourcehunt learning coverage: {escape(str(exc))}[/red]"
+        )
         sys.exit(1)
     color = "green" if report.improved else "yellow"
     cli.console.print(
