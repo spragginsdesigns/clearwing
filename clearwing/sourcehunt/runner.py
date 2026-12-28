@@ -18,6 +18,7 @@ import math
 import os
 import shutil
 import subprocess
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -1761,6 +1762,10 @@ class SourceHuntRunner:
             main_loop = asyncio.get_running_loop()
             # The orchestrator hunts one unit at a time, so one variable is enough.
             current_hunt: Future[UnitHuntResult] | None = None
+            # Set once the whole run is being shut down. A hunt can start on
+            # main_loop before the worker thread has stored it in current_hunt;
+            # the thread checks this so that a cancel in that gap is not lost.
+            run_ending = threading.Event()
 
             def cancel_current_hunt() -> None:
                 if current_hunt is not None:
@@ -1785,6 +1790,8 @@ class SourceHuntRunner:
                     ),
                     main_loop,
                 )
+                if run_ending.is_set():
+                    current_hunt.cancel()
                 return current_hunt.result()
 
             hunt_fn = RecursiveHuntFn(
@@ -1914,6 +1921,7 @@ class SourceHuntRunner:
                 # Ctrl-C cancels this await but not the thread, which would go on
                 # to hunt the remaining files after the sandbox was released.
                 orchestrator.stop()
+                run_ending.set()
                 cancel_current_hunt()
             logger.info(
                 "Recursive run: hunted=%d excluded=%d findings=%d errors=%d reason=%s",
