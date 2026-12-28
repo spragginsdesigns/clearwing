@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import io
 import time
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from rich.console import Console
@@ -19,7 +21,7 @@ from clearwing.runners.cicd.runner import CICDResult
 from clearwing.sourcehunt import disclosure_workflow
 from clearwing.sourcehunt.disclosure_db import DisclosureDB
 from clearwing.ui.cli import CLI
-from clearwing.ui.commands import ci
+from clearwing.ui.commands import ci, interactive
 
 TARGET = "192.0.2.10"
 TARGET_TEXT = "reads [/etc/passwd] as [root]"
@@ -134,3 +136,39 @@ def test_disclose_prints_finding_text_literally(
     timeline = _run_cli("disclose", "timeline")
     assert "[f1]" in timeline
     assert "https://example.com/[repo]" in timeline
+
+
+def test_interactive_prints_agent_text_literally(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class FakeGraph:
+        """Ask for approval, reply once it is given, then fail on the next message."""
+
+        on_text_delta: Callable[[str], None]
+        turn = 0
+
+        async def astream(self, *args: object, **kwargs: object) -> AsyncIterator[dict]:
+            self.turn += 1
+            if self.turn == 2:
+                self.on_text_delta(f"reply {TARGET_TEXT}")
+            if self.turn == 3:
+                raise RuntimeError(TARGET_TEXT)
+            yield {}
+
+        def get_state(self, config: object) -> SimpleNamespace:
+            waiting = self.turn == 1
+            interrupt = SimpleNamespace(value=f"run: {TARGET_TEXT}")
+            tasks = [SimpleNamespace(interrupts=[interrupt])] if waiting else []
+            return SimpleNamespace(next=waiting, tasks=tasks, values={})
+
+    monkeypatch.setenv("CLEARWING_HOME", str(tmp_path))
+    monkeypatch.setattr(interactive, "create_agent", lambda **kwargs: FakeGraph())
+    typed = iter(["first", "y", "second", "quit"])
+    monkeypatch.setattr("builtins.input", lambda *args: next(typed))
+
+    printed = _run_cli("interactive", "--no-tui", "--api-key", "unused")
+
+    # The approval question goes to Rich's own console, not to the CLI's.
+    assert f"APPROVAL REQUIRED: run: {TARGET_TEXT}" in capsys.readouterr().out
+    assert f"reply {TARGET_TEXT}" in printed
+    assert f"Error: {TARGET_TEXT}" in printed
