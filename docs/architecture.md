@@ -41,7 +41,7 @@ bus.
 
 ## The network-pentest agent (`clearwing.agent.graph`)
 
-A native ReAct loop with 134 bind-tools, driven by `clearwing.agent.runtime`
+A native ReAct loop with 132 built-in tools, driven by `clearwing.agent.runtime`
 on top of `clearwing.llm.native.AsyncLLMClient` (the `genai-pyo3` bridge
 to rust-genai). The graph has two nodes:
 
@@ -205,6 +205,10 @@ read levels from the tools' own store, so a level typed into their input
 is ignored. Reports and `clearwing operate` print the level with the
 check's URL and expectation.
 
+The network agent and reporter return generated reports in memory.
+Neither offers `save_report`, and the default MCP policy also denies it.
+Operators can export a report to a path they choose through the CLI.
+
 A level says that a response met the stated expectation, not that the
 finding's description is true. If the expected text is part of the
 request itself, a server that only echoes its input passes; the outcome
@@ -352,7 +356,7 @@ clearwing/agent/tools/
 ```
 
 `clearwing.agent.tools.__init__.get_all_tools()` is a pure aggregator
-that composes the network-agent's 134-tool bind-list. The
+that composes the network agent's 132 built-in tools. The
 sourcehunt pipeline uses its own tool factory in
 `clearwing.agent.tools.hunt.__init__.build_hunter_tools(ctx)` — a
 different lineage that never appears in `get_all_tools()`.

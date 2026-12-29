@@ -745,9 +745,18 @@ scan/source-hunt run).
 clearwing mcp                      # stdio transport, for IDE/agent integration
 ```
 
-Exposes the full Clearwing tool set over the MCP stdio protocol.
+Exposes Clearwing's tools over the MCP stdio protocol.
 Claude Desktop, Cline, Continue, and other MCP clients can then
-call Clearwing tools from within their chat loop.
+call them from within their chat loop.
+
+Two environment variables on the server control what clients see:
+
+- `CLEARWING_MCP_DENIED_TOOLS` is a comma-separated list of tools to hide.
+  Setting it replaces the default:
+  `create_custom_tool,connect_mcp_server,kali_cleanup,save_report`.
+- `CLEARWING_MCP_ALLOW_SOURCEHUNT=1` exposes `hunt_source_code` and
+  `list_sourcehunt_findings`. They stay hidden otherwise, because a client
+  could send any local folder to your model provider at your cost.
 
 ## `visualize` — callgraph or proof session as one HTML page
 

@@ -5,14 +5,20 @@ import os
 import sys
 from typing import Any
 
-_DEFAULT_DENIED_TOOLS = "create_custom_tool,connect_mcp_server,kali_cleanup"
-_NEVER_EXPOSED_TOOLS = frozenset({"hunt_source_code", "list_sourcehunt_findings"})
+_DEFAULT_DENIED_TOOLS = "create_custom_tool,connect_mcp_server,kali_cleanup,save_report"
+
+# Source hunts read any local folder and spend the configured model budget, so
+# they need their own opt-in. Replacing the denylist must not expose them.
+_SOURCEHUNT_TOOLS = frozenset({"hunt_source_code", "list_sourcehunt_findings"})
+_ALLOW_SOURCEHUNT_ENV = "CLEARWING_MCP_ALLOW_SOURCEHUNT"
 
 
 def _denied_tools() -> set[str]:
     raw = os.environ.get("CLEARWING_MCP_DENIED_TOOLS", _DEFAULT_DENIED_TOOLS)
-    configured = {t.strip() for t in raw.split(",") if t.strip()}
-    return configured | _NEVER_EXPOSED_TOOLS
+    denied = {t.strip() for t in raw.split(",") if t.strip()}
+    if os.environ.get(_ALLOW_SOURCEHUNT_ENV) != "1":
+        denied |= _SOURCEHUNT_TOOLS
+    return denied
 
 
 class MCPServer:
@@ -52,12 +58,13 @@ class MCPServer:
     def _register_tools(self) -> None:
         """Register all Clearwing tools as MCP-compatible tool definitions.
 
-        SourceHunt tools are never exposed because they can read local source
-        and use configured provider credentials. Other tools whose names appear
-        in ``CLEARWING_MCP_DENIED_TOOLS`` (default: ``create_custom_tool,
-        connect_mcp_server,kali_cleanup``) are also skipped so the MCP surface
-        cannot be used to spawn processes, register runtime code, or tear down
-        the isolation container.
+        Tools whose names appear in ``CLEARWING_MCP_DENIED_TOOLS`` (default:
+        ``create_custom_tool,connect_mcp_server,kali_cleanup,save_report``) are
+        skipped so the MCP surface cannot be used to spawn processes, register
+        runtime code, tear down the isolation container, or write host files.
+
+        Source hunt tools are also skipped unless
+        ``CLEARWING_MCP_ALLOW_SOURCEHUNT=1`` is set.
         """
         from clearwing.agent.tools import get_all_tools
 

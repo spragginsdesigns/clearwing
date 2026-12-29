@@ -16,14 +16,20 @@ intentionally NOT counted here.
 
 from __future__ import annotations
 
+import json
+from unittest.mock import MagicMock, patch
+
+import pytest
+from genai_pyo3 import ToolCall
 from pydantic import BaseModel
 
+from clearwing.agent.graph import build_react_graph
 from clearwing.agent.tooling import tool
 from clearwing.agent.tools import get_all_tools
 
 # Locked baseline as of Phase 4 start. Update this only when deliberately
 # adding or removing a tool from the network-agent registry.
-EXPECTED_TOOL_COUNT = 134
+EXPECTED_TOOL_COUNT = 132
 
 
 EXPECTED_TOOL_NAMES: frozenset[str] = frozenset(
@@ -44,14 +50,12 @@ EXPECTED_TOOL_NAMES: frozenset[str] = frozenset(
         "kali_setup",
         "kali_execute",
         "kali_install_tool",
-        "kali_cleanup",
         # callback_listener
         "start_callback_listener",
         "check_callback_received",
         "reset_callback_listeners",
         # reporting_tools
         "generate_report",
-        "save_report",
         "query_scan_history",
         "search_cves",
         # utility_tools
@@ -99,6 +103,33 @@ class TestToolRegistry:
         names = {t.name for t in tools}
         missing = EXPECTED_TOOL_NAMES - names
         assert not missing, f"core tools missing from registry: {missing}"
+
+    def test_lifecycle_cleanup_is_not_model_callable(self):
+        names = {registered_tool.name for registered_tool in get_all_tools()}
+        assert "kali_cleanup" not in names
+
+    @pytest.mark.asyncio
+    async def test_unadvertised_cleanup_cannot_reach_docker(self):
+        graph = build_react_graph(
+            llm_with_tools=MagicMock(),
+            tools=get_all_tools(),
+            system_prompt_fn=lambda state: "",
+            enable_knowledge_graph=False,
+            enable_episodic_memory=False,
+            enable_audit=False,
+        )
+        call = ToolCall("test", "kali_cleanup", '{"container_id":"unrelated"}')
+        state = {}
+        with patch("docker.from_env") as connect:
+            await graph._arun_tool_calls(state, [call], resume_decision=Ellipsis)
+            connect.assert_not_called()
+        assert json.loads(state["messages"][0].content) == {"error": "unknown tool: kali_cleanup"}
+
+    def test_host_file_writer_is_not_model_callable(self):
+        names = {tool.name for tool in get_all_tools()}
+
+        assert "generate_report" in names
+        assert "save_report" not in names
 
     def test_tool_names_are_unique(self):
         """No tool registers twice — `LangGraph.bind_tools()` uses the name

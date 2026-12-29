@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from clearwing.mcp.server import MCPServer, _denied_tools
 
 # ---------------------------------------------------------------------------
@@ -300,12 +302,14 @@ class TestDenylist:
 
     def test_default_denylist(self, monkeypatch):
         monkeypatch.delenv("CLEARWING_MCP_DENIED_TOOLS", raising=False)
+        monkeypatch.delenv("CLEARWING_MCP_ALLOW_SOURCEHUNT", raising=False)
         assert _denied_tools() == {
             "create_custom_tool",
             "connect_mcp_server",
             "hunt_source_code",
-            "kali_cleanup",
             "list_sourcehunt_findings",
+            "kali_cleanup",
+            "save_report",
         }
 
     def test_default_denied_tools_not_registered(self, monkeypatch):
@@ -316,12 +320,14 @@ class TestDenylist:
                 "create_custom_tool",
                 "connect_mcp_server",
                 "kali_cleanup",
+                "save_report",
             ]
         )
         assert "validate_target" in server._tools
         assert "create_custom_tool" not in server._tools
         assert "connect_mcp_server" not in server._tools
         assert "kali_cleanup" not in server._tools
+        assert "save_report" not in server._tools
 
     def test_denied_tool_not_in_tools_list(self, monkeypatch):
         monkeypatch.delenv("CLEARWING_MCP_DENIED_TOOLS", raising=False)
@@ -344,29 +350,64 @@ class TestDenylist:
         assert "error" in response
         assert response["error"]["code"] == -32602
 
-    def test_sourcehunt_tools_cannot_be_enabled_by_env_override(self, monkeypatch):
-        monkeypatch.setenv("CLEARWING_MCP_DENIED_TOOLS", "validate_target")
-        server = self._build_real(
-            ["validate_target", "hunt_source_code", "list_sourcehunt_findings"]
-        )
-
-        assert "validate_target" not in server._tools
-        assert "hunt_source_code" not in server._tools
-        assert "list_sourcehunt_findings" not in server._tools
-
-        response = server.handle_request(
-            {
-                "jsonrpc": "2.0",
-                "id": 3,
-                "method": "tools/call",
-                "params": {"name": "hunt_source_code", "arguments": {}},
-            }
-        )
-        assert "error" in response
-        assert response["error"]["code"] == -32602
-
     def test_env_override(self, monkeypatch):
         monkeypatch.setenv("CLEARWING_MCP_DENIED_TOOLS", "validate_target, other")
         server = self._build_real(["validate_target", "create_custom_tool"])
         assert "validate_target" not in server._tools
         assert "create_custom_tool" in server._tools
+
+    @pytest.mark.parametrize("denylist", [None, "", "validate_target"])
+    @pytest.mark.parametrize("opt_in", [None, "", "0", "true", "1"])
+    def test_source_hunts_need_their_own_opt_in(self, monkeypatch, denylist, opt_in):
+        for name, value in (
+            ("CLEARWING_MCP_DENIED_TOOLS", denylist),
+            ("CLEARWING_MCP_ALLOW_SOURCEHUNT", opt_in),
+        ):
+            if value is None:
+                monkeypatch.delenv(name, raising=False)
+            else:
+                monkeypatch.setenv(name, value)
+        hunts = {"hunt_source_code", "list_sourcehunt_findings"}
+        server = self._build_real(sorted(hunts))
+
+        assert set(server._tools) == (hunts if opt_in == "1" else set())
+
+    def test_operator_can_still_deny_source_hunts_after_opting_in(self, monkeypatch):
+        monkeypatch.setenv("CLEARWING_MCP_ALLOW_SOURCEHUNT", "1")
+        monkeypatch.setenv("CLEARWING_MCP_DENIED_TOOLS", "hunt_source_code")
+        server = self._build_real(["hunt_source_code"])
+        assert "hunt_source_code" not in server._tools
+
+    def test_report_generation_remains_available_but_saving_is_denied(self, monkeypatch, tmp_path):
+        from clearwing.agent.tools.meta.reporting_tools import generate_report, save_report
+
+        monkeypatch.delenv("CLEARWING_MCP_DENIED_TOOLS", raising=False)
+        # Even if a registry starts exporting both tools again, MCP must filter the writer.
+        with patch(
+            "clearwing.agent.tools.get_all_tools", return_value=[generate_report, save_report]
+        ):
+            server = MCPServer()
+
+        listing = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        names = {t["name"] for t in listing["result"]["tools"]}
+        assert "generate_report" in names
+        assert "save_report" not in names
+
+        def call(name, **arguments):
+            return server.handle_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": name, "arguments": arguments},
+                }
+            )
+
+        args = {"format": "text", "scan_data": {"target": "192.0.2.1"}}
+        generated = call("generate_report", **args)
+        assert "192.0.2.1" in generated["result"]["content"][0]["text"]
+        destination = tmp_path / "existing.txt"
+        destination.write_text("unchanged", encoding="utf-8")
+        denied = call("save_report", filepath=str(destination), **args)
+        assert destination.read_text(encoding="utf-8") == "unchanged"
+        assert denied["error"]["code"] == -32602

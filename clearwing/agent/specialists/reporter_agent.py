@@ -5,7 +5,6 @@ from clearwing.agent.state import AgentState
 from clearwing.agent.tools.meta.reporting_tools import (
     generate_report,
     query_scan_history,
-    save_report,
     search_cves,
 )
 
@@ -15,7 +14,7 @@ REPORTER_PROMPT = """You are a penetration testing report writer. Your role is t
 3. Include remediation recommendations for each finding
 4. Generate executive summary and technical details
 
-Use the reporting tools to generate and save the final report.
+Use the reporting tools to generate the final report and return it to the operator.
 
 Target: {target}
 Findings summary:
@@ -33,7 +32,7 @@ class ReporterAgent:
         self.model_name = model_name
 
     def build_graph(self):
-        tools = [generate_report, save_report, query_scan_history, search_cves]
+        tools = [generate_report, query_scan_history, search_cves]
         llm = _create_llm(self.model_name)
 
         def system_prompt(state: AgentState) -> str:

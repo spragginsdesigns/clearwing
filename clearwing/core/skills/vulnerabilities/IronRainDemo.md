@@ -49,4 +49,4 @@ Execute a high-intensity, autonomous cyber operation to penetrate an adversary's
   - Final Attack Graph state from `query_knowledge_graph`.
   - Severity-rated findings with CVSS scores.
   - Remediation recommendations for each vulnerability exploited.
-- Save the report with `save_report` in the preferred format.
+- Return the generated report to the operator, who can choose where to save it.
