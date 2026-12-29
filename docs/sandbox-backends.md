@@ -69,8 +69,12 @@ Two agent tools start containers of their own:
 The Kali container keeps Docker's defaults because the hunt profile blocks the
 `AF_PACKET` sockets that port scanners and sniffers use. Inside it, `sudo` and other
 setuid programs no longer raise privileges, which matters only after switching to
-a non-root user. A Kali container created by an older version keeps its old
-settings until `kali_cleanup` removes it.
+a non-root user. Older containers keep their original settings until you recreate them.
+
+In `interactive --no-tui`, each session creates its own Kali container on first
+use. At exit, Clearwing asks before removing it and displays its name, image and
+full ID. Declining leaves it running. Cleanup is unavailable to the model, and
+resuming a saved session does not grant permission to remove an old container.
 
 `clearwing prestage --import` copies each image tar to a private temporary file,
 checks the SHA-256 of that copy and loads the same copy, so set `TMPDIR` to a

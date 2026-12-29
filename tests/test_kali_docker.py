@@ -1,7 +1,6 @@
-"""Tests for Kali Docker tool (requires Docker daemon)."""
+"""Kali lifecycle tests and optional Docker integration tests."""
 
 import shutil
-import uuid
 from unittest.mock import MagicMock
 
 import pytest
@@ -105,23 +104,21 @@ class TestKaliDocker:
             docker_lib.from_env().images.get("kalilinux/kali-rolling")
         except docker_lib.errors.ImageNotFound:
             pytest.skip("needs the kalilinux/kali-rolling image")
-        name = f"clearwing-kali-test-{uuid.uuid4().hex[:8]}"  # never the user's container
-        monkeypatch.setattr(kali_docker_tool, "CONTAINER_NAME", name)
         monkeypatch.setattr(kali_docker_tool, "interrupt", lambda prompt: True)
-        container_id = kali_docker_tool.kali_setup.invoke({})["container_id"]
 
         def run(command):
             return kali_docker_tool.kali_execute.invoke(
                 {"container_id": container_id, "command": command}
             )["output"]
 
-        try:
+        with kali_docker_tool.kali_session(lambda prompt: True):
+            container_id = kali_docker_tool.kali_setup.invoke({})["container_id"]
             assert "NoNewPrivs:\t1" in run("cat /proc/self/status")
             # Root keeps CAP_NET_RAW and packet sockets, which nmap and tcpdump need.
             packet_socket = "socket(S, 17, 3, 768) and print q(ok) or print $!"
             assert run(f"perl -e '{packet_socket}'") == "ok"
-        finally:
-            kali_docker_tool.kali_cleanup.invoke({"container_id": container_id})
+        with pytest.raises(docker_lib.errors.NotFound):
+            docker_lib.from_env().containers.get(container_id)
 
 
 def test_kali_setup_asks_for_no_new_privileges(monkeypatch):
@@ -132,3 +129,89 @@ def test_kali_setup_asks_for_no_new_privileges(monkeypatch):
 
     assert kali_docker_tool.kali_setup.invoke({})["status"] == "created"
     assert fake.containers.run.call_args.kwargs["security_opt"] == ["no-new-privileges:true"]
+
+
+@pytest.fixture
+def kali_client(monkeypatch):
+    docker = pytest.importorskip("docker")
+    client = MagicMock()
+    monkeypatch.setattr(docker, "from_env", lambda: client)
+    client.containers.get.side_effect = docker.errors.NotFound("no container")
+
+    def create(image, *, name, labels, **kwargs):
+        container = MagicMock(id="a" * 64, status="running", labels=labels)
+        container.name = name
+        container.attrs = {"Config": {"Image": image}}
+        client.containers.get.side_effect = None
+        client.containers.get.return_value = container
+        return container
+
+    client.containers.run.side_effect = create
+    return client
+
+
+@pytest.mark.parametrize("approved", [False, True])
+def test_cleanup_requires_approval_for_the_created_container(kali_client, approved):
+    approve = MagicMock(return_value=approved)
+    with kali_docker_tool.kali_session(approve):
+        result = kali_docker_tool.kali_setup.invoke({})
+        container = kali_client.containers.get.return_value
+        assert kali_docker_tool.kali_setup.invoke({})["status"] == "reused"
+        container.stop.assert_not_called()
+
+    kali_client.containers.get.assert_called_with(result["container_id"])
+    approve.assert_called_once()
+    prompt = approve.call_args.args[0]
+    assert (
+        container.name in prompt and container.id in prompt and "kalilinux/kali-rolling" in prompt
+    )
+    if approved:
+        container.stop.assert_called_once_with(timeout=5)
+        container.remove.assert_called_once_with()
+    else:
+        container.stop.assert_not_called()
+        container.remove.assert_not_called()
+
+
+@pytest.mark.parametrize("mismatch", ["id", "name", "image", "label"])
+def test_cleanup_rejects_wrong_container(kali_client, mismatch):
+    approve = MagicMock(return_value=True)
+    with kali_docker_tool.kali_session(approve):
+        kali_docker_tool.kali_setup.invoke({})
+        container = kali_client.containers.get.return_value
+        if mismatch == "id":
+            container.id = "b" * 64
+        elif mismatch == "name":
+            container.name = "unrelated"
+        elif mismatch == "image":
+            container.attrs["Config"]["Image"] = "another-image"
+        else:
+            container.labels.clear()
+
+    approve.assert_not_called()
+    container.stop.assert_not_called()
+    container.remove.assert_not_called()
+
+
+def test_cleanup_rechecks_ownership_after_approval(kali_client):
+    with kali_docker_tool.kali_session(lambda prompt: True):
+        kali_docker_tool.kali_setup.invoke({})
+        container = kali_client.containers.get.return_value
+        container.reload.side_effect = container.labels.clear
+
+    container.reload.assert_called_once()
+    container.stop.assert_not_called()
+    container.remove.assert_not_called()
+
+
+def test_session_cannot_adopt_another_sessions_container(kali_client):
+    with kali_docker_tool.kali_session(lambda prompt: False):
+        kali_docker_tool.kali_setup.invoke({})
+    other = kali_client.containers.get.return_value
+    approve = MagicMock(return_value=True)
+    with kali_docker_tool.kali_session(approve):
+        assert kali_docker_tool.kali_setup.invoke({})["status"] == "error"
+    approve.assert_not_called()
+    other.start.assert_not_called()
+    other.stop.assert_not_called()
+    other.remove.assert_not_called()
