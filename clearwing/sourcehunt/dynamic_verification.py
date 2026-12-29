@@ -484,6 +484,14 @@ async def run_tool_assisted_verification(
                 messages.append(ChatMessage("user", _TOOL_REQUIRED_REMINDER))
                 sent_tool_required_reminder = True
                 continue
+            # Ollama omits the schema while tools are offered. Discard the
+            # unconstrained draft and reuse the tool-free synthesis below.
+            if (
+                active_tools
+                and response_schema is not None
+                and getattr(llm, "provider_name", None) == "ollama"
+            ):
+                break
             return ToolAssistedVerificationResult(
                 response=response,
                 attempted_dynamic_calls=attempted_dynamic_calls,
@@ -557,8 +565,7 @@ async def run_tool_assisted_verification(
                 )
             )
 
-    # The model used every tool round. Remove tools for one final synthesis so
-    # the verifier cannot end with an unpaired call or no verdict.
+    # Synthesize once from the same evidence without offering further tools.
     response = await llm.achat(
         messages=messages,
         system=combined_prompt,
