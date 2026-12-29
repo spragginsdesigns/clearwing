@@ -6,7 +6,8 @@ import sys
 from typing import Any
 
 _DEFAULT_DENIED_TOOLS = (
-    "create_custom_tool,connect_mcp_server,kali_cleanup,recall_target_history"
+    "create_custom_tool,connect_mcp_server,kali_cleanup,save_report,"
+    "recall_target_history,search_knowledge"
 )
 
 
@@ -53,9 +54,9 @@ class MCPServer:
         """Register all Clearwing tools as MCP-compatible tool definitions.
 
         Tools whose names appear in ``CLEARWING_MCP_DENIED_TOOLS`` (default:
-        ``create_custom_tool,connect_mcp_server,kali_cleanup,recall_target_history``)
-        are skipped so the MCP surface cannot spawn processes, register runtime
-        code, tear down isolation, or read another agent session's history.
+        ``_DEFAULT_DENIED_TOOLS``) are skipped so the MCP surface cannot be used
+        to spawn processes, register runtime code, tear down the isolation
+        container, write host files, or read what earlier sessions saved.
         """
         from clearwing.agent.tools import get_all_tools
 

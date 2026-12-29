@@ -1,6 +1,7 @@
 """Tests for the specialist agent modules (planner, recon, exploit, reporter)."""
 
 import json
+from unittest.mock import patch
 
 from clearwing.agent.specialists import ExploitAgent, ReconAgent, ReporterAgent
 from clearwing.agent.specialists.planner_agent import Plan, PlannerAgent, Subtask
@@ -150,3 +151,15 @@ class TestAgentInterfaces:
     def test_reporter_agent_init(self):
         agent = ReporterAgent(model_name="claude-sonnet-4-6")
         assert agent.model_name == "claude-sonnet-4-6"
+
+    def test_reporter_agent_excludes_host_file_writer(self):
+        with (
+            patch("clearwing.agent.specialists.reporter_agent._create_llm"),
+            patch("clearwing.agent.specialists.reporter_agent.build_react_graph") as build_graph,
+        ):
+            ReporterAgent().build_graph()
+
+        tools = build_graph.call_args.kwargs["tools"]
+        names = {tool.name for tool in tools}
+        assert "generate_report" in names
+        assert "save_report" not in names

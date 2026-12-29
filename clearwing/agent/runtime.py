@@ -28,7 +28,7 @@ from clearwing.observability.telemetry import CostTracker
 from clearwing.providers.binding import AgentLimits
 from clearwing.providers.manager import ProviderManager
 from clearwing.providers.router import AdaptiveRoutingConfig
-from clearwing.reporting.safety import redact_persisted_text
+from clearwing.reporting.persisted import redact_persisted_text
 from clearwing.safety.audit import AuditLogger
 from clearwing.safety.guardrails import InputGuardrail, OutputGuardrail
 
@@ -570,8 +570,7 @@ class NativeAgentGraph:
 
             persisted_content = None
             if self.episodic_memory or self.audit_logger:
-                # Redact the complete result before applying persistence caps;
-                # truncating structured JSON first could hide its sensitive keys.
+                # Redact before cutting: a cut can separate a secret from its key.
                 persisted_content = redact_persisted_text(content)
 
             if self.episodic_memory and persisted_content is not None:

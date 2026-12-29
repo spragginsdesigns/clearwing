@@ -179,9 +179,7 @@ class TestAuditLogger:
         persisted = logger.read_log()[0]
 
         assert entry.tool_args == {"token": "[REDACTED-SECRET]", "target": "target.test"}
-        assert json.loads(entry.tool_result)["bearer_tokens"][0]["value"] == (
-            "[REDACTED-SECRET]"
-        )
+        assert json.loads(entry.tool_result)["bearer_tokens"][0]["value"] == ("[REDACTED-SECRET]")
         assert persisted.tool_args == entry.tool_args
         assert persisted.tool_result == entry.tool_result
         assert json.loads(entry.tool_result)["total_tokens"] == 1

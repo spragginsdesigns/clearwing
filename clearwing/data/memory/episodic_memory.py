@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from clearwing.data.fts import literal_fts_query
-from clearwing.reporting.safety import redact_persisted_text, redact_persisted_tree
+from clearwing.reporting.persisted import redact_persisted_text, redact_persisted_tree
 
 # Valid event types
 EVENT_TYPES = (
