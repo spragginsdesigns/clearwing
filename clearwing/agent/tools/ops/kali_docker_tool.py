@@ -1,8 +1,83 @@
+from __future__ import annotations
+
+import logging
 import platform
+import secrets
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from clearwing.agent.tooling import interrupt, tool
 
+if TYPE_CHECKING:
+    from docker.models.containers import Container
+
 CONTAINER_NAME = "clearwing-kali"
+_IMAGE = "kalilinux/kali-rolling"
+_OWNER_LABEL = "clearwing.kali.session"
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _KaliSession:
+    owner: str = field(default_factory=lambda: secrets.token_hex(16))
+    container_id: str | None = None
+
+    @property
+    def name(self) -> str:
+        return f"{CONTAINER_NAME}-{self.owner}"
+
+    def owns(self, container: Container) -> bool:
+        return bool(
+            self.container_id
+            and container.id == self.container_id
+            and container.name == self.name
+            and container.attrs["Config"]["Image"] == _IMAGE
+            and container.labels.get(_OWNER_LABEL) == self.owner
+        )
+
+
+# asyncio.to_thread copies the context. Keep the creation receipt on the
+# session object so the caller sees it without trusting agent or saved state.
+_session: ContextVar[_KaliSession | None] = ContextVar("kali_session", default=None)
+
+
+@contextmanager
+def kali_session(approve: Callable[[str], bool]) -> Iterator[None]:
+    """Allow interactive shutdown to remove only this session's own container."""
+    session = _KaliSession()
+    token = _session.set(session)
+    try:
+        yield
+    finally:
+        _session.reset(token)
+        if session.container_id:
+            try:
+                _cleanup(session, approve)
+            except Exception:
+                logger.warning("Kali container cleanup failed", exc_info=True)
+
+
+def _cleanup(session: _KaliSession, approve: Callable[[str], bool]) -> None:
+    import docker
+
+    try:
+        container = docker.from_env().containers.get(session.container_id)
+        if not session.owns(container):
+            return
+        if not approve(f"Stop and remove {container.name} ({_IMAGE}, {container.id})?"):
+            return
+        container.reload()
+        if not session.owns(container):
+            return
+        container.stop(timeout=5)
+        container.reload()
+        if session.owns(container):
+            container.remove()
+    except docker.errors.NotFound:
+        pass
 
 
 @tool
@@ -19,9 +94,12 @@ def kali_setup() -> dict:
 
     client = docker.from_env()
 
-    # Check for existing container
+    session = _session.get()
+    name = session.name if session else CONTAINER_NAME
     try:
-        existing = client.containers.get(CONTAINER_NAME)
+        existing = client.containers.get(name)
+        if session and not session.owns(existing):
+            return {"status": "error", "message": "Kali container ownership mismatch"}
         if existing.status == "running":
             return {
                 "container_id": existing.id,
@@ -39,16 +117,17 @@ def kali_setup() -> dict:
 
     # Pull image if needed
     try:
-        client.images.get("kalilinux/kali-rolling")
+        client.images.get(_IMAGE)
     except docker.errors.ImageNotFound:
-        client.images.pull("kalilinux/kali-rolling")
+        client.images.pull(_IMAGE)
 
     network_mode = "host" if platform.system() == "Linux" else "bridge"
 
     container = client.containers.run(
-        "kalilinux/kali-rolling",
+        _IMAGE,
         command="sleep infinity",
-        name=CONTAINER_NAME,
+        name=name,
+        labels={_OWNER_LABEL: session.owner} if session else {},
         network_mode=network_mode,
         # Docker's default seccomp profile and capabilities stay: the hunter
         # profile blocks the packet sockets that scanners and sniffers need.
@@ -57,6 +136,8 @@ def kali_setup() -> dict:
         tty=True,
     )
 
+    if session:
+        session.container_id = container.id
     return {
         "container_id": container.id,
         "status": "created",
@@ -112,25 +193,3 @@ def kali_install_tool(container_id: str, package_name: str) -> dict:
         "exit_code": exit_code,
         "output": output.decode("utf-8", errors="replace"),
     }
-
-
-@tool
-def kali_cleanup(container_id: str) -> dict:
-    """Stop and remove the Kali Docker container.
-
-    Args:
-        container_id: Docker container ID.
-
-    Returns:
-        Dict with keys: status, message.
-    """
-    import docker
-
-    client = docker.from_env()
-    try:
-        container = client.containers.get(container_id)
-        container.stop(timeout=5)
-        container.remove()
-        return {"status": "removed", "message": f"Container {container_id[:12]} removed"}
-    except docker.errors.NotFound:
-        return {"status": "not_found", "message": "Container not found"}
