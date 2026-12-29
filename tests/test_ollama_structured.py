@@ -16,6 +16,7 @@ from clearwing.llm import native
 from clearwing.llm.native import AsyncLLMClient, response_text
 from clearwing.observability import otel
 from clearwing.sourcehunt.dynamic_verification import run_tool_assisted_verification
+from clearwing.sourcehunt.proof import CompletenessManifest, ExploratoryLane
 
 
 class Score(BaseModel):
@@ -102,6 +103,23 @@ async def test_schema_call_puts_the_schema_in_ollama_format(endpoint):
     await client.aask_text(system="Score the quiz", user="40+2", response_schema=Score)
     assert requests[-1]["format"] == Score.model_json_schema()
     assert requests[-1]["stream"] is False
+
+
+@pytest.mark.asyncio
+async def test_ollama_requires_proposals_and_preserves_missing_field_error(endpoint):
+    client, requests, replies = endpoint
+    replies.extend(["{}", '{"proposals":[]}'])
+    lane = ExploratoryLane(client)
+    manifest = CompletenessManifest(snapshot_id="quiz", items={})
+
+    with pytest.raises(native.StructuredReplyError, match="^missing_proposals$"):
+        await lane.explore("quiz", [], manifest)
+    _, output, _ = await lane.explore("quiz", [], manifest)
+    assert output.proposals == []
+    assert len(requests) == 2
+    for request in requests:
+        assert request["format"].get("required") == ["proposals"]
+        assert request["format"]["properties"]["proposals"]["type"] == "array"
 
 
 @pytest.mark.asyncio

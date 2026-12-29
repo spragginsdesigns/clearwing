@@ -6,8 +6,22 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from pydantic import ValidationError
 
-from clearwing.sourcehunt.proof import Action, ProofFlowRunner, ProofRunConfig, ProofStore
+from clearwing.sourcehunt.proof import (
+    Action,
+    ExplorationOutput,
+    ProofFlowRunner,
+    ProofRunConfig,
+    ProofStore,
+)
+
+
+def test_exploration_requires_an_explicit_list():
+    with pytest.raises(ValidationError) as exc:
+        ExplorationOutput.model_validate_json("{}")
+    assert exc.value.errors()[0]["loc"] == ("proposals",)
+    assert ExplorationOutput.model_validate_json('{"proposals":[]}').proposals == []
 
 
 class Reply:
@@ -41,6 +55,7 @@ async def run_case(tmp_path, client):
     [
         ("{}", {}, "missing_proposals"),
         ('{"ignored_areas":[]}', {}, "missing_proposals"),
+        ('{"unexpected":"Private example"}', {}, "invalid_schema"),
         ('{"proposals":null}', {}, "invalid_schema"),
         ('{"proposals":[{}]}', {}, "invalid_schema"),
         ("", {}, "empty_response"),

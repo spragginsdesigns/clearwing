@@ -468,6 +468,8 @@ _Reply = TypeVar("_Reply", bound=BaseModel)
 class StructuredReplyError(ValueError):
     """A stable error code without provider text or input data."""
 
+    missing_field: str | None = None
+
 
 def _check_completion(response: ChatResponse, finish: str | None = None) -> None:
     reasons = (
@@ -496,9 +498,16 @@ def check_structured_reply(response: ChatResponse, schema: type[_Reply]) -> _Rep
     try:
         return schema.model_validate_json(text)
     except ValidationError as exc:
-        kind = exc.errors(include_input=False)[0]["type"]
-        reason = "invalid_json" if kind == "json_invalid" else "invalid_schema"
-    raise StructuredReplyError(reason)
+        errors = exc.errors(include_input=False)
+        kind = errors[0]["type"]
+        error = StructuredReplyError("invalid_json" if kind == "json_invalid" else "invalid_schema")
+        # Expose only a single missing top-level field declared by the schema.
+        # Nested locations and extra keys can contain provider-supplied text.
+        if kind == "missing" and len(errors) == 1:
+            loc = errors[0]["loc"]
+            if len(loc) == 1 and isinstance(loc[0], str) and loc[0] in schema.model_fields:
+                error.missing_field = loc[0]
+    raise error
 
 
 def _is_root_model_type(schema_model: type[BaseModel]) -> bool:
