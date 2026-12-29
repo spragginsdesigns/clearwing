@@ -753,7 +753,8 @@ Two environment variables on the server control what clients see:
 
 - `CLEARWING_MCP_DENIED_TOOLS` is a comma-separated list of tools to hide.
   Setting it replaces the default:
-  `create_custom_tool,connect_mcp_server,kali_cleanup,save_report`.
+  `create_custom_tool,connect_mcp_server,kali_cleanup,save_report,recall_target_history,search_knowledge`.
+  The last two read what earlier sessions saved.
 - `CLEARWING_MCP_ALLOW_SOURCEHUNT=1` exposes `hunt_source_code` and
   `list_sourcehunt_findings` only with a valid operator grant. The switch
   alone leaves both tools hidden.

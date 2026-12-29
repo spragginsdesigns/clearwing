@@ -6,7 +6,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
-_DEFAULT_DENIED_TOOLS = "create_custom_tool,connect_mcp_server,kali_cleanup,save_report"
+_DEFAULT_DENIED_TOOLS = (
+    "create_custom_tool,connect_mcp_server,kali_cleanup,save_report,"
+    "recall_target_history,search_knowledge"
+)
 
 # Source hunts read any local folder and spend the configured model budget, so
 # they need their own opt-in. Replacing the denylist must not expose them.
@@ -60,9 +63,9 @@ class MCPServer:
         """Register all Clearwing tools as MCP-compatible tool definitions.
 
         Tools whose names appear in ``CLEARWING_MCP_DENIED_TOOLS`` (default:
-        ``create_custom_tool,connect_mcp_server,kali_cleanup,save_report``) are
-        skipped so the MCP surface cannot be used to spawn processes, register
-        runtime code, tear down the isolation container, or write host files.
+        ``_DEFAULT_DENIED_TOOLS``) are skipped so the MCP surface cannot be used
+        to spawn processes, register runtime code, tear down the isolation
+        container, write host files, or read what earlier sessions saved.
 
         Only scoped replacements can be exposed with an explicit grant and opt-in.
         """
