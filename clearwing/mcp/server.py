@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from pathlib import Path
 from typing import Any
 
 _DEFAULT_DENIED_TOOLS = (
@@ -16,10 +17,10 @@ _SOURCEHUNT_TOOLS = frozenset({"hunt_source_code", "list_sourcehunt_findings"})
 _ALLOW_SOURCEHUNT_ENV = "CLEARWING_MCP_ALLOW_SOURCEHUNT"
 
 
-def _denied_tools() -> set[str]:
+def _denied_tools(*, approved: bool = False) -> set[str]:
     raw = os.environ.get("CLEARWING_MCP_DENIED_TOOLS", _DEFAULT_DENIED_TOOLS)
     denied = {t.strip() for t in raw.split(",") if t.strip()}
-    if os.environ.get(_ALLOW_SOURCEHUNT_ENV) != "1":
+    if not approved or os.environ.get(_ALLOW_SOURCEHUNT_ENV) != "1":
         denied |= _SOURCEHUNT_TOOLS
     return denied
 
@@ -31,9 +32,9 @@ class MCPServer:
     SERVER_NAME = "clearwing"
     SERVER_VERSION = "1.0.0"
 
-    def __init__(self) -> None:
+    def __init__(self, *, sourcehunt_grant: Path | None = None) -> None:
         self._tools: dict[str, dict[str, Any]] = {}
-        self._register_tools()
+        self._register_tools(sourcehunt_grant)
 
     # ------------------------------------------------------------------
     # Tool registration
@@ -58,7 +59,7 @@ class MCPServer:
             schema = {"type": "object", "properties": {}}
         return name, description, schema
 
-    def _register_tools(self) -> None:
+    def _register_tools(self, grant: Path | None = None) -> None:
         """Register all Clearwing tools as MCP-compatible tool definitions.
 
         Tools whose names appear in ``CLEARWING_MCP_DENIED_TOOLS`` (default:
@@ -66,13 +67,17 @@ class MCPServer:
         to spawn processes, register runtime code, tear down the isolation
         container, write host files, or read what earlier sessions saved.
 
-        Source hunt tools are also skipped unless
-        ``CLEARWING_MCP_ALLOW_SOURCEHUNT=1`` is set.
+        Only scoped replacements can be exposed with an explicit grant and opt-in.
         """
         from clearwing.agent.tools import get_all_tools
 
-        denied = _denied_tools()
-        for tool in get_all_tools():
+        denied = _denied_tools(approved=grant is not None)
+        tools = [t for t in get_all_tools() if t.name not in _SOURCEHUNT_TOOLS]
+        if grant is not None and not _SOURCEHUNT_TOOLS.issubset(denied):
+            from .sourcehunt_access import scoped_tools
+
+            tools.extend(scoped_tools(grant))
+        for tool in tools:
             name, description, schema = self._tool_to_mcp(tool)
             if name in denied:
                 continue
@@ -133,8 +138,11 @@ class MCPServer:
         tool_name = params.get("name")
         arguments = params.get("arguments", {})
 
-        if tool_name not in self._tools:
+        if not isinstance(tool_name, str) or tool_name not in self._tools:
             return self._error_response(req_id, -32602, f"Unknown tool: {tool_name}")
+
+        if tool_name in _SOURCEHUNT_TOOLS and arguments != {}:
+            return self._error_response(req_id, -32602, "SourceHunt accepts no client arguments")
 
         try:
             result = self._tools[tool_name]["func"].invoke(arguments)

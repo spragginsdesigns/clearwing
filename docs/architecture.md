@@ -76,6 +76,14 @@ degrades gracefully instead of crashing on first use.
 
 ## The source-code hunter (`clearwing.sourcehunt`)
 
+MCP never registers the interactive agent's unrestricted SourceHunt tools.
+[Operator approval](cli.md#sourcehunt-approvals) binds a single review to a
+verified snapshot, provider, model and budget. The server reserves the grant
+with an atomic directory creation. A child process runs with a temporary home,
+an explicit environment and a dedicated credential on stdin. It uses the
+existing run ledger and returns findings to the requesting server. This
+isolates provider configuration but does not create an OS sandbox.
+
 The sourcehunt pipeline is staged, not looped. Each stage produces
 input for the next:
 
