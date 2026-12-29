@@ -303,7 +303,9 @@ class TestDenylist:
         assert _denied_tools() == {
             "create_custom_tool",
             "connect_mcp_server",
+            "hunt_source_code",
             "kali_cleanup",
+            "list_sourcehunt_findings",
         }
 
     def test_default_denied_tools_not_registered(self, monkeypatch):
@@ -337,6 +339,27 @@ class TestDenylist:
                 "id": 2,
                 "method": "tools/call",
                 "params": {"name": "create_custom_tool", "arguments": {}},
+            }
+        )
+        assert "error" in response
+        assert response["error"]["code"] == -32602
+
+    def test_sourcehunt_tools_cannot_be_enabled_by_env_override(self, monkeypatch):
+        monkeypatch.setenv("CLEARWING_MCP_DENIED_TOOLS", "validate_target")
+        server = self._build_real(
+            ["validate_target", "hunt_source_code", "list_sourcehunt_findings"]
+        )
+
+        assert "validate_target" not in server._tools
+        assert "hunt_source_code" not in server._tools
+        assert "list_sourcehunt_findings" not in server._tools
+
+        response = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "hunt_source_code", "arguments": {}},
             }
         )
         assert "error" in response

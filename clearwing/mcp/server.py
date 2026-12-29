@@ -6,11 +6,13 @@ import sys
 from typing import Any
 
 _DEFAULT_DENIED_TOOLS = "create_custom_tool,connect_mcp_server,kali_cleanup"
+_NEVER_EXPOSED_TOOLS = frozenset({"hunt_source_code", "list_sourcehunt_findings"})
 
 
 def _denied_tools() -> set[str]:
     raw = os.environ.get("CLEARWING_MCP_DENIED_TOOLS", _DEFAULT_DENIED_TOOLS)
-    return {t.strip() for t in raw.split(",") if t.strip()}
+    configured = {t.strip() for t in raw.split(",") if t.strip()}
+    return configured | _NEVER_EXPOSED_TOOLS
 
 
 class MCPServer:
@@ -50,10 +52,12 @@ class MCPServer:
     def _register_tools(self) -> None:
         """Register all Clearwing tools as MCP-compatible tool definitions.
 
-        Tools whose names appear in ``CLEARWING_MCP_DENIED_TOOLS`` (default:
-        ``create_custom_tool,connect_mcp_server,kali_cleanup``) are skipped so
-        the MCP surface cannot be used to spawn processes, register runtime
-        code, or tear down the isolation container.
+        SourceHunt tools are never exposed because they can read local source
+        and use configured provider credentials. Other tools whose names appear
+        in ``CLEARWING_MCP_DENIED_TOOLS`` (default: ``create_custom_tool,
+        connect_mcp_server,kali_cleanup``) are also skipped so the MCP surface
+        cannot be used to spawn processes, register runtime code, or tear down
+        the isolation container.
         """
         from clearwing.agent.tools import get_all_tools
 
