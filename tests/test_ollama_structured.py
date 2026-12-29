@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from clearwing.llm import native
 from clearwing.llm.native import AsyncLLMClient, response_text
+from clearwing.sourcehunt.dynamic_verification import run_tool_assisted_verification
 
 
 class Score(BaseModel):
@@ -39,6 +40,8 @@ async def endpoint(unused_tcp_port):
             "eval_count": 5,
         }
         if not requests[-1].get("stream", True):
+            if isinstance(result, dict):
+                final.update(result)
             return web.json_response(final)
         frames = [
             {"model": model, "message": {"role": "assistant", "content": result}, "done": False},
@@ -162,6 +165,40 @@ async def test_tool_round_offers_tools_and_pairs_results_by_name(endpoint):
     final = requests[-1]
     assert final["format"] == Score.model_json_schema()
     assert "tools" not in final
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("uses_tool", [True, False])
+async def test_early_tool_loop_answer_still_gets_a_schema_round(endpoint, uses_tool):
+    client, requests, replies = endpoint
+    tool = native.NativeToolSpec("execute", "Score the quiz", {"type": "object"}, lambda: 42)
+    call = {"function": {"name": tool.name, "arguments": {}}}
+    replies.extend(
+        [
+            {"message": {"role": "assistant", "content": "", "tool_calls": [call]}}
+            if uses_tool
+            else "No tool needed.",
+            "The answer is 42.",
+            '{"score":42}',
+        ]
+    )
+
+    result = await run_tool_assisted_verification(
+        client,
+        system_prompt="Score the quiz",
+        user_message="40+2",
+        tools=[tool],
+        response_schema=Score,
+    )
+
+    assert len(requests) == 3
+    assert all("tools" in req and "format" not in req for req in requests[:2])
+    assert "tools" not in requests[2]
+    assert requests[2]["format"] == Score.model_json_schema()
+    assert requests[2]["messages"] == requests[1]["messages"]
+    assert result.completed_dynamic_calls == int(uses_tool)
+    assert len(result.evidence) == int(uses_tool)
+    assert Score.model_validate_json(result.response.first_text).score == 42
 
 
 @pytest.mark.asyncio
