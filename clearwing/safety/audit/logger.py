@@ -8,6 +8,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from clearwing.reporting.safety import redact_persisted_text, redact_persisted_tree
+
 
 @dataclass
 class AuditEntry:
@@ -56,12 +58,15 @@ class AuditLogger:
 
     def log(self, event_type: str, agent: str = "main", **kwargs) -> AuditEntry:
         """Create and persist an audit entry."""
+        safe_kwargs = redact_persisted_tree(kwargs)
+        if isinstance(kwargs.get("tool_result"), str):
+            safe_kwargs["tool_result"] = redact_persisted_text(kwargs["tool_result"])
         entry = AuditEntry(
             timestamp=datetime.now(tz=timezone.utc).isoformat(),
             session_id=self.session_id,
             event_type=event_type,
             agent=agent,
-            **kwargs,
+            **safe_kwargs,
         )
         self._append("audit.jsonl", entry)
 
@@ -89,7 +94,7 @@ class AuditLogger:
             agent=agent,
             tool_name=tool_name,
             tool_args=args,
-            tool_result=result[:2000],  # Truncate large results
+            tool_result=redact_persisted_text(result)[:2000],  # Truncate large results
             duration_ms=duration_ms,
         )
 

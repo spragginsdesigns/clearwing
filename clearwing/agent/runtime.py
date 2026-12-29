@@ -28,6 +28,7 @@ from clearwing.observability.telemetry import CostTracker
 from clearwing.providers.binding import AgentLimits
 from clearwing.providers.manager import ProviderManager
 from clearwing.providers.router import AdaptiveRoutingConfig
+from clearwing.reporting.safety import redact_persisted_text
 from clearwing.safety.audit import AuditLogger
 from clearwing.safety.guardrails import InputGuardrail, OutputGuardrail
 
@@ -567,20 +568,28 @@ class NativeAgentGraph:
                 if not gr.passed and self.event_bus:
                     self.event_bus.emit_message(f"Input guardrail warning: {gr.reason}", "warning")
 
-            if self.episodic_memory:
+            persisted_content = None
+            if self.episodic_memory or self.audit_logger:
+                # Redact the complete result before applying persistence caps;
+                # truncating structured JSON first could hide its sensitive keys.
+                persisted_content = redact_persisted_text(content)
+
+            if self.episodic_memory and persisted_content is not None:
                 target = state.get("target") or "unknown"
                 self.episodic_memory.record(
                     target=target,
                     event_type=f"tool:{tool_name}",
-                    content=content[:500],
+                    content=persisted_content[:500],
                 )
 
             if self.cost_tracker:
                 self.cost_tracker.record_tool_call(tool_name, 0)
 
-            if self.audit_logger:
+            if self.audit_logger and persisted_content is not None:
                 self.audit_logger.log_tool_call(
-                    tool_name=tool_name, args=tool_args, result=content[:2000]
+                    tool_name=tool_name,
+                    args=tool_args,
+                    result=persisted_content[:2000],
                 )
 
             if self.knowledge_graph and self.knowledge_graph_populator_fn:

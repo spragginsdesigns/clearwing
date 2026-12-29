@@ -304,6 +304,7 @@ class TestDenylist:
             "create_custom_tool",
             "connect_mcp_server",
             "kali_cleanup",
+            "recall_target_history",
         }
 
     def test_default_denied_tools_not_registered(self, monkeypatch):
@@ -314,12 +315,14 @@ class TestDenylist:
                 "create_custom_tool",
                 "connect_mcp_server",
                 "kali_cleanup",
+                "recall_target_history",
             ]
         )
         assert "validate_target" in server._tools
         assert "create_custom_tool" not in server._tools
         assert "connect_mcp_server" not in server._tools
         assert "kali_cleanup" not in server._tools
+        assert "recall_target_history" not in server._tools
 
     def test_denied_tool_not_in_tools_list(self, monkeypatch):
         monkeypatch.delenv("CLEARWING_MCP_DENIED_TOOLS", raising=False)

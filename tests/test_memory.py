@@ -1,5 +1,6 @@
 """Tests for the memory subsystem: SessionStore, EpisodicMemory, SemanticMemory, ContextSummarizer."""
 
+import json
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -170,6 +171,58 @@ class TestEpisodicMemory:
     def test_session_id_override(self):
         ep = self.mem.record("10.0.0.1", "note_added", "test", session_id="other")
         assert ep.session_id == "other"
+
+    def test_record_and_batch_redact_credentials(self):
+        content = json.dumps(
+            {
+                "session_cookies": [
+                    {"name": "sessionid", "value": "opaque-cookie", "request_id": 4}
+                ],
+                "total_tokens": 1,
+            }
+        )
+
+        recorded = self.mem.record("10.0.0.1", "tool:extract_session_tokens", content)
+        batched = self.mem.record_batch(
+            [
+                {
+                    "target": "10.0.0.2",
+                    "event_type": "tool:extract_session_tokens",
+                    "content": content,
+                }
+            ]
+        )[0]
+
+        assert json.loads(recorded.content)["session_cookies"][0]["value"] == (
+            "[REDACTED-SECRET]"
+        )
+        assert json.loads(batched.content)["session_cookies"][0]["value"] == (
+            "[REDACTED-SECRET]"
+        )
+        assert json.loads(recorded.content)["total_tokens"] == 1
+        assert self.mem.recall("10.0.0.1")[0].content == recorded.content
+
+    def test_legacy_rows_are_redacted_on_recall(self):
+        raw_content = json.dumps({"secret": "changeme", "status": "cracked"})
+        raw_metadata = json.dumps({"token": "legacy-token", "source": "jwt"})
+
+        episode = self.mem._row_to_episode(
+            (
+                1,
+                "10.0.0.1",
+                "legacy-session",
+                "2025-01-01T00:00:00+00:00",
+                "tool:jwt_crack_hmac_secret",
+                raw_content,
+                raw_metadata,
+            )
+        )
+
+        assert json.loads(episode.content) == {
+            "secret": "[REDACTED-SECRET]",
+            "status": "cracked",
+        }
+        assert episode.metadata == {"token": "[REDACTED-SECRET]", "source": "jwt"}
 
 
 # =========================================================================

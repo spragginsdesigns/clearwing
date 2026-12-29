@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from clearwing.data.fts import literal_fts_query
+from clearwing.reporting.safety import redact_persisted_text, redact_persisted_tree
 
 # Valid event types
 EVENT_TYPES = (
@@ -153,7 +154,9 @@ class EpisodicMemory:
         """Insert a new episode and return it."""
         sid = session_id or self.session_id
         ts = datetime.now(tz=timezone.utc).isoformat()
-        meta_json = json.dumps(metadata) if metadata else "{}"
+        safe_content = redact_persisted_text(content)
+        safe_metadata = redact_persisted_tree(metadata) if metadata else {}
+        meta_json = json.dumps(safe_metadata)
 
         with self._lock, self._get_connection() as conn:
             cursor = conn.execute(
@@ -161,7 +164,7 @@ class EpisodicMemory:
                 INSERT INTO episodes (target, session_id, timestamp, event_type, content, metadata_json)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (target, sid, ts, event_type, content, meta_json),
+                (target, sid, ts, event_type, safe_content, meta_json),
             )
             conn.commit()
             row_id = cursor.lastrowid
@@ -172,8 +175,8 @@ class EpisodicMemory:
             session_id=sid,
             timestamp=ts,
             event_type=event_type,
-            content=content,
-            metadata=metadata or {},
+            content=safe_content,
+            metadata=safe_metadata,
         )
 
     def record_batch(
@@ -192,8 +195,10 @@ class EpisodicMemory:
         for evt in events:
             sid = evt.get("session_id") or self.session_id
             meta = evt.get("metadata")
-            meta_json = json.dumps(meta) if meta else "{}"
-            rows.append((evt["target"], sid, ts, evt["event_type"], evt["content"], meta_json))
+            safe_metadata = redact_persisted_tree(meta) if meta else {}
+            meta_json = json.dumps(safe_metadata)
+            safe_content = redact_persisted_text(evt["content"])
+            rows.append((evt["target"], sid, ts, evt["event_type"], safe_content, meta_json))
 
         episodes: list[Episode] = []
         with self._lock, self._get_connection() as conn:
@@ -279,6 +284,6 @@ class EpisodicMemory:
             session_id=row[2],
             timestamp=row[3],
             event_type=row[4],
-            content=row[5],
-            metadata=json.loads(row[6]) if row[6] else {},
+            content=redact_persisted_text(row[5]),
+            metadata=redact_persisted_tree(json.loads(row[6])) if row[6] else {},
         )
