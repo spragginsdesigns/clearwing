@@ -232,6 +232,24 @@ class TestWebSocketFirstMessageAuth:
 
         assert closed.value.code == 1008
 
+    @pytest.mark.parametrize(
+        ("query", "headers"),
+        [
+            (f"api_key={API_KEY}", {}),
+            ("api_key=wrong", {}),
+            ("api_key=", {}),
+            (f"api_key={API_KEY}", AUTH),
+        ],
+    )
+    def test_query_key_is_refused_before_accept(self, client, query, headers):
+        with patch("clearwing.ui.web.app.create_agent") as create_agent:
+            with pytest.raises(WebSocketDisconnect) as closed:
+                with client.websocket_connect(f"/ws/agent?{query}", headers=headers):
+                    pass
+
+        assert closed.value.code == 1008
+        create_agent.assert_not_called()
+
     def test_handshake_header_still_authenticates(self, client):
         with (
             patch("clearwing.ui.web.app.create_agent", return_value=MagicMock()),

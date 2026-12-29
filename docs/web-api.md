@@ -46,10 +46,10 @@ not opened: `/api/operate*` and `/api/sessions*` answer `503`,
 
 A WebSocket client proves it knows the key in one of two ways:
 
-- **In the handshake**, for scripted clients: the `X-API-Key` header or
-  an `api_key` query parameter. A wrong key is refused before the socket
-  is accepted, which a client sees as HTTP `403`. Prefer the header: uvicorn and
-  most reverse proxies write the query string to their access logs.
+- **In the handshake**, for scripted clients: the `X-API-Key` header. A wrong
+  key is refused before the socket is accepted, which a client sees as HTTP
+  `403`. An `api_key` query parameter is always refused because uvicorn and
+  most reverse proxies write query strings to their access logs.
 - **In the first message**, for browsers, which cannot set headers on a
   WebSocket and should not put a key in a URL that gets logged:
 

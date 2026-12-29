@@ -755,8 +755,36 @@ Two environment variables on the server control what clients see:
   Setting it replaces the default:
   `create_custom_tool,connect_mcp_server,kali_cleanup,save_report`.
 - `CLEARWING_MCP_ALLOW_SOURCEHUNT=1` exposes `hunt_source_code` and
-  `list_sourcehunt_findings`. They stay hidden otherwise, because a client
-  could send any local folder to your model provider at your cost.
+  `list_sourcehunt_findings` only with a valid operator grant. The switch
+  alone leaves both tools hidden.
+
+### SourceHunt approvals
+
+SourceHunt is off by default, even with an empty denylist. The operator must
+also pass `--sourcehunt-grant DIRECTORY` to `clearwing mcp`. Use a new private
+directory outside the repository, with an absolute canonical path. Keep it
+under operator control, inaccessible to clients and outside any shared workspace.
+On POSIX use mode 0700 for the directory and 0600 for the two owner-only files.
+On Windows restrict access with the directory and file ACLs.
+
+- `grant.json` contains exactly five fields. Set `repository` to the canonical
+  absolute local directory and `files` to a nonempty JSON object mapping
+  relative filenames (forward slashes) to lowercase SHA-256 digests of their
+  approved bytes. Links and paths outside that directory are refused.
+  Set `provider` and `model` to `openai` / `gpt-5.4-mini` or
+  `anthropic` / `claude-sonnet-4-6`. Set `budget_cents` to a positive integer
+  in US cents. The spend ledger uses Clearwing's model prices. Use provider
+  limits as well to cover changes in billing.
+- `credential` contains only a dedicated, restricted API key for that provider.
+  Never put the key in the manifest, server arguments or chat.
+
+The server captures the approved bytes at startup. Both `hunt_source_code`
+and `list_sourcehunt_findings` accept only an empty argument object and
+remain subject to the denylist. Only a quick review is allowed. The first
+attempt creates a `spent` directory before starting the worker, consuming
+the entire authorization even if the attempt fails. Keep this marker across
+restarts. Issue a fresh grant for another review. Results are available only
+in the server instance that used the grant.
 
 ## `visualize` — callgraph or proof session as one HTML page
 
