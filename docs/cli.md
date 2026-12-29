@@ -226,6 +226,12 @@ IMPACTFUL, GENERAL. Gets only the finding report + PoC (not the
 discovery transcript) for independence. Calibration tracking targets
 89% agreement with human reviewers.
 
+A finding is confirmed only when every axis passes. An answer that skips an
+axis, or whose accept/reject decision contradicts its own axes, is
+inconclusive: the finding is neither verified nor rejected, and the run is
+reported as incomplete. A crash reproduced in the sandbox confirms the finding
+whatever the model answered.
+
 ### PoC stability (spec 010)
 
 ```bash

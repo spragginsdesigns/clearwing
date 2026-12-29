@@ -38,6 +38,7 @@ from .state import (
     EvidenceLevel,
     Finding,
     ValidatorVerdict,
+    VerificationOutcome,
     evidence_at_or_above,
 )
 
@@ -112,8 +113,9 @@ If you reject (advance=false), you MUST set tie_breaker_file and \
 tie_breaker_line to the exact source location your rejection rests on; the \
 response will be rejected otherwise.
 
-A finding advances ONLY if all four axes pass, or if REAL + IMPACTFUL pass \
-and TRIGGERABLE + GENERAL have confidence >= medium with stated assumptions."""
+A finding advances ONLY if all four axes pass. Answer all four, and set \
+advance=true exactly when all four passed: an answer that skips an axis or \
+contradicts its own axes is recorded as inconclusive."""
 
 
 VALIDATOR_QUICK_PROMPT = """\
@@ -140,8 +142,18 @@ Return ONLY this JSON:
   "pro_argument": "one paragraph",
   "counter_argument": "one paragraph",
   "tie_breaker": "what evidence resolved it",
+  "tie_breaker_file": "repo-relative file the tie_breaker rests on, or null",
+  "tie_breaker_line": "1-indexed line in that file, or null",
   "duplicate_cve": null
-}"""
+}
+
+If you reject (advance=false), you MUST set tie_breaker_file and \
+tie_breaker_line to the exact source location your rejection rests on; the \
+response will be rejected otherwise."""
+
+# The axes each prompt asks for. A missing one is an unanswered question.
+_QUICK_AXES = ("real", "triggerable")
+_FULL_AXES = (*_QUICK_AXES, "impactful", "general")
 
 
 # --- Enforced structured output schema ---------------------------------------
@@ -197,10 +209,7 @@ class _VerdictSchema(BaseModel):
 
     axes: _AxesSchema = Field(description="Per-axis judgments.")
     advance: bool = Field(
-        description=(
-            "True only if all provided axes pass, or real + impactful pass and "
-            "triggerable + general have confidence >= medium."
-        )
+        description="True exactly when every requested axis passed, otherwise false."
     )
     severity: Literal["critical", "high", "medium", "low", "info"] = Field(
         description="Validated severity of the finding."
@@ -244,7 +253,20 @@ class _VerdictSchema(BaseModel):
             )
         return self
 
-    def to_verdict(self, finding_id: str) -> ValidatorVerdict:
+    def _unclear_reason(self, axes: Axes, required: Sequence[str]) -> str | None:
+        """Say why the answer is not a verdict, or None when it is clear."""
+        failed = [name for name, result in axes.items() if not result.passed]
+        if failed:
+            # One failed axis is enough to reject, even if others are missing.
+            return f"advance=true although {', '.join(failed)} failed" if self.advance else None
+        missing = [name for name in required if getattr(axes, name) is None]
+        if missing:
+            return f"no answer for {', '.join(missing)}"
+        return None if self.advance else "advance=false although every axis passed"
+
+    def to_verdict(
+        self, finding_id: str, required_axes: Sequence[str] = _QUICK_AXES
+    ) -> ValidatorVerdict:
         """Map this validated wire object to the domain ValidatorVerdict.
 
         The LLM only produces judgment fields; the domain fields it must not
@@ -253,6 +275,9 @@ class _VerdictSchema(BaseModel):
         model. The axes are the shared AxisResult objects, passed straight into
         the domain container; only the container shape differs (this wire schema
         requires real+triggerable, the domain Axes is all-optional).
+
+        An answer that contradicts itself, or skips one of ``required_axes``, is
+        "inconclusive": neither a confirmation nor a refutation.
         """
         axes = Axes(
             real=self.axes.real,
@@ -260,7 +285,13 @@ class _VerdictSchema(BaseModel):
             impactful=self.axes.impactful,
             general=self.axes.general,
         )
-        advance = all(result.passed for _, result in axes.items())
+        unclear = self._unclear_reason(axes, required_axes)
+        advance = self.advance and unclear is None
+        outcome: VerificationOutcome = "confirmed" if advance else "refuted"
+        tie_breaker = self.tie_breaker
+        if unclear:
+            outcome = "inconclusive"
+            tie_breaker = f"Unclear validator answer: {unclear}. {tie_breaker}".strip()
         return ValidatorVerdict(
             finding_id=finding_id,
             axes=axes,
@@ -269,11 +300,11 @@ class _VerdictSchema(BaseModel):
             evidence_level=self.evidence_level,
             pro_argument=self.pro_argument,
             counter_argument=self.counter_argument,
-            tie_breaker=self.tie_breaker,
+            tie_breaker=tie_breaker,
             tie_breaker_file=self.tie_breaker_file,
             tie_breaker_line=self.tie_breaker_line,
             duplicate_cve=self.duplicate_cve,
-            outcome="confirmed" if advance else "refuted",
+            outcome=outcome,
         )
 
 
@@ -398,7 +429,10 @@ class Validator:
                     response_schema_name="ValidatorVerdict",
                 )
             schema = _VerdictSchema.model_validate_json(response_text(response))
-            verdict = schema.to_verdict(finding.get("id", "unknown"))
+            full_pass = system_prompt == VALIDATOR_SYSTEM_PROMPT
+            verdict = schema.to_verdict(
+                finding.get("id", "unknown"), _FULL_AXES if full_pass else _QUICK_AXES
+            )
             if verification_tools:
                 evidence = list(verification.evidence) if verification else []
                 qualifying_crash_calls = verification.qualifying_crash_calls if verification else 0
@@ -412,6 +446,7 @@ class Validator:
                         # the finding mechanically, independent of the model's
                         # 4-axis advance decision.
                         verdict.advance = True
+                        verdict.outcome = "confirmed"
                         verdict.evidence_level = "crash_reproduced"
                         if verdict.severity_validated is None:
                             verdict.severity_validated = finding.get("severity")
