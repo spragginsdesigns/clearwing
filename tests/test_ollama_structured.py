@@ -244,6 +244,28 @@ async def test_ollama_done_reason_reaches_the_completion_check(endpoint):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("timeout", [None, 10])
+@pytest.mark.parametrize(
+    ("metadata", "reason"),
+    [({"done_reason": "length"}, "truncated"), ({"done": False}, "incomplete_response")],
+)
+async def test_role_timeout_preserves_ollama_finish_reason(endpoint, timeout, metadata, reason):
+    client, requests, replies = endpoint
+    client.timeout_seconds = timeout
+    text = '{"score":42}'
+    replies.extend([{"message": {"role": "assistant", "content": text}, **metadata}, text])
+
+    with pytest.raises(native.StructuredReplyError, match=reason):
+        await client.aask_text(system="Quiz", user="Score", response_schema=Score)
+
+    # An incomplete answer must not poison the next successful call.
+    answer = await client.aask_text(system="Quiz", user="Score", response_schema=Score)
+    assert response_text(answer) == text
+    assert native.last_finish_reason() == "stop"
+    assert len(requests) == 2
+
+
+@pytest.mark.asyncio
 async def test_schema_error_does_not_echo_the_provider_body(unused_tcp_port):
     async def failing(request):
         return web.Response(status=500, text="Private example")
