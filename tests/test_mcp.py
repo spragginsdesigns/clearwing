@@ -304,6 +304,7 @@ class TestDenylist:
             "create_custom_tool",
             "connect_mcp_server",
             "kali_cleanup",
+            "save_report",
         }
 
     def test_default_denied_tools_not_registered(self, monkeypatch):
@@ -314,29 +315,31 @@ class TestDenylist:
                 "create_custom_tool",
                 "connect_mcp_server",
                 "kali_cleanup",
+                "save_report",
             ]
         )
         assert "validate_target" in server._tools
         assert "create_custom_tool" not in server._tools
         assert "connect_mcp_server" not in server._tools
         assert "kali_cleanup" not in server._tools
+        assert "save_report" not in server._tools
 
     def test_denied_tool_not_in_tools_list(self, monkeypatch):
         monkeypatch.delenv("CLEARWING_MCP_DENIED_TOOLS", raising=False)
-        server = self._build_real(["validate_target", "create_custom_tool"])
+        server = self._build_real(["validate_target", "save_report"])
         response = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
         names = {t["name"] for t in response["result"]["tools"]}
-        assert "create_custom_tool" not in names
+        assert "save_report" not in names
 
     def test_denied_tool_call_rejected(self, monkeypatch):
         monkeypatch.delenv("CLEARWING_MCP_DENIED_TOOLS", raising=False)
-        server = self._build_real(["create_custom_tool"])
+        server = self._build_real(["save_report"])
         response = server.handle_request(
             {
                 "jsonrpc": "2.0",
                 "id": 2,
                 "method": "tools/call",
-                "params": {"name": "create_custom_tool", "arguments": {}},
+                "params": {"name": "save_report", "arguments": {}},
             }
         )
         assert "error" in response

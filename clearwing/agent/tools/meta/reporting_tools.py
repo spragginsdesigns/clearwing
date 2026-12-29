@@ -31,7 +31,10 @@ def generate_report(format: str, scan_data: dict) -> str:
 
 @tool
 def save_report(filepath: str, format: str, scan_data: dict) -> str:
-    """Save a report to a file.
+    """Save a report to a host-selected file.
+
+    This tool is intentionally excluded from default agent and MCP registries.
+    Trusted host integrations must opt into exposing it.
 
     Args:
         filepath: Path to save the report file.
