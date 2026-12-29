@@ -1436,6 +1436,12 @@ class AsyncLLMClient:
         # gateways can also be brittle on reqwest/HTTP2/SSE, so they keep the
         # aiohttp chat/completions fallback below.
         try:
+            # genai-pyo3's ollama adapter drops response_json_spec, so a schema
+            # never reaches Ollama's top-level `format` field. Schema-carrying
+            # calls take Clearwing's own /api/chat transport; every other call
+            # stays on the adapter.
+            if self.provider_name == "ollama" and options.response_json_spec is not None:
+                return await self._ollama_schema_chat_http(request, options)
             if self.provider_name == "openai":
                 return await client.achat(self.model_name, request, options)
             return await client.achat_via_stream(self.model_name, request, options)
@@ -1607,6 +1613,177 @@ class AsyncLLMClient:
         if spec.description:
             json_schema["description"] = spec.description
         return {"type": "json_schema", "json_schema": json_schema}
+
+    def _ollama_format(self, spec: JsonSpec) -> dict[str, Any]:
+        """Ollama takes the JSON schema itself in its top-level ``format`` field."""
+        try:
+            schema = json.loads(spec.schema_json)
+        except json.JSONDecodeError:
+            schema = {"type": "object"}
+        return schema
+
+    def _ollama_message_body(
+        self,
+        message: ChatMessage,
+        tool_names_by_call_id: dict[str, str],
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"role": message.role, "content": message.content}
+        if message.tool_calls:
+            # Ollama takes tool arguments as an object rather than a JSON string
+            # and addresses calls within a message by position, not by id.
+            body["tool_calls"] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "index": index,
+                        "name": call.fn_name,
+                        "arguments": call.fn_arguments,
+                    },
+                }
+                for index, call in enumerate(message.tool_calls)
+            ]
+        if message.role == "tool" and message.tool_response_call_id:
+            # Ollama pairs a tool result with its call by name, not by call id.
+            tool_name = tool_names_by_call_id.get(message.tool_response_call_id)
+            if tool_name:
+                body["tool_name"] = tool_name
+        return body
+
+    def _ollama_chat_request_body(
+        self, request: ChatRequest, options: ChatOptions
+    ) -> dict[str, Any]:
+        messages: list[dict[str, Any]] = []
+        tool_names_by_call_id: dict[str, str] = {}
+        if request.system:
+            messages.append({"role": "system", "content": request.system})
+        for message in request.messages():
+            # Walk in order so each round's ids resolve to that round's names.
+            for call in message.tool_calls or []:
+                if call.call_id and call.fn_name:
+                    tool_names_by_call_id[call.call_id] = call.fn_name
+            messages.append(self._ollama_message_body(message, tool_names_by_call_id))
+
+        body: dict[str, Any] = {
+            "model": self.model_name,
+            "messages": messages,
+            "stream": False,
+        }
+        sampling: dict[str, Any] = {}
+        if options.temperature is not None:
+            sampling["temperature"] = options.temperature
+        if options.top_p is not None:
+            sampling["top_p"] = options.top_p
+        if options.stop_sequences:
+            sampling["stop"] = list(options.stop_sequences)
+        if options.seed is not None:
+            sampling["seed"] = options.seed
+        if sampling:
+            body["options"] = sampling
+        # Output-token caps stay absent: an Ollama num_predict would cut replies
+        # short, and Clearwing never asks for one.
+        if request.tools:
+            body["tools"] = [self._openai_tool_body(tool) for tool in request.tools]
+        # Ollama applies `format` through grammar-constrained decoding, and that
+        # grammar also reaches tool-call arguments: measured against Ollama
+        # 0.40.25, a request offering both tools and a schema answered a real
+        # call with arguments shaped like the schema instead of the tool. While
+        # tools are on the table the model must be free to call them, so the
+        # schema is withheld and only the final synthesis round (tools absent)
+        # carries it.
+        if not request.tools:
+            if options.response_json_spec is not None:
+                body["format"] = self._ollama_format(options.response_json_spec)
+            elif options.response_json_mode:
+                body["format"] = "json"
+        return body
+
+    def _chat_response_from_ollama_payload(self, payload: dict[str, Any]) -> ChatResponse:
+        message = payload.get("message") or {}
+        if payload.get("done", True) is False:
+            _LAST_FINISH_REASON.set("incomplete")
+        else:
+            _LAST_FINISH_REASON.set(payload.get("done_reason") or "stop")
+        tool_calls: list[dict[str, Any]] = []
+        for index, call in enumerate(message.get("tool_calls") or []):
+            function = call.get("function") or {}
+            tool_calls.append(
+                {
+                    # Older Ollama builds assign no ids; the assistant/tool
+                    # pairing only needs a stable key for the call it answers.
+                    "call_id": call.get("id") or f"ollama_call_{index}",
+                    "fn_name": function.get("name") or "",
+                    "fn_arguments": self._parse_openai_tool_arguments(function.get("arguments")),
+                }
+            )
+        prompt_tokens = payload.get("prompt_eval_count")
+        completion_tokens = payload.get("eval_count")
+        total_tokens = (
+            prompt_tokens + completion_tokens
+            if prompt_tokens is not None and completion_tokens is not None
+            else None
+        )
+        content: list[dict[str, Any]] = []
+        text = message.get("content")
+        if isinstance(text, str) and text:
+            content.append({"text": text})
+        for call in tool_calls:
+            if call["call_id"] and call["fn_name"]:
+                content.append({"tool_call": call})
+        return ChatResponse(
+            content=content or None,
+            reasoning_content=message.get("thinking") or None,
+            model_adapter_kind="ollama",
+            model_name=self.model_name,
+            provider_model_adapter_kind="ollama",
+            provider_model_name=payload.get("model") or self.model_name,
+            usage=Usage(
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                total_tokens=total_tokens,
+            ),
+        )
+
+    async def _ollama_schema_chat_http(
+        self,
+        request: ChatRequest,
+        options: ChatOptions,
+    ) -> ChatResponse:
+        """POST an Ollama ``/api/chat`` request that carries the reply schema.
+
+        genai-pyo3's ollama adapter drops ``response_json_spec`` (a JSON-mode
+        request only sends ``format: "json"``), so the requested shape never
+        reaches the model and every reply comes back unconstrained. Only
+        schema-carrying calls use this transport; unconstrained calls keep
+        using the adapter.
+        """
+        body = self._ollama_chat_request_body(request, options)
+        headers = {
+            "accept": "application/json",
+            "content-type": "application/json",
+            "user-agent": "clearwing (aiohttp ollama chat)",
+        }
+        if self._default_headers:
+            headers.update(self._default_headers)
+        base = self.base_url or "http://localhost:11434/"
+        url = urljoin(base if base.endswith("/") else f"{base}/", "api/chat")
+        timeout = aiohttp.ClientTimeout(
+            total=_LLM_TOTAL_TIMEOUT_SECONDS,
+            sock_connect=min(30.0, _LLM_CONNECT_TIMEOUT_SECONDS),
+            sock_read=_LLM_READ_TIMEOUT_SECONDS,
+        )
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(url, json=body, headers=headers) as resp:
+                if resp.status >= 400:
+                    # Status only: a provider body can quote the reply text.
+                    raise RuntimeError(f"Ollama chat failed with HTTP {resp.status}")
+                text = await resp.text()
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("Ollama chat returned a non-JSON response") from exc
+        if not isinstance(payload, dict):
+            raise RuntimeError("Ollama chat returned an unexpected payload")
+        return self._chat_response_from_ollama_payload(payload)
 
     async def _collect_openai_sse_response(
         self,

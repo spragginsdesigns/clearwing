@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 import pytest_asyncio
 from aiohttp import web
-from genai_pyo3 import ChatResponse, Usage
+from genai_pyo3 import ChatMessage, ChatResponse, ToolCall, Usage
 from pydantic import BaseModel
 
 from clearwing.llm import native
@@ -30,6 +30,16 @@ async def endpoint(unused_tcp_port):
         requests.append(await request.json())
         result = replies.pop(0)
         model = requests[-1]["model"]
+        final = {
+            "model": model,
+            "message": {"role": "assistant", "content": result},
+            "done": True,
+            "done_reason": "stop",
+            "prompt_eval_count": 12,
+            "eval_count": 5,
+        }
+        if not requests[-1].get("stream", True):
+            return web.json_response(final)
         frames = [
             {"model": model, "message": {"role": "assistant", "content": result}, "done": False},
             {
@@ -74,6 +84,151 @@ async def test_ollama_valid_reply_and_plain_text_keep_usage(endpoint):
     plain = await client.aask_text(system="Say hello", user="Hello")
     assert response_text(plain) == "Hello"
     assert len(requests) == 2
+    assert "format" in requests[0]
+    assert "format" not in requests[1]
+
+
+@pytest.mark.asyncio
+async def test_schema_call_puts_the_schema_in_ollama_format(endpoint):
+    client, requests, replies = endpoint
+    replies.append('{"score":42}')
+    await client.aask_text(system="Score the quiz", user="40+2", response_schema=Score)
+    assert requests[-1]["format"] == Score.model_json_schema()
+    assert requests[-1]["stream"] is False
+
+
+@pytest.mark.asyncio
+async def test_tool_round_offers_tools_and_pairs_results_by_name(endpoint):
+    client, requests, replies = endpoint
+    replies.extend(['{"score":42}', '{"score":42}'])
+    tool = SimpleNamespace(
+        name="probe",
+        description="Read one file",
+        schema={"type": "object", "properties": {"path": {"type": "string"}}},
+    )
+    history = [
+        ChatMessage("user", "Check the parser"),
+        ChatMessage(
+            "assistant",
+            "",
+            tool_calls=[
+                ToolCall("ollama_call_0", "read_source", json.dumps({"path": "parser.py"}))
+            ],
+        ),
+        ChatMessage("tool", '{"ok":true}', tool_response_call_id="ollama_call_0"),
+        # Ollama numbers calls per message, so a later round reuses the id.
+        ChatMessage(
+            "assistant",
+            "",
+            tool_calls=[ToolCall("ollama_call_0", "run_probe", json.dumps({"path": "parser.py"}))],
+        ),
+        ChatMessage("tool", '{"crash":true}', tool_response_call_id="ollama_call_0"),
+        ChatMessage("tool", '{"orphan":true}', tool_response_call_id="no_such_call"),
+    ]
+    await client.achat(messages=history, system="Verify", tools=[tool], response_schema=Score)
+    request = requests[-1]
+    assert request["tools"] == [
+        {
+            "type": "function",
+            "function": {
+                "name": "probe",
+                "description": "Read one file",
+                "parameters": {"type": "object", "properties": {"path": {"type": "string"}}},
+            },
+        }
+    ]
+    # The schema grammar would reshape tool-call arguments, so tool rounds omit it.
+    assert "format" not in request
+    assert request["messages"][2]["tool_calls"] == [
+        {
+            "type": "function",
+            "function": {"index": 0, "name": "read_source", "arguments": {"path": "parser.py"}},
+        }
+    ]
+    assert request["messages"][3] == {
+        "role": "tool",
+        "content": '{"ok":true}',
+        "tool_name": "read_source",
+    }
+    assert request["messages"][5] == {
+        "role": "tool",
+        "content": '{"crash":true}',
+        "tool_name": "run_probe",
+    }
+    assert request["messages"][6] == {"role": "tool", "content": '{"orphan":true}'}
+
+    # Once the caller drops tools for the synthesis round, the schema rides along.
+    await client.achat(messages=history[:1], system="Verify", tools=None, response_schema=Score)
+    final = requests[-1]
+    assert final["format"] == Score.model_json_schema()
+    assert "tools" not in final
+
+
+@pytest.mark.asyncio
+async def test_ollama_tool_calls_without_ids_keep_a_stable_pairing_key(endpoint):
+    client, _, _ = endpoint
+    response = client._chat_response_from_ollama_payload(
+        {
+            "model": "llama3.1:8b",
+            "message": {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {"function": {"name": "probe", "arguments": {"path": "a.py"}}},
+                    {"id": "call_9", "function": {"name": "note", "arguments": '{"text":"seen"}'}},
+                ],
+            },
+            "done": True,
+            "done_reason": "stop",
+            "prompt_eval_count": 7,
+            "eval_count": 3,
+        }
+    )
+    assert [(call.call_id, call.fn_name, call.fn_arguments) for call in response.tool_calls] == [
+        ("ollama_call_0", "probe", {"path": "a.py"}),
+        ("call_9", "note", {"text": "seen"}),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_ollama_done_reason_reaches_the_completion_check(endpoint):
+    client, _, _ = endpoint
+    response = client._chat_response_from_ollama_payload(
+        {
+            "message": {"role": "assistant", "content": '{"score":42}'},
+            "done": True,
+            "done_reason": "length",
+            "prompt_eval_count": 7,
+            "eval_count": 3,
+        }
+    )
+    with pytest.raises(native.StructuredReplyError, match="truncated"):
+        native._check_completion(response, native.last_finish_reason())
+
+
+@pytest.mark.asyncio
+async def test_schema_error_does_not_echo_the_provider_body(unused_tcp_port):
+    async def failing(request):
+        return web.Response(status=500, text="Private example")
+
+    app = web.Application()
+    app.router.add_post("/api/chat", failing)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", unused_tcp_port).start()
+        client = AsyncLLMClient(
+            provider_name="ollama",
+            model_name="llama3.1:8b",
+            api_key="",
+            base_url=f"http://127.0.0.1:{unused_tcp_port}/",
+            rate_limit_max_retries=0,
+        )
+        with pytest.raises(RuntimeError, match="HTTP 500") as exc:
+            await client.aask_text(system="Quiz", user="Score", response_schema=Score)
+        assert "Private example" not in str(exc.value)
+    finally:
+        await runner.cleanup()
 
 
 @pytest.mark.asyncio
