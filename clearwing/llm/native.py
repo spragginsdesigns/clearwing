@@ -33,7 +33,7 @@ from genai_pyo3 import (
 from openinference.instrumentation import get_input_attributes, get_output_attributes
 from pydantic import BaseModel, ConfigDict, RootModel, ValidationError
 
-from clearwing.observability.otel import get_oi_tracer
+from clearwing.observability.otel import get_oi_tracer, llm_span, record_llm_result
 
 from .budget import (
     BudgetReservation,
@@ -1447,7 +1447,15 @@ class AsyncLLMClient:
             # calls take Clearwing's own /api/chat transport; every other call
             # stays on the adapter.
             if self.provider_name == "ollama" and options.response_json_spec is not None:
-                return await self._ollama_schema_chat_http(request, options)
+                with llm_span(model=self.model_name, provider=self.provider_name) as span:
+                    response = await self._ollama_schema_chat_http(request, options)
+                    record_llm_result(
+                        span,
+                        input_tokens=response.usage.prompt_tokens or 0,
+                        output_tokens=response.usage.completion_tokens or 0,
+                        response_model=response.provider_model_name,
+                    )
+                    return response
             if self.provider_name == "openai":
                 return await client.achat(self.model_name, request, options)
             return await client.achat_via_stream(self.model_name, request, options)

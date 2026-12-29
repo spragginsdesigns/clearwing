@@ -7,10 +7,14 @@ import pytest
 import pytest_asyncio
 from aiohttp import web
 from genai_pyo3 import ChatMessage, ChatResponse, ToolCall, Usage
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pydantic import BaseModel
 
 from clearwing.llm import native
 from clearwing.llm.native import AsyncLLMClient, response_text
+from clearwing.observability import otel
 from clearwing.sourcehunt.dynamic_verification import run_tool_assisted_verification
 
 
@@ -98,6 +102,29 @@ async def test_schema_call_puts_the_schema_in_ollama_format(endpoint):
     await client.aask_text(system="Score the quiz", user="40+2", response_schema=Score)
     assert requests[-1]["format"] == Score.model_json_schema()
     assert requests[-1]["stream"] is False
+
+
+@pytest.mark.asyncio
+async def test_schema_call_traces_usage_without_prompt_or_reply(endpoint, monkeypatch):
+    client, _, replies = endpoint
+    replies.append('{"score":42}')
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    monkeypatch.setattr(otel, "get_tracer", provider.get_tracer)
+    try:
+        await client.aask_text(system="Quiz", user="Private question", response_schema=Score)
+        (span,) = exporter.get_finished_spans()
+        assert span.attributes["openinference.span.kind"] == "LLM"
+        assert span.attributes["gen_ai.provider.name"] == "ollama"
+        assert span.attributes["gen_ai.response.model"] == client.model_name
+        assert span.attributes["gen_ai.usage.input_tokens"] == 12
+        assert span.attributes["gen_ai.usage.output_tokens"] == 5
+        assert span.attributes["llm.token_count.total"] == 17
+        assert "Private question" not in span.to_json()
+        assert "score" not in span.to_json()
+    finally:
+        provider.shutdown()
 
 
 @pytest.mark.asyncio
