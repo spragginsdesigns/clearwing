@@ -14,7 +14,7 @@ from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 from urllib.parse import urljoin
 
 import aiohttp
@@ -31,7 +31,7 @@ from genai_pyo3 import (
     Usage,
 )
 from openinference.instrumentation import get_input_attributes, get_output_attributes
-from pydantic import BaseModel, ConfigDict, RootModel
+from pydantic import BaseModel, ConfigDict, RootModel, ValidationError
 
 from clearwing.observability.otel import get_oi_tracer
 
@@ -460,6 +460,45 @@ def response_text(response: ChatResponse) -> str:
     if first:
         return first
     return "\n".join(segment for segment in response.texts if segment)
+
+
+_Reply = TypeVar("_Reply", bound=BaseModel)
+
+
+class StructuredReplyError(ValueError):
+    """A stable error code without provider text or input data."""
+
+
+def _check_completion(response: ChatResponse, finish: str | None = None) -> None:
+    reasons = (
+        finish,
+        getattr(response, "finish_reason", None),
+        getattr(response, "done_reason", None),
+    )
+    if getattr(response, "refusal", None) or any(
+        r in ("refusal", "content_filter") for r in reasons
+    ):
+        raise StructuredReplyError("refused")
+    if any(r in ("length", "max_tokens", "max_output_tokens") for r in reasons):
+        raise StructuredReplyError("truncated")
+    if any(r in ("incomplete", "failed", "cancelled") for r in reasons):
+        raise StructuredReplyError("incomplete_response")
+
+
+def check_structured_reply(response: ChatResponse, schema: type[_Reply]) -> _Reply:
+    """Reject incomplete or invalid data without retaining the provider's response text."""
+    _check_completion(response)
+    if sum(bool(part.strip()) for part in getattr(response, "texts", []) or []) > 1:
+        raise StructuredReplyError("multiple_text_parts")
+    text = response_text(response)
+    if not text.strip():
+        raise StructuredReplyError("empty_response")
+    try:
+        return schema.model_validate_json(text)
+    except ValidationError as exc:
+        kind = exc.errors(include_input=False)[0]["type"]
+        reason = "invalid_json" if kind == "json_invalid" else "invalid_schema"
+    raise StructuredReplyError(reason)
 
 
 def _is_root_model_type(schema_model: type[BaseModel]) -> bool:
@@ -1001,7 +1040,7 @@ class AsyncLLMClient:
                 self.model_name,
                 self.provider_name,
                 elapsed_ms,
-                self._format_exc_chain(exc),
+                type(exc).__name__ if response_schema is not None else self._format_exc_chain(exc),
             )
             _record_call(self.model_name, elapsed_ms, None, None, 0, ok=False)
             raise
@@ -1036,7 +1075,9 @@ class AsyncLLMClient:
             ok=True,
             cached_tokens=cached_tokens,
         )
-
+        if response_schema is not None:
+            # Account for the call before rejecting a truncated or refused answer.
+            _check_completion(response, last_finish_reason())
         return response
 
     async def achat_stream(
@@ -1222,7 +1263,7 @@ class AsyncLLMClient:
         cache_prefix: bool = False,
         prompt_cache_key: str | None = None,
     ) -> ChatResponse:
-        return await self.achat(
+        response = await self.achat(
             messages=[ChatMessage("user", user)],
             system=system,
             temperature=temperature,
@@ -1233,6 +1274,9 @@ class AsyncLLMClient:
             cache_prefix=cache_prefix,
             prompt_cache_key=prompt_cache_key,
         )
+        if self.provider_name == "ollama" and response_schema is not None:
+            check_structured_reply(response, response_schema)
+        return response
 
     async def aask_json(
         self,
@@ -1248,9 +1292,10 @@ class AsyncLLMClient:
         cache_prefix: bool = False,
         prompt_cache_key: str | None = None,
     ) -> tuple[Any, ChatResponse]:
-        response = await self.aask_text(
+        # This entry point has its own JSON normalization and error contract.
+        response = await self.achat(
             system=system,
-            user=user,
+            messages=[ChatMessage("user", user)],
             temperature=temperature,
             max_tokens=max_tokens,
             response_schema=schema_model,
@@ -1580,6 +1625,7 @@ class AsyncLLMClient:
         # Chat/Completions SSE emits finish_reason on the terminating chunk only;
         # capture the last non-null value so we can surface it after the loop.
         stream_finish_reason: str | None = None
+        saw_refusal = False
         received_done = False
 
         async for raw_line in resp.content:
@@ -1644,6 +1690,8 @@ class AsyncLLMClient:
                 if reasoning:
                     reasoning_parts.append(reasoning)
                 self._merge_openai_tool_call_deltas(tool_call_parts, delta.get("tool_calls"))
+                if delta.get("refusal"):
+                    saw_refusal = True
                 if choice.get("finish_reason"):
                     stream_finish_reason = choice["finish_reason"]
 
@@ -1671,7 +1719,7 @@ class AsyncLLMClient:
                 provider_model=provider_model,
             )
 
-        _LAST_FINISH_REASON.set(stream_finish_reason)
+        _LAST_FINISH_REASON.set("refusal" if saw_refusal else stream_finish_reason)
         return self._chat_response_from_parts(
             text="".join(content_parts),
             reasoning_content="".join(reasoning_parts) or None,
@@ -1684,8 +1732,10 @@ class AsyncLLMClient:
         if "output" in payload or payload.get("object") == "response":
             return self._chat_response_from_responses_payload(payload)
         choice = (payload.get("choices") or [{}])[0]
-        _LAST_FINISH_REASON.set(choice.get("finish_reason"))
         message = choice.get("message") or {}
+        _LAST_FINISH_REASON.set(
+            "refusal" if message.get("refusal") else choice.get("finish_reason")
+        )
         text = self._extract_openai_message_text(message.get("content"))
         reasoning_content = message.get("reasoning_content") or message.get("reasoning")
         tool_calls = self._openai_tool_calls_from_message(message.get("tool_calls") or [])
@@ -1703,7 +1753,10 @@ class AsyncLLMClient:
         # on "incomplete" the reason (length/content_filter/etc.) lives under
         # `incomplete_details.reason`. Prefer the specific reason when present.
         incomplete_reason = (payload.get("incomplete_details") or {}).get("reason")
-        _LAST_FINISH_REASON.set(incomplete_reason or payload.get("status"))
+        finish = payload.get("status")
+        if incomplete_reason in ("max_output_tokens", "length", "max_tokens", "content_filter"):
+            finish = incomplete_reason
+        _LAST_FINISH_REASON.set(finish)
         text_parts: list[str] = []
         reasoning_parts: list[str] = []
         tool_calls: list[dict[str, Any]] = []
@@ -1712,7 +1765,9 @@ class AsyncLLMClient:
             if item_type == "message":
                 for part in item.get("content") or []:
                     part_type = part.get("type")
-                    if part_type in ("output_text", "text"):
+                    if part_type == "refusal":
+                        _LAST_FINISH_REASON.set("refusal")
+                    elif part_type in ("output_text", "text"):
                         text_parts.append(part.get("text") or "")
                     elif part_type in ("reasoning", "thinking"):
                         reasoning_parts.append(part.get("text") or part.get("thinking") or "")
@@ -1925,7 +1980,7 @@ class AsyncLLMClient:
                     delay,
                     attempt,
                     retry_limit,
-                    exc,
+                    type(exc).__name__,
                 )
                 await asyncio.sleep(delay)
 
