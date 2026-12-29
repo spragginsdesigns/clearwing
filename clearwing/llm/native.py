@@ -1410,12 +1410,18 @@ class AsyncLLMClient:
         # Role-level per-attempt wall clock (asyncio.wait_for), tighter than the
         # transport read/total timeouts baked into the Client. Unset -> no extra
         # cap. Applied per attempt so a retry gets a fresh budget.
-        if self.timeout_seconds:
-            return await asyncio.wait_for(
-                self._achat_provider_dispatch(client, request, options),
-                timeout=self.timeout_seconds,
-            )
-        return await self._achat_provider_dispatch(client, request, options)
+        if not self.timeout_seconds:
+            return await self._achat_provider_dispatch(client, request, options)
+
+        # On Python 3.10 and 3.11 wait_for runs the coroutine in a child task.
+        # Its ContextVar writes stay there, so return the finish reason too.
+        async def dispatch() -> tuple[ChatResponse, str | None]:
+            response = await self._achat_provider_dispatch(client, request, options)
+            return response, last_finish_reason()
+
+        response, finish = await asyncio.wait_for(dispatch(), timeout=self.timeout_seconds)
+        _LAST_FINISH_REASON.set(finish)
+        return response
 
     async def _achat_provider_dispatch(
         self,
