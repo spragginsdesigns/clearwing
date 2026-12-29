@@ -23,7 +23,7 @@ from clearwing.agent.tools import get_all_tools
 
 # Locked baseline as of Phase 4 start. Update this only when deliberately
 # adding or removing a tool from the network-agent registry.
-EXPECTED_TOOL_COUNT = 134
+EXPECTED_TOOL_COUNT = 133
 
 
 EXPECTED_TOOL_NAMES: frozenset[str] = frozenset(
@@ -51,7 +51,6 @@ EXPECTED_TOOL_NAMES: frozenset[str] = frozenset(
         "reset_callback_listeners",
         # reporting_tools
         "generate_report",
-        "save_report",
         "query_scan_history",
         "search_cves",
         # utility_tools
@@ -99,6 +98,12 @@ class TestToolRegistry:
         names = {t.name for t in tools}
         missing = EXPECTED_TOOL_NAMES - names
         assert not missing, f"core tools missing from registry: {missing}"
+
+    def test_host_file_writer_is_not_model_callable(self):
+        names = {tool.name for tool in get_all_tools()}
+
+        assert "generate_report" in names
+        assert "save_report" not in names
 
     def test_tool_names_are_unique(self):
         """No tool registers twice — `LangGraph.bind_tools()` uses the name

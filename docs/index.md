@@ -10,7 +10,7 @@ Clearwing is a dual-mode offensive-security tool:
 - **Network-pentest agent** — a ReAct-loop agent that scans live
   targets, enumerates services, detects vulnerabilities, attempts
   exploits, and writes reports. Runs on top of a Docker-sandboxed
-  Kali toolbox when one is configured. 134 tools, gated through a
+  Kali toolbox when one is configured. 133 tools, gated through a
   guardrail/approval layer so destructive operations pause for a
   human.
 - **Source-code hunter** — a file-parallel agent-driven
