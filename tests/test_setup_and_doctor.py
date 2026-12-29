@@ -36,6 +36,9 @@ from clearwing.ui.commands.doctor import (
 )
 from clearwing.ui.commands.setup import _mask_secret, _write_config
 
+posix_only = pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions")
+
+
 # --- Provider catalog ------------------------------------------------------
 
 
@@ -313,63 +316,83 @@ class TestWriteConfig:
             }
         }
 
-    @pytest.mark.skipif(os.name != "posix", reason="POSIX permission regression")
-    def test_literal_key_repairs_private_permissions(self, tmp_cli):
-        path = tmp_cli.config.DEFAULT_CONFIG_PATH
-        path.parent.mkdir(mode=0o755, parents=True)
-        path.write_text(yaml.safe_dump({"scanning": {"max_threads": 50}}))
-        path.chmod(0o644)
-
+    def _save_key(self, cli):
         _write_config(
-            tmp_cli,
+            cli,
             preset_by_key("anthropic"),
             base_url=None,
             api_key_literal="sk-ant-test",
             model="claude-sonnet-4-6",
         )
 
+    @posix_only
+    @pytest.mark.parametrize("mode", [0o755, 0o775, 0o777])
+    def test_literal_key_closes_an_owned_directory(self, tmp_cli, mode):
+        path = tmp_cli.config.DEFAULT_CONFIG_PATH
+        path.parent.mkdir(parents=True)
+        path.parent.chmod(mode)
+        path.write_text(yaml.safe_dump({"scanning": {"max_threads": 50}}))
+        path.chmod(0o644)
+
+        self._save_key(tmp_cli)
+
         assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
         data = yaml.safe_load(path.read_text())
         assert data["provider"]["api_key"] == "sk-ant-test"
         assert data["scanning"] == {"max_threads": 50}
+        assert [p.name for p in path.parent.iterdir()] == [path.name]
 
-    @pytest.mark.skipif(os.name != "posix", reason="POSIX symlink regression")
-    def test_rejects_symlinked_config_destination(self, tmp_path, tmp_cli):
+    @posix_only
+    def test_own_symlink_keeps_pointing_at_the_updated_file(self, tmp_path, tmp_cli):
         path = tmp_cli.config.DEFAULT_CONFIG_PATH
-        path.parent.mkdir(mode=0o700, parents=True)
-        outside = tmp_path / "outside.yaml"
-        outside.write_text("sentinel: unchanged\n")
+        path.parent.mkdir(parents=True)
+        dotfiles = tmp_path / "dotfiles"
+        dotfiles.mkdir()
+        dotfiles.chmod(0o755)
+        target = dotfiles / "clearwing.yaml"
+        target.write_text("scanning: {max_threads: 50}\n")
+        path.symlink_to(target)
+
+        self._save_key(tmp_cli)
+
+        assert path.is_symlink()
+        data = yaml.safe_load(target.read_text())
+        assert data["provider"]["api_key"] == "sk-ant-test"
+        assert data["scanning"] == {"max_threads": 50}
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
+        assert stat.S_IMODE(dotfiles.stat().st_mode) == 0o755
+
+    @posix_only
+    def test_another_accounts_symlink_is_refused(self, tmp_path, tmp_cli, monkeypatch):
+        path = tmp_cli.config.DEFAULT_CONFIG_PATH
+        path.parent.mkdir(parents=True)
+        path.parent.chmod(0o700)
+        outside = tmp_path / "outside"
+        outside.write_text("unchanged")
         path.symlink_to(outside)
+        monkeypatch.setattr(os, "geteuid", lambda: path.lstat().st_uid + 1)
 
-        with pytest.raises(OSError, match="regular file"):
-            _write_config(
-                tmp_cli,
-                preset_by_key("anthropic"),
-                base_url=None,
-                api_key_literal="sk-ant-test",
-                model="claude-sonnet-4-6",
-            )
+        with pytest.raises(PermissionError, match="another account's symlink"):
+            self._save_key(tmp_cli)
+        assert outside.read_text() == "unchanged"
 
-        assert outside.read_text() == "sentinel: unchanged\n"
+    @posix_only
+    @pytest.mark.parametrize(("mode", "saved"), [(0o777, False), (0o755, True), (0o1777, True)])
+    def test_directory_owned_by_another_account(self, tmp_cli, monkeypatch, mode, saved):
+        path = tmp_cli.config.DEFAULT_CONFIG_PATH
+        path.parent.mkdir(parents=True)
+        path.parent.chmod(mode)
+        monkeypatch.setattr(os, "geteuid", lambda: path.parent.stat().st_uid + 1)
 
-    @pytest.mark.skipif(os.name != "posix", reason="POSIX shared-directory regression")
-    def test_rejects_shared_config_directory(self, tmp_path, tmp_cli):
-        shared = tmp_path / "shared"
-        shared.mkdir(mode=0o777)
-        shared.chmod(0o777)
-        tmp_cli.config.DEFAULT_CONFIG_PATH = shared / "config.yaml"
-
-        with pytest.raises(PermissionError, match="writable by group or others"):
-            _write_config(
-                tmp_cli,
-                preset_by_key("anthropic"),
-                base_url=None,
-                api_key_literal="sk-ant-test",
-                model="claude-sonnet-4-6",
-            )
-
-        assert not tmp_cli.config.DEFAULT_CONFIG_PATH.exists()
+        if saved:
+            self._save_key(tmp_cli)
+            assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        else:
+            with pytest.raises(PermissionError, match="belongs to another account"):
+                self._save_key(tmp_cli)
+            assert not path.exists()
+        assert stat.S_IMODE(path.parent.stat().st_mode) == mode
 
 
 # --- Doctor: DoctorCheck + DoctorSection aggregation ---------------------

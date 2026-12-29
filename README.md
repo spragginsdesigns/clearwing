@@ -75,7 +75,7 @@ Sourcehunt exports findings as **SARIF**, **Markdown**, or **JSON**.
 <details>
 <summary><strong>Project capabilities</strong></summary>
 
-- **Network-pentest agent** — a ReAct-loop agent with 134 bind-tools
+- **Network-pentest agent** — a ReAct-loop agent with 132 built-in tools
   that scans live targets, detects services and vulnerabilities,
   runs sandboxed Kali tools, attempts exploits (gated through a
   human-approval guardrail), and writes reports to a persistent
@@ -373,7 +373,7 @@ and self-hosted provider configuration.
 ┌──────────────────────┐      ┌────────────────────────────────┐
 │ Network-pentest agent│      │ Source-code hunter             │
 │ clearwing.agent.graph│      │ clearwing.sourcehunt.runner    │
-│  (134 tools, ReAct)  │      │                                │
+│  (132 tools, ReAct)  │      │                                │
 │                      │      │ preprocess → rank → pool →     │
 │                      │      │   hunter → verify → exploit →  │
 │                      │      │   variant loop → auto-patch →  │

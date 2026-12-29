@@ -213,7 +213,7 @@ def _get_analysis_tools() -> list[Any]:
 
 
 def get_all_tools() -> list[Any]:
-    """Return all built-in agent tools."""
+    """Return the built-in tools that model-driven agents may invoke."""
     from .data.knowledge_tools import query_knowledge_graph
     from .data.memory_tools import recall_target_history, search_knowledge, store_knowledge
     from .exploit.exploit_search import get_exploit_search_tools
@@ -228,7 +228,7 @@ def get_all_tools() -> list[Any]:
     from .exploit.payload_tools import get_payload_tools
     from .meta.ot_tools import get_ot_tools
     from .meta.remediation_tools import get_remediation_tools
-    from .meta.reporting_tools import generate_report, query_scan_history, save_report, search_cves
+    from .meta.reporting_tools import generate_report, query_scan_history, search_cves
     from .meta.sourcehunt_tools import get_sourcehunt_tools
     from .meta.utility_tools import calculate_severity, validate_target
     from .meta.wargame_tools import get_wargame_tools
@@ -238,7 +238,7 @@ def get_all_tools() -> list[Any]:
         start_callback_listener,
     )
     from .ops.dynamic_tool_creator import create_custom_tool, list_custom_tools
-    from .ops.kali_docker_tool import kali_cleanup, kali_execute, kali_install_tool, kali_setup
+    from .ops.kali_docker_tool import kali_execute, kali_install_tool, kali_setup
     from .ops.mcp_tools import get_mcp_tools
     from .ops.skill_tools import load_skills
     from .recon.pivot_tools import get_pivot_tools
@@ -265,12 +265,10 @@ def get_all_tools() -> list[Any]:
         kali_setup,
         kali_execute,
         kali_install_tool,
-        kali_cleanup,
         start_callback_listener,
         check_callback_received,
         reset_callback_listeners,
         generate_report,
-        save_report,
         query_scan_history,
         search_cves,
         validate_target,

@@ -13,7 +13,7 @@ from rich.prompt import Confirm, Prompt
 from clearwing.agent.graph import create_agent
 from clearwing.agent.runtime import Command
 from clearwing.agent.tools.ops.dynamic_tool_creator import get_custom_tools
-from clearwing.agent.tools.ops.kali_docker_tool import kali_cleanup
+from clearwing.agent.tools.ops.kali_docker_tool import kali_session
 from clearwing.data.memory import SessionStore
 from clearwing.observability.telemetry import CostTracker
 from clearwing.ui.tui import ClearwingApp
@@ -75,13 +75,12 @@ def handle(cli, args):
     else:
         session = store.create(target=args.target or "", model=args.model)
 
-    # Launch TUI or legacy mode
-    use_tui = not getattr(args, "no_tui", False)
-    if use_tui:
-        _run_tui(cli, args, session)
-        return
-
-    _run_interactive_legacy(cli, args, session)
+    # Prompt only after Textual has restored the terminal.
+    with kali_session(lambda prompt: Confirm.ask(escape(prompt), default=False)):
+        if getattr(args, "no_tui", False):
+            _run_interactive_legacy(cli, args, session)
+        else:
+            _run_tui(cli, args, session)
 
 
 def _preflight_check(cli, args) -> bool:
@@ -314,18 +313,6 @@ def _run_interactive_legacy(cli, args, session=None):
         except Exception as e:
             cli.console.print(f"[red]Error: {escape(str(e))}[/red]")
             continue
-
-    # Cleanup Kali container if active
-    try:
-        final_state = graph.get_state(config)
-        container_id = None
-        if hasattr(final_state, "values"):
-            container_id = final_state.values.get("kali_container_id")
-        if container_id:
-            cli.console.print("[dim]Cleaning up Kali container...[/dim]")
-            kali_cleanup.invoke({"container_id": container_id})
-    except Exception:
-        logger.debug("Kali container cleanup failed", exc_info=True)
 
     # Final session save
     if session:

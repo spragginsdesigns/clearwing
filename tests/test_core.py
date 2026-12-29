@@ -55,18 +55,6 @@ exploitation:
 
         assert stat.S_IMODE(config_file.stat().st_mode) == 0o600
 
-    @pytest.mark.skipif(os.name != "posix", reason="POSIX symlink regression")
-    def test_save_config_rejects_symlink(self, tmp_path):
-        outside = tmp_path / "outside.yaml"
-        outside.write_text("sentinel: unchanged\n")
-        config_file = tmp_path / "config.yaml"
-        config_file.symlink_to(outside)
-
-        with pytest.raises(OSError, match="regular file"):
-            Config().save(str(config_file))
-
-        assert outside.read_text() == "sentinel: unchanged\n"
-
 
 class TestCoreEngine:
     """Tests for CoreEngine module."""

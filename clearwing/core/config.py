@@ -8,136 +8,62 @@ from typing import Any
 import yaml  # type: ignore[import-untyped]
 
 
-def _validate_private_config_directory(info: os.stat_result, directory: Path) -> None:
-    """Reject directories another local account could modify."""
-    if not stat.S_ISDIR(info.st_mode):
-        raise OSError(f"config directory must be a real directory: {directory}")
-    getuid = getattr(os, "getuid", None)
-    if getuid is not None and info.st_uid != getuid():
-        raise PermissionError(f"config directory is not owned by the current user: {directory}")
-    if info.st_mode & 0o022:
+def _make_private_directory(directory: Path) -> None:
+    """Create a config directory, or close an existing one to other accounts."""
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name != "posix":
+        return  # Windows reports every directory as world-writable.
+    info = directory.stat()
+    # A sticky directory such as /tmp is shared on purpose, and other accounts
+    # cannot replace our file there.
+    if info.st_mode & stat.S_ISVTX or not info.st_mode & 0o077:
+        return
+    if info.st_uid == os.geteuid():
+        directory.chmod(0o700)
+    elif info.st_mode & 0o022:
         raise PermissionError(
-            f"config directory must not be writable by group or others: {directory}"
+            f"refusing to save credentials in {directory}: it belongs to another "
+            "account and others can write to it"
         )
 
 
-def _open_private_config_directory(directory: Path) -> int | None:
-    """Create and lock down a config directory, returning a POSIX directory fd."""
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    initial = directory.lstat()
-    _validate_private_config_directory(initial, directory)
-
-    if os.name != "posix":
-        os.chmod(directory, 0o700)
-        return None
-
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    directory_fd = os.open(directory, flags)
-    try:
-        opened = os.fstat(directory_fd)
-        if (opened.st_dev, opened.st_ino) != (initial.st_dev, initial.st_ino):
-            raise OSError(f"config directory changed while opening it: {directory}")
-        _validate_private_config_directory(opened, directory)
-        os.fchmod(directory_fd, 0o700)
-        return directory_fd
-    except BaseException:
-        os.close(directory_fd)
-        raise
-
-
-def _read_private_config(path: Path, directory_fd: int | None) -> dict[str, Any]:
-    """Read a regular config file without following a destination symlink."""
-    if directory_fd is None:
-        try:
-            info = path.lstat()
-        except FileNotFoundError:
-            return {}
-        if not stat.S_ISREG(info.st_mode):
-            raise OSError(f"config path must be a regular file: {path}")
-        with path.open(encoding="utf-8") as stream:
-            try:
-                loaded = yaml.safe_load(stream) or {}
-            except (UnicodeError, yaml.YAMLError):
-                return {}
-        return loaded if isinstance(loaded, dict) else {}
-
-    try:
-        info = os.stat(path.name, dir_fd=directory_fd, follow_symlinks=False)
-    except FileNotFoundError:
-        return {}
-    if not stat.S_ISREG(info.st_mode):
+def _write_private_file(path: Path, content: str) -> None:
+    """Atomically replace *path* with a file only its owner can read."""
+    if path.is_symlink():
+        # Follow a link the user made, such as one into a dotfiles repository.
+        # Someone else's link could point the write at any file we own.
+        if os.name == "posix" and path.lstat().st_uid != os.geteuid():
+            raise PermissionError(f"refusing to follow another account's symlink: {path}")
+        path = path.resolve()
+    if path.exists() and not path.is_file():
         raise OSError(f"config path must be a regular file: {path}")
 
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = os.open(path.name, flags, dir_fd=directory_fd)
-    try:
-        opened = os.fstat(descriptor)
-        if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
-            raise OSError(f"config file changed while opening it: {path}")
-        with os.fdopen(descriptor, encoding="utf-8") as stream:
-            descriptor = -1
-            try:
-                loaded = yaml.safe_load(stream) or {}
-            except (UnicodeError, yaml.YAMLError):
-                return {}
-    finally:
-        if descriptor >= 0:
-            os.close(descriptor)
-    return loaded if isinstance(loaded, dict) else {}
-
-
-def _atomic_write_private_config(path: Path, content: str, directory_fd: int | None) -> None:
-    """Atomically replace a config file with an owner-only regular file."""
+    # mkstemp creates the file with mode 0600, so the key is never exposed.
     descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    temporary_name = Path(temporary).name
     try:
-        if os.name == "posix":
-            os.fchmod(descriptor, 0o600)
-        else:
-            os.chmod(temporary, 0o600)
-        if directory_fd is not None:
-            opened = os.fstat(descriptor)
-            created = os.stat(temporary_name, dir_fd=directory_fd, follow_symlinks=False)
-            if (opened.st_dev, opened.st_ino) != (created.st_dev, created.st_ino):
-                raise OSError(f"config directory changed while creating a file: {path.parent}")
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            descriptor = -1
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        if directory_fd is None:
-            os.replace(temporary, path)
-        else:
-            os.replace(
-                temporary_name,
-                path.name,
-                src_dir_fd=directory_fd,
-                dst_dir_fd=directory_fd,
-            )
-    finally:
-        if descriptor >= 0:
-            os.close(descriptor)
-        try:
-            if directory_fd is None:
-                os.unlink(temporary)
-            else:
-                os.unlink(temporary_name, dir_fd=directory_fd)
-        except FileNotFoundError:
-            pass
+        os.replace(temporary, path)
+    except BaseException:
+        os.unlink(temporary)
+        raise
 
 
-def update_private_config(path: str | Path, updates: dict[str, Any]) -> None:
+def update_private_config(path: Path, updates: dict[str, Any]) -> None:
     """Merge top-level sections into an owner-only YAML config file."""
-    target = Path(path)
-    directory_fd = _open_private_config_directory(target.parent)
-    try:
-        existing = _read_private_config(target, directory_fd)
-        existing.update(updates)
-        content = yaml.safe_dump(existing, default_flow_style=False, sort_keys=True)
-        _atomic_write_private_config(target, content, directory_fd)
-    finally:
-        if directory_fd is not None:
-            os.close(directory_fd)
+    _make_private_directory(path.parent)
+    existing: dict[str, Any] = {}
+    if path.is_file():
+        try:
+            loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (UnicodeError, yaml.YAMLError):
+            loaded = None
+        if isinstance(loaded, dict):
+            existing = loaded
+    existing.update(updates)
+    _write_private_file(path, yaml.safe_dump(existing, default_flow_style=False, sort_keys=True))
 
 
 def clearwing_home() -> Path:
@@ -390,15 +316,7 @@ class Config:
         """Save current configuration to a YAML file."""
         path = Path(config_file)
         path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            info = path.lstat()
-        except FileNotFoundError:
-            pass
-        else:
-            if not stat.S_ISREG(info.st_mode):
-                raise OSError(f"config path must be a regular file: {path}")
-        content = yaml.dump(self.config, default_flow_style=False)
-        _atomic_write_private_config(path, content, None)
+        _write_private_file(path, yaml.dump(self.config, default_flow_style=False))
 
     def get(self, *keys: str, default: Any = None) -> Any:
         """Get a configuration value by nested keys."""
