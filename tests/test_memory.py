@@ -1,5 +1,6 @@
 """Tests for the memory subsystem: SessionStore, EpisodicMemory, SemanticMemory, ContextSummarizer."""
 
+import json
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -171,6 +172,54 @@ class TestEpisodicMemory:
         ep = self.mem.record("10.0.0.1", "note_added", "test", session_id="other")
         assert ep.session_id == "other"
 
+    def test_record_and_batch_redact_credentials(self):
+        content = json.dumps(
+            {
+                "session_cookies": [
+                    {"name": "sessionid", "value": "opaque-cookie", "request_id": 4}
+                ],
+                "total_tokens": 1,
+            }
+        )
+
+        recorded = self.mem.record("10.0.0.1", "tool:extract_session_tokens", content)
+        batched = self.mem.record_batch(
+            [
+                {
+                    "target": "10.0.0.2",
+                    "event_type": "tool:extract_session_tokens",
+                    "content": content,
+                }
+            ]
+        )[0]
+
+        assert json.loads(recorded.content)["session_cookies"][0]["value"] == ("[REDACTED-SECRET]")
+        assert json.loads(batched.content)["session_cookies"][0]["value"] == ("[REDACTED-SECRET]")
+        assert json.loads(recorded.content)["total_tokens"] == 1
+        assert self.mem.recall("10.0.0.1")[0].content == recorded.content
+
+    def test_legacy_rows_are_redacted_on_recall(self):
+        raw_content = json.dumps({"secret": "changeme", "status": "cracked"})
+        raw_metadata = json.dumps({"token": "legacy-token", "source": "jwt"})
+
+        episode = self.mem._row_to_episode(
+            (
+                1,
+                "10.0.0.1",
+                "legacy-session",
+                "2025-01-01T00:00:00+00:00",
+                "tool:jwt_crack_hmac_secret",
+                raw_content,
+                raw_metadata,
+            )
+        )
+
+        assert json.loads(episode.content) == {
+            "secret": "[REDACTED-SECRET]",
+            "status": "cracked",
+        }
+        assert episode.metadata == {"token": "[REDACTED-SECRET]", "source": "jwt"}
+
 
 # =========================================================================
 # SemanticMemory
@@ -185,6 +234,19 @@ class TestSemanticMemory:
         SemanticMemory._model = None
         SemanticMemory._model_checked = False
         self.mem = SemanticMemory(db_path=self.db_path)
+
+    def test_credentials_are_hidden_on_store_and_in_old_rows(self):
+        stored = self.mem.store(
+            "target_profiles", "gateway password=SENTINEL9", {"token": "SENTINEL9"}
+        )
+        with self.mem._get_connection() as conn:
+            raw = conn.execute("SELECT content, metadata_json FROM knowledge").fetchone()
+            assert "SENTINEL9" not in "".join(raw)
+            conn.execute("UPDATE knowledge SET content = 'gateway password=SENTINEL9'")
+
+        found = self.mem.search("gateway")[0]
+        assert found.content == stored.content == "gateway password=[REDACTED-SECRET]"
+        assert found.metadata == {"token": "[REDACTED-SECRET]"}
 
     def test_store_and_search(self):
         self.mem.store("successful_exploits", "Used SQL injection on port 3306 to dump database")

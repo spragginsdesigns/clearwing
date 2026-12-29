@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from clearwing.data.fts import literal_fts_query
+from clearwing.reporting.persisted import redact_persisted_text, redact_persisted_tree
 
 # Knowledge categories
 CATEGORIES = (
@@ -162,8 +163,10 @@ class SemanticMemory:
         metadata: dict | None = None,
     ) -> Knowledge:
         """Persist a piece of knowledge, optionally with an embedding vector."""
+        content = redact_persisted_text(content)
+        metadata = redact_persisted_tree(metadata or {})
         ts = datetime.now(tz=timezone.utc).isoformat()
-        meta_json = json.dumps(metadata) if metadata else "{}"
+        meta_json = json.dumps(metadata)
         embedding = self._encode(content)
 
         with self._lock, self._get_connection() as conn:
@@ -303,7 +306,8 @@ class SemanticMemory:
         return Knowledge(
             id=row[0],
             category=row[1],
-            content=row[2],
-            metadata=json.loads(row[4]) if row[4] else {},
+            # Rows saved before redaction existed can still hold credentials.
+            content=redact_persisted_text(row[2]),
+            metadata=redact_persisted_tree(json.loads(row[4])) if row[4] else {},
             created_at=row[5],
         )

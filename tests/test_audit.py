@@ -158,6 +158,32 @@ class TestAuditLogger:
         entry = logger.log_tool_call("test", {}, long_result)
         assert len(entry.tool_result) == 2000
 
+    def test_tool_call_redacts_credentials_before_write(self, logger):
+        result = json.dumps(
+            {
+                "bearer_tokens": [
+                    {
+                        "value": "Bearer alphabeticcredential",
+                        "url": "https://target.test/api",
+                    }
+                ],
+                "total_tokens": 1,
+            }
+        )
+
+        entry = logger.log_tool_call(
+            "extract_session_tokens",
+            {"token": "argument-secret", "target": "target.test"},
+            result,
+        )
+        persisted = logger.read_log()[0]
+
+        assert entry.tool_args == {"token": "[REDACTED-SECRET]", "target": "target.test"}
+        assert json.loads(entry.tool_result)["bearer_tokens"][0]["value"] == ("[REDACTED-SECRET]")
+        assert persisted.tool_args == entry.tool_args
+        assert persisted.tool_result == entry.tool_result
+        assert json.loads(entry.tool_result)["total_tokens"] == 1
+
     def test_entry_count(self, logger):
         assert logger.entry_count == 0
         logger.log("event1")

@@ -6,10 +6,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from clearwing.agent.tools.hunt.deep_agent import _cap_output
 from clearwing.agent.tools.hunt.discovery import build_discovery_tools
 from clearwing.agent.tools.hunt.sandbox import HunterContext
 from clearwing.reporting import ReportGenerator
+from clearwing.reporting.persisted import redact_persisted_text
 from clearwing.reporting.safety import redact_text
 from clearwing.sourcehunt.disclosure import (
     DisclosureBundle,
@@ -38,6 +41,89 @@ def test_redaction_is_precise_and_idempotent() -> None:
     assert "id=123456789" in redacted
     assert "timestamp=1712345678901" in redacted
     assert redact_text(redacted) == redacted
+
+
+def test_persisted_redaction_masks_structured_credentials() -> None:
+    payload = {
+        "bearer_tokens": [
+            {
+                "type": "bearer",
+                "value": "Bearer alphabeticcredential",
+                "request_id": 7,
+                "url": "https://target.test/api",
+            }
+        ],
+        "session_cookies": [{"name": "sessionid", "value": "opaque-cookie-value", "request_id": 7}],
+        "auth_headers": [{"header": "X-Auth-Token", "value": "opaque-header-value"}],
+        "request_headers": {"X-Auth-Token": "custom-header-value"},
+        "browser_result": [
+            {"name": "sid", "value": "browser-cookie-value", "domain": "target.test"}
+        ],
+        "cookies": {"sid": "mapped-cookie-value"},
+        "certificate_names": [{"type": "DNS", "value": "target.test"}],
+        "secret": "changeme",
+        "total_tokens": 3,
+    }
+
+    redacted = json.loads(redact_persisted_text(json.dumps(payload)))
+
+    assert redacted["bearer_tokens"][0]["value"] == "[REDACTED-SECRET]"
+    assert redacted["session_cookies"][0]["value"] == "[REDACTED-SECRET]"
+    assert redacted["auth_headers"][0]["value"] == "[REDACTED-SECRET]"
+    assert redacted["request_headers"]["X-Auth-Token"] == "[REDACTED-SECRET]"
+    assert redacted["browser_result"][0]["value"] == "[REDACTED-SECRET]"
+    assert redacted["cookies"]["sid"] == "[REDACTED-SECRET]"
+    assert redacted["secret"] == "[REDACTED-SECRET]"
+    assert redacted["bearer_tokens"][0]["url"] == "https://target.test/api"
+    assert redacted["certificate_names"][0]["value"] == "target.test"
+    assert redacted["total_tokens"] == 3
+
+
+def test_persisted_redaction_masks_unstructured_credentials() -> None:
+    redacted = redact_persisted_text("Authorization: Bearer alphabeticcredential Cookie: changeme")
+
+    assert "alphabeticcredential" not in redacted
+    assert "changeme" not in redacted
+    assert "Bearer [REDACTED-AUTHORIZATION]" in redacted
+    assert "Cookie: [REDACTED-SECRET]" in redacted
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Cookie: theme=dark; sid=SENTINEL9",
+        "GET /cb?access_token=SENTINEL9&state=ok",
+        json.dumps({"body": json.dumps({"password": "SENTINEL9"})}),
+        json.dumps({"note": "x", "session_cookies": [{"name": "sid", "value": "SENTINEL9"}]})[:-6],
+        "{'password': 'SENTINEL9'}",
+        "{(1, 2): 'token=SENTINEL9'}",
+        "X-Api-Key: SENTINEL9",
+    ],
+)
+def test_persisted_redaction_hides_the_secret_wherever_it_sits(text: str) -> None:
+    redacted = redact_persisted_text(text)
+
+    assert "SENTINEL" not in redacted
+    assert "REDACTED" in redacted
+    assert redact_persisted_text(redacted) == redacted
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "80/tcp open http Apache 2.4.49",
+        "if token == expected: pass",
+        '{"a": 1}, {"b": 2}',
+        '{"total_tokens": 3, "city": "Zürich"}',
+    ],
+)
+def test_persisted_redaction_leaves_ordinary_results_alone(text: str) -> None:
+    assert redact_persisted_text(text) == text
+
+
+def test_report_redaction_leaves_source_code_alone() -> None:
+    source = "token = next_token(parser);\ncookie = parse_cookie(header);"
+    assert redact_text(source) == source
 
 
 def test_sourcehunt_outputs_redact_and_neutralize_markdown(tmp_path: Path) -> None:
