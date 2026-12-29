@@ -10,10 +10,18 @@ _DEFAULT_DENIED_TOOLS = (
     "recall_target_history,search_knowledge"
 )
 
+# Source hunts read any local folder and spend the configured model budget, so
+# they need their own opt-in. Replacing the denylist must not expose them.
+_SOURCEHUNT_TOOLS = frozenset({"hunt_source_code", "list_sourcehunt_findings"})
+_ALLOW_SOURCEHUNT_ENV = "CLEARWING_MCP_ALLOW_SOURCEHUNT"
+
 
 def _denied_tools() -> set[str]:
     raw = os.environ.get("CLEARWING_MCP_DENIED_TOOLS", _DEFAULT_DENIED_TOOLS)
-    return {t.strip() for t in raw.split(",") if t.strip()}
+    denied = {t.strip() for t in raw.split(",") if t.strip()}
+    if os.environ.get(_ALLOW_SOURCEHUNT_ENV) != "1":
+        denied |= _SOURCEHUNT_TOOLS
+    return denied
 
 
 class MCPServer:
@@ -57,6 +65,9 @@ class MCPServer:
         ``_DEFAULT_DENIED_TOOLS``) are skipped so the MCP surface cannot be used
         to spawn processes, register runtime code, tear down the isolation
         container, write host files, or read what earlier sessions saved.
+
+        Source hunt tools are also skipped unless
+        ``CLEARWING_MCP_ALLOW_SOURCEHUNT=1`` is set.
         """
         from clearwing.agent.tools import get_all_tools
 
