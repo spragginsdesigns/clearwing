@@ -40,7 +40,7 @@ class ExploratoryProposal(StrictModel):
 
 
 class ExplorationOutput(StrictModel):
-    proposals: list[ExploratoryProposal] = Field(default_factory=list)
+    proposals: list[ExploratoryProposal]
     ignored_areas: list[str] = Field(default_factory=list)
     proposed_new_invariant_families: list[str] = Field(default_factory=list)
 
@@ -79,16 +79,19 @@ invariant family whenever possible."""
             "completeness": completeness.model_dump(mode="json"),
             "permitted_result": "candidate proposals only",
         }
-        response = await self.llm.aask_text(
-            system=self.SYSTEM_PROMPT,
-            user=json.dumps(packet, indent=2, default=str),
-            response_schema=ExplorationOutput,
-            response_schema_name="ExploratoryCandidateProposals",
-        )
-        output = check_structured_reply(response, ExplorationOutput)
-        # Absence is not a negative answer, even though Pydantic supplies a default.
-        if "proposals" not in output.model_fields_set:
-            raise StructuredReplyError("missing_proposals")
+        # Ollama validates inside aask_text. Other clients may return raw text.
+        try:
+            response = await self.llm.aask_text(
+                system=self.SYSTEM_PROMPT,
+                user=json.dumps(packet, indent=2, default=str),
+                response_schema=ExplorationOutput,
+                response_schema_name="ExploratoryCandidateProposals",
+            )
+            output = check_structured_reply(response, ExplorationOutput)
+        except StructuredReplyError as exc:
+            if exc.missing_field == "proposals":
+                raise StructuredReplyError("missing_proposals") from None
+            raise
         allowed = {fact.id for fact in selected}
         candidates: list[Candidate] = []
         for proposal in output.proposals:
