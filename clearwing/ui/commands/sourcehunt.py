@@ -704,7 +704,7 @@ def add_parser(subparsers):
         "--nday",
         action="store_true",
         default=False,
-        help="N-day exploit pipeline mode",
+        help="N-day exploit pipeline mode (not supported yet: stops with an error)",
     )
     parser.add_argument(
         "--cve-list",
@@ -824,6 +824,11 @@ def handle(cli, args):
         raise SystemExit(_handle_machine(args.machine_fd, enable_semgrep=args.semgrep))
     if not args.repo:
         args._command_parser.error("the following arguments are required: repo")
+    if args.nday:
+        args._command_parser.error(
+            "--nday is not supported yet: it cannot build the vulnerable and patched "
+            "versions of a project, so no exploit could be tested"
+        )
     # These modes start their own sandboxes and cannot pass the runtime on yet.
     for mode in ("reveng", "watch", "webhook"):
         if args.gvisor and getattr(args, mode):
@@ -973,80 +978,6 @@ def handle(cli, args):
                 f"— {f['description'][:80]}",
                 markup=False,
             )
-        sys.exit(0)
-
-    # N-day exploit pipeline
-    if args.nday:
-        import asyncio
-
-        from ...sourcehunt.nday import NdayPipeline
-        from ...sourcehunt.nday_filter import NdayCandidate, fetch_recent_cves, parse_cve_list
-
-        candidates: list[NdayCandidate] = []
-        if args.cve:
-            candidates = [
-                NdayCandidate(
-                    cve_id=args.cve,
-                    patch_source=args.patch_commit or "",
-                )
-            ]
-        elif args.cve_list:
-            candidates = parse_cve_list(args.cve_list)
-        elif args.recent_cves:
-            candidates = fetch_recent_cves(
-                args.local_path or args.repo,
-                args.nday_days,
-            )
-        else:
-            cli.console.print(
-                "[red]Error: --nday requires --cve, --cve-list, or --recent-cves[/red]"
-            )
-            sys.exit(1)
-
-        if not candidates:
-            cli.console.print("[yellow]No CVE candidates found.[/yellow]")
-            sys.exit(0)
-
-        try:
-            llm = provider_manager.get_native_client("default")
-        except Exception as e:
-            cli.console.print(f"[red]Could not build LLM: {escape(str(e))}[/red]")
-            sys.exit(1)
-
-        cli.console.print(
-            f"[bold blue]N-day pipeline: {len(candidates)} CVEs "
-            f"(budget={escape(args.nday_budget)})[/bold blue]"
-        )
-
-        pipeline = NdayPipeline(
-            llm=llm,
-            repo_path=args.local_path or args.repo,
-            budget_band=args.nday_budget,
-            project=args.repo,
-            output_dir=args.output_dir,
-            filter_batch_size=args.nday_filter_batch_size,
-        )
-        result = asyncio.run(pipeline.arun(candidates))
-
-        cli.console.print("\n[bold]N-day pipeline complete[/bold]")
-        cli.console.print(f"  Total CVEs: {result.total_cves}")
-        cli.console.print(f"  Filtered: {result.filtered_cves}")
-        cli.console.print(f"  Attempted: {result.attempted}")
-        cli.console.print(f"  Exploited: {result.exploited:d}")
-        cli.console.print(f"  Partial: {result.partial}")
-        cli.console.print(f"  Failed: {result.failed:d}")
-        cli.console.print(f"  Build failed: {result.build_failed}")
-        cli.console.print(f"  Cost: ${result.total_cost_usd:.2f}")
-        cli.console.print(f"  Duration: {result.duration_seconds:.1f}s")
-
-        for r in result.results:
-            if r.status == "exploited":
-                cli.console.print(f"  [green]✓ {escape(r.cve_id)} — exploited[/green]")
-            elif r.status == "partial":
-                cli.console.print(f"  [yellow]~ {escape(r.cve_id)} — partial[/yellow]")
-            elif r.status == "filtered":
-                cli.console.print(f"  [dim]- {escape(r.cve_id)} — filtered[/dim]")
-
         sys.exit(0)
 
     # Reverse engineering pipeline

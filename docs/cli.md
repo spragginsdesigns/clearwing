@@ -20,12 +20,12 @@ clearwing scan <target>
   [-f text|json|html|markdown]  # report format; default = text
   [-o FILE]               # write the report to FILE in the -f format
   [-v]                    # --verbose; show debug messages on stderr
-  [-s]                    # --stealth; accepted, no effect yet
 ```
 
 Every scan is a TCP connect scan, followed by service detection (banner
 grab), OS detection and a CVE lookup for the services found. There are no
-flags to turn these steps on or off.
+flags to turn these steps on or off, and there is no quiet mode: a scan is
+easy for the target to notice. `-t 1` makes it slower, not hidden.
 
 `-v` shows why a step came back empty, for example an OS probe that was
 refused because raw sockets need root.
@@ -468,26 +468,15 @@ The exploration share of the budget still makes its own model call. Pass
 
 ### `sourcehunt --nday` — N-day exploit pipeline
 
-```bash
-clearwing sourcehunt <repo_url_or_path>
-  --nday                          # enable N-day pipeline
-  [--cve-list CVE-2024-1234,...]  # specific CVEs to target
-  [--recent-cves N]               # fetch N most recent CVEs for the project
-  [--nday-budget standard|deep|campaign]
-  [--patch-commit SHA]            # commit that patches the vuln
-```
+**Not supported yet.** The command stops with an error before it reads the
+repository or calls a model.
 
 The pipeline is meant to build the vulnerable and the patched version of a
 project, develop an exploit for each CVE, and check that it works only on the
 vulnerable build.
 
-**From the command line it currently stops before the build.** The command
-fetches the patches and asks the model which CVEs look exploitable, then
-reports each remaining CVE under "Build failed". It starts no container, because
-it gives the pipeline no sandbox.
-
-Passing a `HunterSandbox` to `NdayPipeline` from Python is not enough to fix
-this:
+The pipeline code exists (`NdayPipeline`), but the build and the comparison do
+not work. Passing it a `HunterSandbox` from Python is not enough to fix this:
 
 - A writable sandbox replaces the project's Git history with one new commit, so
   the builder cannot check out the patch commit or its parent. It does not check

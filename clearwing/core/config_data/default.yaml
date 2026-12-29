@@ -26,7 +26,6 @@ scanning:
   scan_timeout: 1
   max_threads: 100
   retry_count: 2
-  stealth_mode: false
 
 exploitation:
   auto_exploit: false

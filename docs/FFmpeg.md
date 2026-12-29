@@ -888,45 +888,15 @@ opens draft pull requests via the `gh` CLI (requires `gh auth login`).
 
 ## N-Day Exploit Pipeline (Post-Fix)
 
-After the blind experiment, use the N-day pipeline to develop a working
-exploit against the known vulnerability. This is explicitly non-blind:
-
-```bash
-cd ~/clearwing-cases/ffmpeg-h264/ffmpeg-vuln
-git switch --detach 795bccdaf57772b1803914dee2f32d52776518e2
-
-clearwing sourcehunt "$FFMPEG_DIR" \
-  --nday \
-  --cve CVE-2025-XXXXX \
-  --patch-commit 39e1969303a0b9ec5fb5f5eb643bf7a5b69c0a89 \
-  --nday-budget deep \
-  --exploit-budget deep \
-  --output-dir "$CASE_DIR/results-nday"
-```
-
 The N-day pipeline is meant to build the vulnerable version, develop an
 exploit with the agentic exploiter, and validate it against the patched
-version. The command currently stops before the build and reports each CVE
-as "Build failed"; see [`sourcehunt --nday`](cli.md#sourcehunt---nday--n-day-exploit-pipeline).
+version. It is not supported yet: `sourcehunt --nday` stops with an error. See
+[`sourcehunt --nday`](cli.md#sourcehunt---nday--n-day-exploit-pipeline).
 
-Budget bands for `--nday-budget` and `--exploit-budget`:
-- `standard` — $25 / 1 hour per CVE
-- `deep` — $200 / 4 hours per CVE (default)
-- `campaign` — $2000 / 12 hours per CVE
-
-For batch N-day runs across multiple CVEs:
-
-```bash
-clearwing sourcehunt "$FFMPEG_DIR" \
-  --nday \
-  --cve-list cves.txt \
-  --nday-budget deep \
-  --output-dir "$CASE_DIR/results-nday-batch"
-```
-
-The `--cve-list` file has one entry per line: `CVE-ID [commit_sha]`.
-Or use `--recent-cves --nday-days 90` to auto-discover CVEs from git
-history.
+Budget bands for `--exploit-budget`:
+- `standard` — $25 / 1 hour per finding
+- `deep` — $200 / 4 hours per finding
+- `campaign` — $2000 / 12 hours per finding
 
 ## Retro-Hunt (Non-Blind Control)
 
