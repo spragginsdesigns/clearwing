@@ -1413,7 +1413,7 @@ class SourceHuntRunner:
         if proof_result.incomplete:
             pipeline_status.record_degraded(
                 "proof",
-                "Residual obligation graph and incomplete certificates were retained",
+                "Proof assessment incomplete. Check the session manifest for errors and unresolved checks.",
             )
             self._emit_stage(
                 "proof",

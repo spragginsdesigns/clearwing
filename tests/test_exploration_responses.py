@@ -1,0 +1,110 @@
+"""An absent or unusable response cannot count as a negative assessment."""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from clearwing.sourcehunt.proof import Action, ProofFlowRunner, ProofRunConfig, ProofStore
+
+
+class Reply:
+    def __init__(self, text, **metadata):
+        self.response = SimpleNamespace(first_text=text, texts=[text], **metadata)
+        self.calls = 0
+
+    async def aask_text(self, **kwargs):
+        self.calls += 1
+        return self.response
+
+
+async def run_case(tmp_path, client):
+    source = tmp_path / "puzzle"
+    source.mkdir()
+    (source / "piece.py").write_text("def turn(n):\n    return n + 1\n")
+    result = await ProofFlowRunner(
+        repo_url=str(source),
+        config=ProofRunConfig(output_dir=str(tmp_path / "runs")),
+        model_client_factory=lambda role: client if role == "proof_exploration" else None,
+    ).arun()
+    session = tmp_path / "runs" / result.session_id
+    manifest = json.loads((session / "manifest.json").read_text())
+    actions = list(ProofStore(session).latest(Action).values())
+    return result, manifest, actions, session
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "metadata", "expected"),
+    [
+        ("{}", {}, "missing_proposals"),
+        ('{"ignored_areas":[]}', {}, "missing_proposals"),
+        ('{"proposals":null}', {}, "invalid_schema"),
+        ('{"proposals":[{}]}', {}, "invalid_schema"),
+        ("", {}, "empty_response"),
+        ("I cannot answer. Private example.", {}, "invalid_json"),
+        ('{"proposals":[]}', {"refusal": "Private example"}, "refused"),
+        ('{"proposals":[]}', {"finish_reason": "length"}, "truncated"),
+    ],
+)
+async def test_unusable_reply_is_incomplete(tmp_path, text, metadata, expected, caplog):
+    client = Reply(text, **metadata)
+    result, manifest, actions, session = await run_case(tmp_path, client)
+    assert client.calls == 1
+    assert result.status == manifest["status"] == "incomplete"
+    assert result.errors == manifest["errors"] == [{"stage": "exploration", "reason": expected}]
+    assert manifest["exploration"]["outcome"] == expected
+    assert len(actions) == 1 and actions[0].status == "failed"
+    assert actions[0].error == expected
+    assert "Assessment incomplete" in (session / "report.md").read_text(encoding="utf-8")
+    assert not (session / "exploration/result.json").exists()
+    assert "Private example" not in caplog.text + json.dumps(manifest)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rejected", [False, True])
+async def test_explicit_empty_and_filtered_proposals_remain_distinct(tmp_path, rejected):
+    item = {
+        "title": "Puzzle rule",
+        "suspected_mechanism": "turn",
+        "invariant_families": ["unknown"],
+        "cited_fact_ids": [],
+    }
+    client = Reply(json.dumps({"proposals": [item] if rejected else []}))
+    result, manifest, actions, session = await run_case(tmp_path, client)
+    assert result.status == "completed" and not result.errors
+    assert actions[0].status == "completed"
+    assert manifest["exploration"] == {
+        "outcome": "filtered" if rejected else "explicit_empty",
+        "proposed": int(rejected),
+        "accepted": 0,
+    }
+    saved = json.loads((session / "exploration/result.json").read_text())
+    assert saved["accepted_candidate_ids"] == []
+
+
+@pytest.mark.asyncio
+async def test_no_model_is_not_a_failed_model_call(tmp_path):
+    result, manifest, actions, _ = await run_case(tmp_path, None)
+    assert result.status == "completed" and not result.errors and not actions
+    assert "exploration" not in manifest
+
+
+@pytest.mark.asyncio
+async def test_exploration_factory_failure_is_not_disabled(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "piece.py").write_text("def turn(n):\n    return n + 1\n")
+
+    def broken(role):
+        raise RuntimeError("Private example")
+
+    result = await ProofFlowRunner(
+        repo_url=str(repo),
+        config=ProofRunConfig(output_dir=str(tmp_path / "output")),
+        model_client_factory=broken,
+    ).arun()
+    assert result.incomplete
+    assert result.errors == [{"stage": "exploration", "reason": "client_unavailable"}]

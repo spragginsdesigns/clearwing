@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import Field
 
-from clearwing.llm.native import response_text
+from clearwing.llm.native import StructuredReplyError, check_structured_reply
 
 from .models import Candidate, CompletenessManifest, Fact, StrictModel
 
@@ -85,7 +85,10 @@ invariant family whenever possible."""
             response_schema=ExplorationOutput,
             response_schema_name="ExploratoryCandidateProposals",
         )
-        output = ExplorationOutput.model_validate_json(response_text(response))
+        output = check_structured_reply(response, ExplorationOutput)
+        # Absence is not a negative answer, even though Pydantic supplies a default.
+        if "proposals" not in output.model_fields_set:
+            raise StructuredReplyError("missing_proposals")
         allowed = {fact.id for fact in selected}
         candidates: list[Candidate] = []
         for proposal in output.proposals:

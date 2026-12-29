@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from clearwing.llm.budget import spend_metadata
+from clearwing.llm.native import StructuredReplyError
 from clearwing.sandbox.container import SandboxConfig
 from clearwing.sandbox.hunter_sandbox import HunterSandbox
 
@@ -421,13 +422,21 @@ class ProofFlowRunner:
                 extraction.facts,
             )
             generated_candidates = list(generation.candidates)
-            exploration_client = self._model_client("proof_exploration")
             exploration_cap = int(self.config.max_actions * self.config.exploration_fraction)
+            exploration_failure = ""
+            exploration_client = None
             if (
-                exploration_client is not None
+                self.model_client_factory
                 and exploration_cap > 0
                 and self.config.max_model_calls > 0
             ):
+                try:
+                    exploration_client = self.model_client_factory("proof_exploration")
+                except Exception:
+                    exploration_failure = "Assessment incomplete. Exploration client unavailable."
+                    manifest["exploration"] = {"outcome": "client_unavailable"}
+                    errors.append({"stage": "exploration", "reason": "client_unavailable"})
+            if exploration_client is not None:
                 exploration_action = Action(
                     snapshot_id=snapshot.id,
                     candidate_id="session-exploration",
@@ -480,6 +489,13 @@ class ProofFlowRunner:
                         media_type="application/json",
                         name="exploration-context.json",
                     )
+                    proposal_count = len(exploration_output.proposals)
+                    outcome = "accepted" if proposed else "filtered"
+                    manifest["exploration"] = {
+                        "outcome": outcome if proposal_count else "explicit_empty",
+                        "proposed": proposal_count,
+                        "accepted": len(proposed),
+                    }
                     store.write_json(
                         "exploration/result.json",
                         {
@@ -499,12 +515,17 @@ class ProofFlowRunner:
                         )
                     )
                 except Exception as exc:
-                    logger.warning("Bounded exploratory lane failed", exc_info=True)
+                    # Provider errors and validation tracebacks can contain source text.
+                    reason = str(exc) if isinstance(exc, StructuredReplyError) else "request_failed"
+                    exploration_failure = f"Assessment incomplete. Exploration failed ({reason})."
+                    manifest["exploration"] = {"outcome": reason}
+                    errors.append({"stage": "exploration", "reason": reason})
+                    logger.warning("Bounded exploratory lane failed (%s)", reason)
                     store.append(
                         revise(
                             running_exploration,
                             status=ActionStatus.FAILED,
-                            error=str(exc),
+                            error=reason,
                         )
                     )
             store.write_json(
@@ -731,7 +752,7 @@ class ProofFlowRunner:
                 certificates,
                 candidates,
                 extraction.facts,
-                note=reuse_summary,
+                note=" ".join(filter(None, (reuse_summary, exploration_failure))),
             )
             metrics_path, metrics = ProofTelemetryCompiler(store).write()
             paths["metrics"] = metrics_path
@@ -767,7 +788,8 @@ class ProofFlowRunner:
             paths["retrospectives"] = retrospective_path
             status = (
                 "incomplete"
-                if any(
+                if exploration_failure
+                or any(
                     certificate.kind == CertificateKind.INCOMPLETE
                     for certificate in compiled_certificates
                 )
