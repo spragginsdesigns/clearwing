@@ -1,3 +1,6 @@
+import os
+import stat
+
 import pytest
 
 from clearwing.core import Config, CoreEngine, ScanConfig
@@ -41,6 +44,28 @@ exploitation:
         config.set("scanning", "max_threads", value=200)
         config.save(str(config_file))
         assert config_file.exists()
+
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX permission regression")
+    def test_save_config_uses_owner_only_file(self, tmp_path):
+        config_file = tmp_path / "config.yaml"
+        config = Config()
+        config.set("provider", "api_key", value="sk-test")
+
+        config.save(str(config_file))
+
+        assert stat.S_IMODE(config_file.stat().st_mode) == 0o600
+
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX symlink regression")
+    def test_save_config_rejects_symlink(self, tmp_path):
+        outside = tmp_path / "outside.yaml"
+        outside.write_text("sentinel: unchanged\n")
+        config_file = tmp_path / "config.yaml"
+        config_file.symlink_to(outside)
+
+        with pytest.raises(OSError, match="regular file"):
+            Config().save(str(config_file))
+
+        assert outside.read_text() == "sentinel: unchanged\n"
 
 
 class TestCoreEngine:

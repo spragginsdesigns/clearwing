@@ -16,6 +16,8 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
+import stat
 from pathlib import Path
 from unittest.mock import patch
 
@@ -310,6 +312,64 @@ class TestWriteConfig:
                 "adapter": "openai_codex",
             }
         }
+
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX permission regression")
+    def test_literal_key_repairs_private_permissions(self, tmp_cli):
+        path = tmp_cli.config.DEFAULT_CONFIG_PATH
+        path.parent.mkdir(mode=0o755, parents=True)
+        path.write_text(yaml.safe_dump({"scanning": {"max_threads": 50}}))
+        path.chmod(0o644)
+
+        _write_config(
+            tmp_cli,
+            preset_by_key("anthropic"),
+            base_url=None,
+            api_key_literal="sk-ant-test",
+            model="claude-sonnet-4-6",
+        )
+
+        assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        data = yaml.safe_load(path.read_text())
+        assert data["provider"]["api_key"] == "sk-ant-test"
+        assert data["scanning"] == {"max_threads": 50}
+
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX symlink regression")
+    def test_rejects_symlinked_config_destination(self, tmp_path, tmp_cli):
+        path = tmp_cli.config.DEFAULT_CONFIG_PATH
+        path.parent.mkdir(mode=0o700, parents=True)
+        outside = tmp_path / "outside.yaml"
+        outside.write_text("sentinel: unchanged\n")
+        path.symlink_to(outside)
+
+        with pytest.raises(OSError, match="regular file"):
+            _write_config(
+                tmp_cli,
+                preset_by_key("anthropic"),
+                base_url=None,
+                api_key_literal="sk-ant-test",
+                model="claude-sonnet-4-6",
+            )
+
+        assert outside.read_text() == "sentinel: unchanged\n"
+
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX shared-directory regression")
+    def test_rejects_shared_config_directory(self, tmp_path, tmp_cli):
+        shared = tmp_path / "shared"
+        shared.mkdir(mode=0o777)
+        shared.chmod(0o777)
+        tmp_cli.config.DEFAULT_CONFIG_PATH = shared / "config.yaml"
+
+        with pytest.raises(PermissionError, match="writable by group or others"):
+            _write_config(
+                tmp_cli,
+                preset_by_key("anthropic"),
+                base_url=None,
+                api_key_literal="sk-ant-test",
+                model="claude-sonnet-4-6",
+            )
+
+        assert not tmp_cli.config.DEFAULT_CONFIG_PATH.exists()
 
 
 # --- Doctor: DoctorCheck + DoctorSection aggregation ---------------------

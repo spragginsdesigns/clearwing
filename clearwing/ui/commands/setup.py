@@ -431,8 +431,6 @@ def _write_config(
     merged default config (including the 1024-port scanning defaults),
     which would balloon the file to ~1000 lines for a 3-key write.
     """
-    import yaml
-
     provider_section: dict[str, str] = {}
     if preset.auth_flow:
         provider_section["auth"] = preset.auth_flow
@@ -449,20 +447,9 @@ def _write_config(
         provider_section["adapter"] = preset.provider_adapter
 
     path = cli.config.DEFAULT_CONFIG_PATH
-    path.parent.mkdir(parents=True, exist_ok=True)
+    from clearwing.core.config import update_private_config
 
-    # Read existing file (if any), merge provider:, write back.
-    existing: dict = {}
-    if path.exists():
-        try:
-            loaded = yaml.safe_load(path.read_text()) or {}
-            if isinstance(loaded, dict):
-                existing = loaded
-        except Exception:
-            existing = {}
-
-    existing["provider"] = provider_section
-    path.write_text(yaml.safe_dump(existing, default_flow_style=False, sort_keys=True))
+    update_private_config(path, {"provider": provider_section})
 
     # Keep the in-memory Config object in sync for the current process.
     cli.config.set("provider", value=provider_section)
@@ -525,21 +512,11 @@ def _maybe_configure_model_roles(cli, console: Console, primary: ProviderPreset)
 
 def _write_model_roles(cli, provider_keys: list[str]) -> None:
     """Merge a ``model_roles:`` block into config.yaml, preserving the rest."""
-    import yaml
+    from clearwing.core.config import update_private_config
 
     path = cli.config.DEFAULT_CONFIG_PATH
-    path.parent.mkdir(parents=True, exist_ok=True)
-    existing: dict = {}
-    if path.exists():
-        try:
-            loaded = yaml.safe_load(path.read_text()) or {}
-            if isinstance(loaded, dict):
-                existing = loaded
-        except Exception:
-            existing = {}
     block = {"providers": provider_keys}
-    existing["model_roles"] = block
-    path.write_text(yaml.safe_dump(existing, default_flow_style=False, sort_keys=True))
+    update_private_config(path, {"model_roles": block})
     cli.config.set("model_roles", value=block)
 
 
