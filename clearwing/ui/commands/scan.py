@@ -20,9 +20,6 @@ def add_parser(subparsers):
     parser.add_argument(
         "-t", "--threads", type=int, default=100, help="Number of concurrent threads"
     )
-    parser.add_argument(
-        "-s", "--stealth", action="store_true", help="Accepted, but has no effect yet"
-    )
     parser.add_argument("-e", "--exploit", action="store_true", help="Attempt exploitation")
     parser.add_argument("-o", "--output", help="Output file for report")
     parser.add_argument(
@@ -54,7 +51,6 @@ def handle(cli, args):
         target=args.target,
         ports=ports,
         threads=args.threads,
-        stealth_mode=args.stealth,
         exploit=args.exploit,
         verbose=args.verbose,
     )

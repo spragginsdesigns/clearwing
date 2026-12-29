@@ -90,7 +90,6 @@ class ScanConfig:
     output_file: str | None = None
     log_file: str | None = None
     verbose: bool = False
-    stealth_mode: bool = False
     decoy_count: int = 0
     fragment_packets: bool = False
 

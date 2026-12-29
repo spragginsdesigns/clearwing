@@ -10,7 +10,7 @@ Features added in specs 001–018 with happy-path user acceptance testing proced
 
 | # | Feature | CLI Command | Dependencies |
 |---|---------|-------------|--------------|
-| 1 | N-day exploit pipeline | `clearwing sourcehunt --nday --cve-list` | Docker, build toolchain |
+| 1 | N-day exploit pipeline | Not supported yet | Docker, build toolchain |
 | 2 | Reverse engineering pipeline | `clearwing sourcehunt --reveng --arch x86_64` | Ghidra, Java |
 | 3 | Campaign orchestration | `clearwing campaign run campaign.yaml` | LLM API |
 | 4 | Disclosure workflow | `clearwing disclose queue/review/validate/reject/send/status/timeline/verify/commitments` | None |
@@ -62,23 +62,9 @@ Features added in specs 001–018 with happy-path user acceptance testing proced
 
 ### 1. N-Day Exploit Pipeline
 
-This procedure cannot pass yet: the command stops before the build and reports
-each CVE as "Build failed". See
+Not supported yet: the command stops with an error, so there is no procedure
+to run. See
 [`sourcehunt --nday`](cli.md#sourcehunt---nday--n-day-exploit-pipeline).
-
-```bash
-# Prereqs: Docker running, LLM API key set
-clearwing sourcehunt https://github.com/curl/curl \
-    --nday --cve-list CVE-2023-38545 \
-    --depth standard --output-dir ./results/nday
-
-# Verify:
-# - Vulnerable version built successfully (check logs for "build complete")
-# - Exploit attempt ran against vulnerable version
-# - Validation ran against patched version
-# - Report generated at ./results/nday/sh-*/
-ls ./results/nday/sh-*/report.md
-```
 
 ### 2. Reverse Engineering Pipeline
 

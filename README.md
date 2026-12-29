@@ -93,9 +93,9 @@ Sourcehunt exports findings as **SARIF**, **Markdown**, or **JSON**.
   large files, cross-subsystem hunting, a shared findings pool with
   root-cause deduplication, multi-turn agentic exploit development,
   and human-in-the-loop exploit elaboration.
-- **N-day exploit pipeline** — given CVE IDs, builds the
-  vulnerable version, develops working exploits, and validates
-  against the patched version to confirm the fix.
+- **N-day exploit pipeline (not supported yet)** — meant to build
+  the vulnerable version for a CVE, develop an exploit, and check it
+  against the patched version. `sourcehunt --nday` stops with an error.
 - **Reverse engineering pipeline** — decompiles closed-source
   ELF binaries via Ghidra, reconstructs plausible source with an
   LLM, then hunts vulnerabilities using a hybrid source + binary
@@ -214,10 +214,6 @@ clearwing sourcehunt /path/to/project \
     --flow proof \
     --compile-commands compile_commands.json \
     --budget 50
-
-# N-day exploit pipeline — build and exploit known CVEs
-clearwing sourcehunt https://github.com/example/project \
-    --nday --cve-list CVE-2024-1234,CVE-2024-5678
 
 # Reverse engineering — hunt vulnerabilities in closed-source binaries
 clearwing sourcehunt /path/to/binary --reveng --arch x86_64
