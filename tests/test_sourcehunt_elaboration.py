@@ -28,7 +28,7 @@ import pytest
 from genai_pyo3 import ChatResponse
 from rich.console import Console
 
-from clearwing.llm import ToolCall
+from clearwing.llm import BudgetExceeded, ToolCall
 from clearwing.sandbox.container import ExecResult
 from clearwing.sourcehunt.elaboration import (
     ElaborationAgent,
@@ -226,6 +226,53 @@ class TestElaborationAgentNoSandbox:
         assert ae._band["budget_usd"] == 200.0
         assert ae._band["timeout_seconds"] == 14400
         assert ae._band["max_steps"] == 2000
+
+
+class TestElaborationAgentStoppedEarly:
+    def _run_agent(self, tmp_path, tool, arguments, error):
+        """Run the real agent loop: one tool call, then a model call that fails."""
+        turn = SimpleNamespace(
+            first_text="trying",
+            texts=["trying"],
+            tool_calls=[ToolCall("call-1", tool, json.dumps(arguments))],
+            reasoning_content=None,
+            provider_model_name="test-model",
+            usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1, total_tokens=2),
+        )
+        llm = SimpleNamespace(model_name="test-model", achat=AsyncMock(side_effect=[turn, error]))
+        sandbox = MagicMock()
+        sandbox.exec.return_value = ExecResult(
+            exit_code=0, stdout="", stderr="", duration_seconds=0.0
+        )
+        agent = ElaborationAgent(llm, sandbox_factory=lambda: sandbox, output_dir=str(tmp_path))
+        return asyncio.run(agent.aattempt(_make_finding()))
+
+    @pytest.mark.parametrize(
+        "error", [RuntimeError("lost connection"), BudgetExceeded("run budget spent")]
+    )
+    def test_recorded_upgrade_survives_a_later_error(self, tmp_path, error):
+        result = self._run_agent(
+            tmp_path,
+            "record_elaboration_result",
+            {"elaborated": True, "upgraded_impact": "code_execution"},
+            error,
+        )
+        assert result.elaborated is True
+        assert result.upgraded_impact == "code_execution"
+        assert result.transcript_path
+
+    def test_error_without_a_recorded_upgrade_is_reported(self, tmp_path):
+        result = self._run_agent(
+            tmp_path, "execute", {"command": "id"}, RuntimeError("lost connection")
+        )
+        assert result.elaborated is False
+        assert "lost connection" in result.upgrade_path
+
+    def test_spent_budget_without_a_recorded_upgrade_still_stops_the_run(self, tmp_path):
+        with pytest.raises(BudgetExceeded):
+            self._run_agent(
+                tmp_path, "execute", {"command": "id"}, BudgetExceeded("run budget spent")
+            )
 
 
 # --- Elaboration tools -------------------------------------------------------

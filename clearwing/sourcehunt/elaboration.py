@@ -464,6 +464,16 @@ class ElaborationAgent:
                 )
             except asyncio.TimeoutError:
                 run_result = None
+            except Exception:
+                # A result the agent already recorded stands, whatever stopped it later.
+                if ctx.elaboration_result is None:
+                    raise
+                logger.warning(
+                    "Elaboration agent for %s stopped after recording its result",
+                    finding_id,
+                    exc_info=True,
+                )
+                run_result = None
 
             transcript_path = ""
             if transcript_dir is not None:
