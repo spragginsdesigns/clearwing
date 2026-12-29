@@ -95,13 +95,19 @@ def create_app():
     async def _ws_authenticate(websocket: WebSocket) -> bool:
         """Accept the socket only for a caller that knows the API key.
 
-        Scripted clients send the key in the handshake (``X-API-Key`` header
-        or ``api_key`` query parameter) and are refused before the socket is
-        accepted. A browser cannot set headers on a WebSocket, and a key in
-        the URL ends up in access logs, so the web UI sends the key as its
-        first message instead: ``{"type": "auth", "api_key": "..."}``.
+        Scripted clients send the key in the ``X-API-Key`` handshake header.
+        A browser cannot set headers on a WebSocket, and a key in the URL ends
+        up in access logs, so the web UI sends the key as its first message
+        instead: ``{"type": "auth", "api_key": "..."}``.
         """
-        handshake_key = websocket.headers.get("x-api-key") or websocket.query_params.get("api_key")
+        # Never accept credentials in the request target, where access logs and
+        # tracing systems can capture them. Refuse the deprecated form even if
+        # a valid header is also present so clients cannot mistake it as safe.
+        if "api_key" in websocket.query_params:
+            await websocket.close(code=1008)
+            return False
+
+        handshake_key = websocket.headers.get("x-api-key")
         if handshake_key is not None:
             if not _key_matches(handshake_key):
                 await websocket.close(code=1008)
@@ -477,7 +483,7 @@ def create_app():
 
         Protocol:
         - Client sends: {"type": "auth", "api_key": "..."} first, unless the key
-          was already supplied in the handshake (see ``_ws_authenticate``)
+          was already supplied in the ``X-API-Key`` handshake header
         - Server sends: {"type": "authenticated"} in reply to a valid ``auth``
         - Client sends: {"type": "start", "target": "10.0.0.1", "model": "..."}
         - Client sends: {"type": "message", "content": "scan ports"}
