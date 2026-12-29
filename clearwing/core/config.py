@@ -1,9 +1,69 @@
 import os
+import stat
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml  # type: ignore[import-untyped]
+
+
+def _make_private_directory(directory: Path) -> None:
+    """Create a config directory, or close an existing one to other accounts."""
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name != "posix":
+        return  # Windows reports every directory as world-writable.
+    info = directory.stat()
+    # A sticky directory such as /tmp is shared on purpose, and other accounts
+    # cannot replace our file there.
+    if info.st_mode & stat.S_ISVTX or not info.st_mode & 0o077:
+        return
+    if info.st_uid == os.geteuid():
+        directory.chmod(0o700)
+    elif info.st_mode & 0o022:
+        raise PermissionError(
+            f"refusing to save credentials in {directory}: it belongs to another "
+            "account and others can write to it"
+        )
+
+
+def _write_private_file(path: Path, content: str) -> None:
+    """Atomically replace *path* with a file only its owner can read."""
+    if path.is_symlink():
+        # Follow a link the user made, such as one into a dotfiles repository.
+        # Someone else's link could point the write at any file we own.
+        if os.name == "posix" and path.lstat().st_uid != os.geteuid():
+            raise PermissionError(f"refusing to follow another account's symlink: {path}")
+        path = path.resolve()
+    if path.exists() and not path.is_file():
+        raise OSError(f"config path must be a regular file: {path}")
+
+    # mkstemp creates the file with mode 0600, so the key is never exposed.
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        os.unlink(temporary)
+        raise
+
+
+def update_private_config(path: Path, updates: dict[str, Any]) -> None:
+    """Merge top-level sections into an owner-only YAML config file."""
+    _make_private_directory(path.parent)
+    existing: dict[str, Any] = {}
+    if path.is_file():
+        try:
+            loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (UnicodeError, yaml.YAMLError):
+            loaded = None
+        if isinstance(loaded, dict):
+            existing = loaded
+    existing.update(updates)
+    _write_private_file(path, yaml.safe_dump(existing, default_flow_style=False, sort_keys=True))
 
 
 def clearwing_home() -> Path:
@@ -256,8 +316,7 @@ class Config:
         """Save current configuration to a YAML file."""
         path = Path(config_file)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "w") as f:
-            yaml.dump(self.config, f, default_flow_style=False)
+        _write_private_file(path, yaml.dump(self.config, default_flow_style=False))
 
     def get(self, *keys: str, default: Any = None) -> Any:
         """Get a configuration value by nested keys."""
