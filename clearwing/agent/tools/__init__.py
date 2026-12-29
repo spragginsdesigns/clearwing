@@ -228,7 +228,7 @@ def get_all_tools() -> list[Any]:
     from .exploit.payload_tools import get_payload_tools
     from .meta.ot_tools import get_ot_tools
     from .meta.remediation_tools import get_remediation_tools
-    from .meta.reporting_tools import generate_report, query_scan_history, save_report, search_cves
+    from .meta.reporting_tools import generate_report, query_scan_history, search_cves
     from .meta.sourcehunt_tools import get_sourcehunt_tools
     from .meta.utility_tools import calculate_severity, validate_target
     from .meta.wargame_tools import get_wargame_tools
@@ -269,7 +269,6 @@ def get_all_tools() -> list[Any]:
         check_callback_received,
         reset_callback_listeners,
         generate_report,
-        save_report,
         query_scan_history,
         search_cves,
         validate_target,

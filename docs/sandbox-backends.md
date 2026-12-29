@@ -71,9 +71,10 @@ The Kali container keeps Docker's defaults because the hunt profile blocks the
 setuid programs no longer raise privileges, which matters only after switching to
 a non-root user. Older containers keep their original settings until you recreate them.
 
-In `interactive --no-tui`, each session creates its own Kali container on first
-use. At exit, Clearwing asks before removing it and displays its name, image and
-full ID. Declining leaves it running. Cleanup is unavailable to the model, and
+Both `interactive` and `interactive --no-tui` create a session-specific Kali
+container on first use. After the interface closes, Clearwing shows the name,
+image and full ID and asks whether to stop and remove that container.
+The default is no. Declining leaves it running. Cleanup is unavailable to the model, and
 resuming a saved session does not grant permission to remove an old container.
 
 `clearwing prestage --import` copies each image tar to a private temporary file,

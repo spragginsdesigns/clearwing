@@ -215,3 +215,30 @@ def test_session_cannot_adopt_another_sessions_container(kali_client):
     other.start.assert_not_called()
     other.stop.assert_not_called()
     other.remove.assert_not_called()
+
+
+@pytest.mark.parametrize("no_tui", [False, True])
+def test_interactive_cleanup_runs_after_the_interface_exits(kali_client, monkeypatch, no_tui):
+    from clearwing.ui.commands import interactive
+
+    args = MagicMock(no_tui=no_tui, resume=None, cost_limit=None)
+    monkeypatch.setattr(interactive, "_preflight_check", lambda cli, args: True)
+    monkeypatch.setattr(interactive, "SessionStore", MagicMock())
+    approve = MagicMock(return_value=True)
+    monkeypatch.setattr(interactive.Confirm, "ask", approve)
+
+    def run(*args):
+        kali_docker_tool.kali_setup.invoke({})
+        approve.assert_not_called()
+
+    if no_tui:
+        monkeypatch.setattr(interactive, "_run_interactive_legacy", run)
+    else:
+        monkeypatch.setattr(interactive.ClearwingApp, "run", run)
+
+    interactive.handle(MagicMock(), args)
+    approve.assert_called_once()
+    assert approve.call_args.kwargs["default"] is False
+    container = kali_client.containers.get.return_value
+    container.stop.assert_called_once_with(timeout=5)
+    container.remove.assert_called_once_with()

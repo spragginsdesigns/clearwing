@@ -75,14 +75,12 @@ def handle(cli, args):
     else:
         session = store.create(target=args.target or "", model=args.model)
 
-    # Launch TUI or legacy mode
-    use_tui = not getattr(args, "no_tui", False)
-    if use_tui:
-        _run_tui(cli, args, session)
-        return
-
+    # Prompt only after Textual has restored the terminal.
     with kali_session(lambda prompt: Confirm.ask(escape(prompt), default=False)):
-        _run_interactive_legacy(cli, args, session)
+        if getattr(args, "no_tui", False):
+            _run_interactive_legacy(cli, args, session)
+        else:
+            _run_tui(cli, args, session)
 
 
 def _preflight_check(cli, args) -> bool:
