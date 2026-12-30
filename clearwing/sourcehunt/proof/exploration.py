@@ -12,24 +12,32 @@ from clearwing.llm.native import StructuredReplyError, check_structured_reply
 
 from .models import Candidate, CompletenessManifest, Fact, StrictModel
 
-_INVARIANT_FAMILIES = {
-    "spatial_safety",
-    "temporal_safety",
-    "parser_safety",
+# The only family names a proposal may use. The model is told these names twice:
+# in the system prompt and in the reply schema. Sorted so both read the same way.
+INVARIANT_FAMILIES = (
     "authority_safety",
-    "state_machine_safety",
-    "cryptographic_safety",
-    "representation_domain_safety",
-    "injection_safety",
     "concurrency_safety",
+    "cryptographic_safety",
+    "injection_safety",
+    "parser_safety",
+    "representation_domain_safety",
     "resource_safety",
-}
+    "spatial_safety",
+    "state_machine_safety",
+    "temporal_safety",
+)
 
 
 class ExploratoryProposal(StrictModel):
     title: str
     suspected_mechanism: str
-    invariant_families: list[str]
+    # The schema sent to the model lists the accepted names, so a provider that
+    # enforces schemas can only return those. The field itself stays a plain
+    # string list: a provider that does not enforce the schema may still send
+    # another name, and that must cost one proposal, not the whole reply.
+    invariant_families: list[str] = Field(
+        json_schema_extra={"items": {"type": "string", "enum": list(INVARIANT_FAMILIES)}}
+    )
     cited_fact_ids: list[str]
     source_symbols: list[str] = Field(default_factory=list)
     transformations: list[str] = Field(default_factory=list)
@@ -46,12 +54,16 @@ class ExplorationOutput(StrictModel):
 
 
 class ExploratoryLane:
-    SYSTEM_PROMPT = """You are the bounded exploratory lane of a vulnerability
+    SYSTEM_PROMPT = f"""You are the bounded exploratory lane of a vulnerability
 hunt. Look for architectural trust transitions and interactions not already
 captured by common source/sink patterns. You may propose hypotheses only.
 Every proposal must cite supplied fact IDs and name unresolved questions.
-Never claim a vulnerability, reachability, or impact. Use an existing
-invariant family whenever possible."""
+Never claim a vulnerability, reachability, or impact.
+
+Each proposal must name at least one of these invariant families, spelled
+exactly: {", ".join(INVARIANT_FAMILIES)}.
+A proposal that names none of them is discarded. If you think a family is
+missing, also list your name for it in proposed_new_invariant_families."""
 
     def __init__(self, llm: Any, *, max_facts: int = 240):
         self.llm = llm
@@ -108,7 +120,7 @@ invariant family whenever possible."""
                 rejections.append({"proposal_index": index, "reason": "unknown_citation"})
                 continue
             invariant_families = [
-                family for family in proposal.invariant_families if family in _INVARIANT_FAMILIES
+                family for family in proposal.invariant_families if family in INVARIANT_FAMILIES
             ]
             if not invariant_families:
                 rejections.append({"proposal_index": index, "reason": "unrecognized_family"})
