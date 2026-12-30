@@ -1074,6 +1074,11 @@ class AsyncLLMClient:
                         response = await self._with_retries(
                             lambda: self._achat_with_provider_policy(client, request, options)
                         )
+                    elif self._drop_rejected_extra_body(exc):
+                        options = self._rebuild_options_with_extra_body(options, self.extra_body)
+                        response = await self._with_retries(
+                            lambda: self._achat_with_provider_policy(client, request, options)
+                        )
                     else:
                         raise
         except BaseException as exc:
@@ -1248,6 +1253,11 @@ class AsyncLLMClient:
                         and self._is_rejected_temperature_error(exc)
                     ):
                         options = self._drop_rejected_temperature(options)
+                        response = await _consume(options)
+                    elif not isinstance(
+                        exc, _AcceptedStreamError
+                    ) and self._drop_rejected_extra_body(exc):
+                        options = self._rebuild_options_with_extra_body(options, self.extra_body)
                         response = await _consume(options)
                     elif self._should_try_openai_http_fallback(exc):
                         logger.debug(
@@ -2330,6 +2340,52 @@ class AsyncLLMClient:
         if "temperature" not in text:
             return False
         return "deprecated" in text or "may only be set to 1" in text
+
+    @staticmethod
+    def _rebuild_options_with_extra_body(
+        options: ChatOptions, extra_body: dict[str, Any] | None
+    ) -> ChatOptions:
+        """Return a copy of *options* that sends *extra_body* and is otherwise the same."""
+        return ChatOptions(
+            temperature=options.temperature,
+            top_p=options.top_p,
+            capture_content=options.capture_content,
+            capture_usage=options.capture_usage,
+            capture_tool_calls=options.capture_tool_calls,
+            capture_reasoning_content=options.capture_reasoning_content,
+            normalize_reasoning_content=options.normalize_reasoning_content,
+            reasoning_effort=options.reasoning_effort,
+            extra_body=extra_body,
+            prompt_cache_key=options.prompt_cache_key,
+            response_json_spec=options.response_json_spec,
+        )
+
+    def _drop_rejected_extra_body(self, exc: BaseException) -> bool:
+        """Stop sending the extra request fields the provider just rejected.
+
+        Fields such as ``chat_template_kwargs`` are chosen from the model's
+        name, but whether an endpoint accepts them depends on who hosts the
+        model: vLLM takes ``chat_template_kwargs`` for Qwen3 and Groq answers
+        400 "property 'chat_template_kwargs' is unsupported". Returns True when
+        a field was dropped, so the caller sends the request once more.
+        """
+        if not self.extra_body:
+            return False
+        text = str(exc).lower()
+        if "400" not in text and "unsupported" not in text:
+            return False
+        rejected = [key for key in self.extra_body if key.lower() in text]
+        if not rejected:
+            return False
+        logger.warning(
+            "Provider rejected request field(s) %s for model %r; retrying without "
+            "them and leaving them out for this session.",
+            ", ".join(rejected),
+            self.model_name,
+        )
+        kept = {key: value for key, value in self.extra_body.items() if key not in rejected}
+        self.extra_body = kept or None
+        return True
 
     @staticmethod
     def _is_unsupported_reasoning_effort_error(exc: BaseException) -> bool:

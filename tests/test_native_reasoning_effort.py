@@ -474,3 +474,70 @@ class TestOutputTokenCapsAreNeverSent:
 
         assert result is response
         assert observed == [None]
+
+
+class TestRejectedExtraBody:
+    """Request fields chosen from the model name are dropped when a host rejects them.
+
+    Clearwing sends ``chat_template_kwargs`` for every model named like Qwen3.
+    vLLM accepts it; Groq answers 400 for the same model, which made the model
+    unusable there.
+    """
+
+    GROQ_400 = RuntimeError(
+        "Web call failed for model 'qwen/qwen3.8-27b (adapter: OpenAI)'.\n"
+        "Cause: Request failed with status code '400 Bad Request'. Response body:\n"
+        '{"error":{"message":"property \'chat_template_kwargs\' is unsupported",'
+        '"type":"invalid_request_error"}}'
+    )
+
+    def _client(self, **extra) -> AsyncLLMClient:
+        return AsyncLLMClient(
+            model_name="qwen/qwen3.8-27b", provider_name="openai", api_key="sk-test", **extra
+        )
+
+    def _chat(self, client: AsyncLLMClient, errors: list[Exception]):
+        sent: list[str | None] = []
+
+        async def fake_policy(self_, client_obj, request, options):
+            sent.append(options.extra_body_json)
+            if errors:
+                raise errors.pop(0)
+            return ChatResponse(content=[{"text": "ok"}])
+
+        with (
+            patch.object(AsyncLLMClient, "_achat_with_provider_policy", new=fake_policy),
+            patch.object(AsyncLLMClient, "_build_client", new=lambda self, cls: object()),
+        ):
+            asyncio.run(client.achat(messages=[], system=None, tools=None))
+            asyncio.run(client.achat(messages=[], system=None, tools=None))
+        return sent
+
+    def test_the_rejected_field_is_dropped_and_the_call_sent_again(self):
+        client = self._client()
+        assert client.extra_body == {"chat_template_kwargs": {"enable_thinking": False}}
+
+        sent = self._chat(client, [self.GROQ_400])
+
+        assert "chat_template_kwargs" in (sent[0] or "")
+        # The retry and the next call both leave it out.
+        assert sent[1:] == [None, None]
+        assert client.extra_body is None
+
+    def test_fields_the_provider_did_not_name_are_kept(self):
+        client = self._client(extra_body={"service_tier": "flex"})
+
+        sent = self._chat(client, [self.GROQ_400])
+
+        assert client.extra_body == {"service_tier": "flex"}
+        assert "service_tier" in (sent[1] or "")
+        assert "chat_template_kwargs" not in (sent[1] or "")
+
+    def test_an_error_that_names_no_sent_field_is_not_retried(self):
+        client = self._client()
+        unrelated = RuntimeError("Request failed with status code '400 Bad Request': bad model")
+
+        with pytest.raises(RuntimeError, match="bad model"):
+            self._chat(client, [unrelated])
+
+        assert client.extra_body == {"chat_template_kwargs": {"enable_thinking": False}}
