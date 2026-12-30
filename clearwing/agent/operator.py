@@ -131,9 +131,17 @@ class OperatorConfig:
     auto_approve_exploits: bool = False  # require user for exploit approval
     lhost: str = "host.docker.internal"  # callback address reachable from target
     lport: int = 9999  # preferred callback-listener port
+    # None offers the agent every tool. A set of names offers only those.
+    tool_names: frozenset[str] | None = None
+    # False starts the agent with nothing recalled from earlier sessions and
+    # leaves nothing behind for later ones. See create_agent.
+    cross_session_memory: bool = True
 
     # Callbacks
     on_message: Callable[[str, str], None] | None = None  # (role, content)
+    # One dict per step of the run: model replies, tool results, approvals,
+    # operator decisions. See NativeAgentGraph.on_trace for the agent's events.
+    on_trace: Callable[[dict[str, Any]], None] | None = None
     on_escalate: Callable[[str], str] | None = None  # question -> user answer
     on_complete: Callable[[OperatorResult], None] | None = None
 
@@ -230,7 +238,10 @@ class OperatorAgent:
             base_url=self.config.base_url,
             api_key=self.config.api_key,
             provider_manager=self.config.provider_manager,
+            tool_names=self.config.tool_names,
+            cross_session_memory=self.config.cross_session_memory,
         )
+        graph.on_trace = self.config.on_trace
         config = {"configurable": {"thread_id": f"operator-{session_id}"}}
 
         # Create operator LLM for decision-making
@@ -346,6 +357,7 @@ class OperatorAgent:
                             "for its actual output before concluding."
                         )
                         self._emit("operator", nudge)
+                        self._trace({"type": "scan_gate", "text": nudge})
                         input_msg = {"messages": [{"role": "user", "content": nudge}]}
                         continue
                     return self._build_result(graph, config, start, "completed")
@@ -355,6 +367,7 @@ class OperatorAgent:
                     # Try the callback first
                     if self.config.on_escalate:
                         answer = self.config.on_escalate(question)
+                        self._trace({"type": "escalation", "question": question, "answer": answer})
                         if answer:
                             input_msg = {"messages": [{"role": "user", "content": answer}]}
                             continue
@@ -411,9 +424,13 @@ class OperatorAgent:
         With no input, the turn already ran while resuming an approved tool
         call, so only its text is read.
         """
+        self._trace({"type": "turn", "turn": self._turns})
         if input_msg is None:
             return self._latest_agent_text(graph, config)
 
+        messages = input_msg.get("messages") or []
+        if messages:
+            self._trace({"type": "instruction", "text": messages[-1]["content"]})
         last_ai_content = ""
         try:
             async for event in graph.astream(input_msg, config, stream_mode="values"):
@@ -433,6 +450,7 @@ class OperatorAgent:
                             last_ai_content = content
         except Exception as e:
             logger.warning("Inner agent error: %s", e)
+            self._trace({"type": "agent_error", "error": str(e), "error_type": type(e).__name__})
             last_ai_content = f"[Agent error: {e}]"
 
         return last_ai_content
@@ -514,12 +532,27 @@ class OperatorAgent:
             # Native LLM surface: `aask_text` returns a genai ``ChatResponse``.
             # Works against both today's ``ChatModel`` (delegates to its client)
             # and a bare ``AsyncLLMClient`` once operator wiring is repointed.
-            from clearwing.llm.native import response_text
+            from clearwing.llm.native import last_finish_reason, response_text
 
             response = await operator_llm.aask_text(system=system, user=user)
-            return self._normalize_decision(response_text(response))
+            raw = response_text(response)
+            decision = self._normalize_decision(raw)
+            usage = getattr(response, "usage", None)
+            self._trace(
+                {
+                    "type": "operator",
+                    "text": raw,
+                    "decision": decision,
+                    "finish_reason": last_finish_reason(),
+                    "model": getattr(operator_llm, "model_name", ""),
+                    "input_tokens": (getattr(usage, "prompt_tokens", 0) or 0) if usage else 0,
+                    "output_tokens": (getattr(usage, "completion_tokens", 0) or 0) if usage else 0,
+                }
+            )
+            return decision
         except Exception as e:
             logger.error("Operator LLM error: %s", e)
+            self._trace({"type": "operator_error", "error": str(e), "error_type": type(e).__name__})
             return "Continue with the next goal."
 
     @staticmethod
@@ -633,6 +666,14 @@ class OperatorAgent:
                 logger.debug("on_complete callback failed", exc_info=True)
 
         return result
+
+    def _trace(self, event: dict[str, Any]) -> None:
+        """Hand one event to the trace listener, if there is one."""
+        if self.config.on_trace:
+            try:
+                self.config.on_trace(event)
+            except Exception:
+                logger.debug("on_trace callback failed", exc_info=True)
 
     def _emit(self, role: str, content: str) -> None:
         """Emit a message via the callback if configured."""

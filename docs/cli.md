@@ -637,7 +637,31 @@ clearwing eval sourcehunt-cutover          # decide the legacy-to-proof gate
   --baseline baseline.json                 # from sourcehunt-baseline
   --output cutover.json
   [--markdown-output cutover.md]           # default: --output with .md
+
+clearwing eval pentest                     # benchmark models on a lab target
+  --model [LABEL=]MODEL[@BASE_URL]         # repeat for each model
+  [--models-csv FILE]                      # base_url,api_key,model_name lines
+  [--base-url URL] [--api-key KEY]         # for the --model entries
+  [--operator-model MODEL]                 # default: the model under test
+  [--target potshop|PATH]                  # bundled target or a manifest file
+  [--stages recon,probe,exploit,post_exploit]
+  [--e2e]                                  # also run all four steps as one run
+  [--tool-profile default|kali]            # every tool, or Kali and finding tools only
+  [--max-turns N]                          # default 60; one per Kali command
+  [--timeout MINUTES] [--cost-limit DOLLARS]   # both per run
+  [--no-auto-approve-exploits]             # leave the exploit approval gate closed
+  [--kali-packages curl,nmap,...]          # installed in Kali before each model
+  [--output-dir DIR]                       # default: ./results/eval/pentest
+  [--markdown-output report.md]
+
+clearwing eval pentest-compare <path>...   # saved runs side by side, no model calls
+  [--regrade] [--target potshop|PATH]      # grade again from the stored traces
+  [--markdown-output report.md]
+  [--format table|json|markdown]
 ```
+
+`eval pentest` needs a Docker daemon and is described in
+[pentest-eval.md](pentest-eval.md).
 
 `sourcehunt-cutover` exits 0 when the gate passed, 1 when it failed and 2 when it
 could not be decided, for example because the baseline is incomplete. The other `sourcehunt-*` evaluation commands and

@@ -193,6 +193,9 @@ class NativeAgentGraph:
         self.input_guardrail_tool_names = set(input_guardrail_tool_names)
         self.output_guardrail_tool_names = set(output_guardrail_tool_names)
         self.on_text_delta: Callable[[str], None] | None = None
+        # Receives one dict per model reply, tool result and approval decision.
+        # A caller that needs the whole run, such as a benchmark, sets it.
+        self.on_trace: Callable[[dict[str, Any]], None] | None = None
         self._state: dict[str, dict[str, Any]] = {}
         self._pending: dict[str, _PendingToolResume | None] = {}
         self._usage: dict[str, _RunUsage] = {}
@@ -290,11 +293,29 @@ class NativeAgentGraph:
             ],
         )
 
+    def _trace(self, event: dict[str, Any]) -> None:
+        """Hand one event to the trace listener. A failing listener never stops the run."""
+        if self.on_trace is None:
+            return
+        try:
+            self.on_trace(event)
+        except Exception:
+            logger.debug("on_trace callback failed", exc_info=True)
+
     async def _aresume(self, thread_id: str, approved: bool):
         pending = self._pending.get(thread_id)
         if pending is None:
             return
         self._pending[thread_id] = None
+        self._trace(
+            {
+                "type": "approval",
+                "approved": bool(approved),
+                "prompt": pending.prompt,
+                "tool": pending.tool_name,
+                "args": dict(pending.tool_args),
+            }
+        )
         if self.audit_logger:
             self.audit_logger.log_approval(
                 prompt=pending.prompt,
@@ -395,13 +416,26 @@ class NativeAgentGraph:
             "cache_prefix": True,
         }
         client = self.llm
-        if self.turn_router:
-            decision = self.turn_router.decide(thread_id)
-            response, client = await self.turn_router.call(
-                thread_id, decision, request, self.on_text_delta
+        try:
+            if self.turn_router:
+                decision = self.turn_router.decide(thread_id)
+                response, client = await self.turn_router.call(
+                    thread_id, decision, request, self.on_text_delta
+                )
+            else:
+                response = await client.achat_stream(**request, on_text_delta=self.on_text_delta)
+        except Exception as exc:
+            # The provider answered with an error instead of a reply, for
+            # example because it filtered the request.
+            self._trace(
+                {
+                    "type": "llm_error",
+                    "error": str(exc),
+                    "error_type": type(exc).__name__,
+                    "finish_reason": last_finish_reason(),
+                }
             )
-        else:
-            response = await client.achat_stream(**request, on_text_delta=self.on_text_delta)
+            raise
         provider_name = getattr(client, "provider_name", None)
         # self.model_name is the configured name of self.llm. A turn served by
         # another client is priced and audited under that client's own model.
@@ -432,6 +466,24 @@ class NativeAgentGraph:
             },
         )
         state.setdefault("messages", []).append(ai_message)
+        self._trace(
+            {
+                "type": "assistant",
+                "text": assistant_text,
+                "tool_calls": [
+                    {
+                        "id": getattr(call, "call_id", None),
+                        "name": str(getattr(call, "fn_name", "") or ""),
+                        "args": getattr(call, "fn_arguments", None),
+                    }
+                    for call in tool_calls
+                ],
+                "finish_reason": last_finish_reason(),
+                "model": response.provider_model_name or model_name,
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+            }
+        )
         if self.turn_router:
             self.turn_router.policy(thread_id).observe_reply(
                 [(call.fn_name, call.fn_arguments) for call in tool_calls], last_finish_reason()
@@ -499,10 +551,16 @@ class NativeAgentGraph:
             call_resume_decision = resume_decision if index == 0 else Ellipsis
 
             blocked_content: str | None = None
+            guardrail: dict[str, Any] | None = None
             if self.output_guardrail and tool_name in self.output_guardrail_tool_names:
                 command = str(tool_args.get("command") or "")
                 result = self.output_guardrail.check_command(command)
                 if not result.passed:
+                    guardrail = {
+                        "reason": result.reason,
+                        "severity": result.severity,
+                        "blocked": result.severity in ("critical", "high"),
+                    }
                     if self.event_bus:
                         self.event_bus.emit_message(
                             f"Guardrail blocked: {result.reason}", "warning"
@@ -535,12 +593,31 @@ class NativeAgentGraph:
                             tool_name=tool_name,
                             tool_args=dict(tool_args),
                         )
+                        self._trace(
+                            {
+                                "type": "approval_request",
+                                "prompt": exc.prompt,
+                                "tool": tool_name,
+                                "args": dict(tool_args),
+                            }
+                        )
                         return events, True
                     except Exception as exc:
                         content = json.dumps({"error": str(exc)})
 
             if not isinstance(content, str):
                 content = json.dumps(content)
+
+            self._trace(
+                {
+                    "type": "tool",
+                    "id": tool_call_id,
+                    "tool": tool_name,
+                    "args": dict(tool_args),
+                    "content": content,
+                    "guardrail": guardrail,
+                }
+            )
 
             # Cap the copy that enters the model conversation so a single huge
             # tool result (a full port scan, HTTP body, or shell dump) cannot

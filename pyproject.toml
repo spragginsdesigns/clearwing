@@ -121,6 +121,9 @@ clearwing = [
     "core/skills/vulnerabilities/*.md",
     "ui/web/static/**/*",
     "sourcehunt/semgrep_rules/*.yaml",
+    "eval/pentest/targets/*/target.yaml",
+    "eval/pentest/targets/*/Dockerfile",
+    "eval/pentest/targets/*/*.py",
 ]
 
 [tool.pytest.ini_options]
