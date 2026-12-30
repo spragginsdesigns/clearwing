@@ -109,6 +109,11 @@ class TestAutoResolveReasoningEffort:
         """Sanity check: the public surface for the denylist is the two module-level constants."""
         assert isinstance(_REASONING_EFFORT_UNSUPPORTED_PATTERNS, tuple)
         assert "llama-3" in _REASONING_EFFORT_UNSUPPORTED_PATTERNS
+
+    def test_ollama_spelling_of_llama_is_unsupported_too(self):
+        # Ollama answers 400 "does not support thinking" when the parameter is sent.
+        assert AsyncLLMClient._auto_resolve_reasoning_effort("llama3.1:8b") is None
+        assert AsyncLLMClient._auto_resolve_reasoning_effort("llama4:latest") is None
         assert isinstance(_REASONING_EFFORT_OVERRIDE_ALLOW, frozenset)
 
 
