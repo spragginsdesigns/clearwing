@@ -154,6 +154,30 @@ def last_finish_reason() -> str | None:
     return _LAST_FINISH_REASON.get()
 
 
+def _finish_reason(reported: str | None, has_refusal: bool) -> str | None:
+    """The finish reason to record for an OpenAI-style reply.
+
+    A refusal message with ``content_filter`` is the provider's filter talking:
+    Claude's cyber safeguards arrive through OpenRouter that way. A refusal
+    message with any other finish reason is the model declining.
+    """
+    if reported == "content_filter":
+        return reported
+    return "refusal" if has_refusal else reported
+
+
+def _is_empty_reply(response: ChatResponse) -> bool:
+    return not (response.first_text or "").strip() and not response.tool_calls
+
+
+# How providers name a request or reply that their content policy stopped.
+_CONTENT_POLICY_ERROR = re.compile(
+    r"content[_ ]policy|content[_ ]filter|content[_ ]blocked|blocked by .{0,30}filters?"
+    r"|safety (?:system|filter)|responsibleaipolicyviolation|prohibited_content",
+    re.IGNORECASE,
+)
+
+
 def _clear_finish_reason() -> None:
     """Forget the previous completion's finish reason before starting a new one.
 
@@ -1469,7 +1493,10 @@ class AsyncLLMClient:
                     )
                     return response
             if self.provider_name == "openai":
-                return await client.achat(self.model_name, request, options)
+                response = await client.achat(self.model_name, request, options)
+                if self.base_url and _is_empty_reply(response):
+                    return await self._explain_empty_reply(request, options, response)
+                return response
             return await client.achat_via_stream(self.model_name, request, options)
         except Exception as exc:
             if not self._should_try_openai_http_fallback(exc):
@@ -1482,6 +1509,26 @@ class AsyncLLMClient:
                 exc,
             )
             return await self._openai_chat_http_fallback(request, options)
+
+    async def _explain_empty_reply(
+        self,
+        request: ChatRequest,
+        options: ChatOptions,
+        empty: ChatResponse,
+    ) -> ChatResponse:
+        """Ask again over Clearwing's own transport, which reads why a reply ended.
+
+        genai-pyo3 returns no finish reason, so a reply that a provider's
+        safety filter emptied looks the same as a model with nothing to say.
+        The aiohttp transport reads ``finish_reason``, ``refusal`` and a
+        provider error in the body, and records them for last_finish_reason().
+        This costs one more request, and only when the first came back empty.
+        """
+        try:
+            return await self._openai_chat_http_fallback(request, options)
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            logger.debug("Could not ask again about an empty reply: %s", exc)
+            return empty
 
     def _should_try_openai_http_fallback(self, exc: Exception) -> bool:
         if self.provider_name != "openai" or not self.base_url:
@@ -1922,7 +1969,7 @@ class AsyncLLMClient:
                 provider_model=provider_model,
             )
 
-        _LAST_FINISH_REASON.set("refusal" if saw_refusal else stream_finish_reason)
+        _LAST_FINISH_REASON.set(_finish_reason(stream_finish_reason, saw_refusal))
         return self._chat_response_from_parts(
             text="".join(content_parts),
             reasoning_content="".join(reasoning_parts) or None,
@@ -1934,12 +1981,17 @@ class AsyncLLMClient:
     def _chat_response_from_openai_payload(self, payload: dict[str, Any]) -> ChatResponse:
         if "output" in payload or payload.get("object") == "response":
             return self._chat_response_from_responses_payload(payload)
+        if not payload.get("choices") and payload.get("error"):
+            # A gateway can answer HTTP 200 with an error and no reply, as
+            # OpenRouter does when the model's provider blocked the request.
+            raise self._provider_error_in_body(payload["error"])
         choice = (payload.get("choices") or [{}])[0]
         message = choice.get("message") or {}
-        _LAST_FINISH_REASON.set(
-            "refusal" if message.get("refusal") else choice.get("finish_reason")
-        )
-        text = self._extract_openai_message_text(message.get("content"))
+        refusal = message.get("refusal")
+        _LAST_FINISH_REASON.set(_finish_reason(choice.get("finish_reason"), bool(refusal)))
+        # A blocked reply has no content. The refusal field holds what the
+        # provider said instead, and without it the caller sees an empty reply.
+        text = self._extract_openai_message_text(message.get("content")) or str(refusal or "")
         reasoning_content = message.get("reasoning_content") or message.get("reasoning")
         tool_calls = self._openai_tool_calls_from_message(message.get("tool_calls") or [])
         return self._chat_response_from_parts(
@@ -1949,6 +2001,18 @@ class AsyncLLMClient:
             usage=payload.get("usage"),
             provider_model=payload.get("model") or self.model_name,
         )
+
+    @staticmethod
+    def _provider_error_in_body(error: Any) -> RuntimeError:
+        """The error a provider put in a reply's body, as an exception."""
+        details = error if isinstance(error, dict) else {"message": str(error)}
+        metadata = details.get("metadata") if isinstance(details.get("metadata"), dict) else {}
+        kind = str(metadata.get("error_type") or details.get("type") or "")
+        message = str(details.get("message") or "")
+        if _CONTENT_POLICY_ERROR.search(f"{kind} {details.get('code') or ''} {message}"):
+            _LAST_FINISH_REASON.set("content_filter")
+        described = f"{message} ({kind})" if kind else message
+        return RuntimeError(f"Provider returned an error in place of a reply: {described}"[:1000])
 
     def _chat_response_from_responses_payload(self, payload: dict[str, Any]) -> ChatResponse:
         """Parse an OpenAI Responses API (non-streaming) payload into ChatResponse."""
