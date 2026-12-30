@@ -4287,12 +4287,20 @@ class SourceHuntRunner:
                         ranker_config.chunk_size,
                         ranker_config.max_inflight_chunks,
                     )
-                await Ranker(ranker_llm, ranker_config).arank(files)
-                logger.info("Ranker completed")
-                pipeline_status.record_succeeded("ranker")
-                self._emit_stage(
-                    "rank", "completed", detail=f"Ranked {len(files)} files", files=stage_files
-                )
+                ranker = Ranker(ranker_llm, ranker_config)
+                await ranker.arank(files)
+                # The ranker keeps going when a model call fails, so ask it.
+                if ranker.unscored_files:
+                    detail = f"Model ranking failed for {ranker.unscored_files} files"
+                    logger.warning("%s; heuristic ranks used", detail)
+                    pipeline_status.record_degraded("ranker", f"{detail}; heuristic ranks used")
+                    self._emit_stage("rank", "degraded", detail=detail, files=stage_files)
+                else:
+                    logger.info("Ranker completed")
+                    pipeline_status.record_succeeded("ranker")
+                    self._emit_stage(
+                        "rank", "completed", detail=f"Ranked {len(files)} files", files=stage_files
+                    )
             except BudgetExceeded:
                 logger.info("Ranker stopped because the run budget is exhausted")
                 pipeline_status.record(

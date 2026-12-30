@@ -63,6 +63,28 @@ def test_hunt_source_code_returns_summary_for_empty_repo(tmp_path):
     assert "Files ranked: 0" in summary
 
 
+def test_summary_names_the_stage_when_the_model_is_unreachable(tmp_path, monkeypatch):
+    """A failed model call must not be reported as a successful ranking stage."""
+    from clearwing.llm import AsyncLLMClient
+
+    async def refuse(*args, **kwargs):
+        raise RuntimeError("connection refused")
+
+    monkeypatch.setenv("CLEARWING_BASE_URL", "http://127.0.0.1:9/v1")
+    monkeypatch.setenv("CLEARWING_MODEL", "gpt-5.4-mini")
+    monkeypatch.setenv("CLEARWING_API_KEY", "test-only")
+    monkeypatch.setattr(AsyncLLMClient, "aask_json", refuse)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.c").write_text("int main(void) { return 0; }\n")
+
+    summary = hunt_source_code.invoke(
+        {"repo_url_or_path": str(repo), "output_dir": str(tmp_path / "out")}
+    )
+
+    assert "Did not fully run: ranker" in summary
+
+
 def test_list_sourcehunt_findings_recalls_recent_run(tmp_path):
     """After hunt_source_code runs, list_sourcehunt_findings returns the cache."""
     # Clear the cache to start fresh

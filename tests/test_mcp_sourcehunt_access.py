@@ -12,7 +12,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from clearwing.findings import Finding
 from clearwing.mcp import MCPServer, sourcehunt_access, sourcehunt_worker
+from clearwing.sandbox.registry import ContainerRegistry
 from clearwing.ui.cli import CLI
 
 RUN = "hunt_source_code"
@@ -98,6 +100,7 @@ def test_cli_opt_in_still_respects_denylist(monkeypatch, approval):
         {"model": "claude-sonnet-4-6"},
         {"output_dir": "/tmp/out"},
         {"files": {}},
+        {"depth": "deep"},
         {"files": {"allowed.txt": "changed"}},
     ],
 )
@@ -174,7 +177,7 @@ def test_isolated_snapshot_and_results(monkeypatch, approval):
     def worker(argv, *, env, cwd, stdin, **kwargs):
         checked.append(cwd)
         assert argv[1:3] == ["-I", "-m"]
-        assert argv[-3:] == ["openai", "gpt-5.4-mini", "25"]
+        assert argv[-4:] == ["openai", "gpt-5.4-mini", "25", "quick"]
         assert "test-only" not in repr((argv, env))
         assert stdin.read() == b"test-only"
         assert (
@@ -184,7 +187,7 @@ def test_isolated_snapshot_and_results(monkeypatch, approval):
         assert Path(cwd) == Path(env["HOME"]) == Path(env["USERPROFILE"])
         assert list((Path(cwd) / "source").iterdir()) == [Path(cwd) / "source" / "allowed.txt"]
         assert (Path(cwd) / "source" / "allowed.txt").read_bytes() == b"approved"
-        return SimpleNamespace(stdout=b'[{"description":"sample"}]')
+        return SimpleNamespace(stdout=b'{"findings": [{"description": "sample"}], "problems": []}')
 
     with patch.object(sourcehunt_access.subprocess, "run", worker):
         assert not call(server, RUN, {})["result"]["isError"]
@@ -195,7 +198,7 @@ def test_isolated_snapshot_and_results(monkeypatch, approval):
 
 def test_single_reservation_across_servers_and_restarts(approval, monkeypatch):
     servers = [MCPServer(sourcehunt_grant=approval) for _ in range(2)]
-    dispatch = MagicMock(return_value=[])
+    dispatch = MagicMock(return_value=([], []))
     monkeypatch.setattr(sourcehunt_access, "_dispatch", dispatch)
     with ThreadPoolExecutor(max_workers=2) as pool:
         replies = list(pool.map(lambda s: call(s, RUN, {}), servers))
@@ -226,20 +229,24 @@ def test_credential_must_be_private(approval):
 @pytest.mark.parametrize(
     ("provider", "model"), [("openai", "gpt-5.4-mini"), ("anthropic", "claude-sonnet-4-6")]
 )
-def test_worker_passes_only_approved_budget_and_credential(monkeypatch, tmp_path, provider, model):
+def test_worker_passes_only_approved_budget_and_credential(
+    monkeypatch, tmp_path, capsys, provider, model
+):
     from clearwing.providers import runtime
 
     monkeypatch.setattr(runtime, "_routing", None)
     monkeypatch.setenv("CLEARWING_API_KEY", "ambient")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(sys, "argv", ["worker", provider, model, "25"])
+    monkeypatch.setattr(sys, "argv", ["worker", provider, model, "25", "standard"])
+    finding = Finding(file="bug.c", severity="high", description="overflow")
+
+    def hunt(args):
+        sourcehunt_worker._RECENT_SESSIONS["s"] = {"findings": [finding], "problems": ["ranker"]}
+        return "Source hunt complete"
+
     monkeypatch.setattr(sys, "stdin", io.StringIO("dedicated"))
-    with (
-        patch.object(
-            sourcehunt_worker.hunt_source_code, "invoke", return_value="Source hunt complete"
-        ) as run,
-        patch.object(sourcehunt_worker.list_sourcehunt_findings, "invoke", return_value=[]),
-    ):
+    monkeypatch.setattr(sourcehunt_worker, "_RECENT_SESSIONS", {})
+    with patch.object(sourcehunt_worker.hunt_source_code, "invoke", side_effect=hunt) as run:
         sourcehunt_worker.main()
         endpoint = sourcehunt_worker.resolve_llm_endpoint(config_provider={})
         assert endpoint.api_key == "dedicated"
@@ -247,9 +254,80 @@ def test_worker_passes_only_approved_budget_and_credential(monkeypatch, tmp_path
         assert run.call_args.args[0] == {
             "repo_url_or_path": str(tmp_path / "source"),
             "output_dir": str(tmp_path / "reports"),
-            "depth": "quick",
+            "depth": "standard",
             "budget_usd": 0.25,
         }
+    reply = json.loads(capsys.readouterr().out)
+    assert reply["problems"] == ["ranker"]
+    assert reply["findings"][0]["description"] == "overflow"
+
+
+def test_worker_fails_when_the_hunt_never_ran(monkeypatch, tmp_path):
+    from clearwing.providers import runtime
+
+    monkeypatch.setattr(runtime, "_routing", None)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["worker", "openai", "gpt-5.4-mini", "25", "quick"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("dedicated"))
+    monkeypatch.setattr(sourcehunt_worker, "_RECENT_SESSIONS", {})
+    with (
+        patch.object(sourcehunt_worker.hunt_source_code, "invoke", return_value="failed"),
+        patch.object(sourcehunt_worker.threading, "Timer") as timer,
+        pytest.raises(RuntimeError),
+    ):
+        sourcehunt_worker.main()
+    # A timer left running would end this process later.
+    timer.return_value.cancel.assert_called_once()
+
+
+def test_worker_removes_its_containers_at_the_time_limit(monkeypatch):
+    registry = ContainerRegistry()
+    monkeypatch.setattr(ContainerRegistry, "_instance", registry)
+
+    class Container:
+        def __init__(self, replacement=None):
+            self.replacement = replacement
+            registry.register(self)
+
+        def stop(self):
+            registry.unregister(self)
+            if self.replacement:
+                registry.register(self.replacement)
+
+    second = Container()
+    registry.unregister(second)
+    first = Container(replacement=second)
+    exits = []
+    monkeypatch.setattr(sourcehunt_worker.os, "_exit", exits.append)
+
+    sourcehunt_worker._stop()
+
+    assert first.replacement is second
+    assert registry.active_count == 0
+    assert exits == [1]
+
+
+def test_incomplete_hunt_is_an_error_but_keeps_findings(approval, monkeypatch):
+    server = MCPServer(sourcehunt_grant=approval)
+    dispatch = MagicMock(return_value=([{"description": "partial"}], ["ranker"]))
+    monkeypatch.setattr(sourcehunt_access, "_dispatch", dispatch)
+    reply = call(server, RUN, {})["result"]
+    assert reply["isError"]
+    assert "incomplete (ranker)" in str(reply) and "Findings so far: 1" in str(reply)
+    assert "partial" in str(call(server, LIST, {}))
+
+
+@pytest.mark.parametrize(
+    ("depth", "text"), [("quick", "No model looked for bugs"), ("standard", "review complete")]
+)
+def test_reply_says_what_the_approved_depth_did(approval, monkeypatch, depth, text):
+    path = approval / "grant.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "depth": depth}))
+    server = MCPServer(sourcehunt_grant=approval)
+    dispatch = MagicMock(return_value=([], []))
+    monkeypatch.setattr(sourcehunt_access, "_dispatch", dispatch)
+    assert text in str(call(server, RUN, {}))
+    assert dispatch.call_args.args[0].depth == depth
 
 
 @pytest.mark.parametrize("change", ["remove", "empty", "symlink"])

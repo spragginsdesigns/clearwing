@@ -12,6 +12,7 @@ import os
 from typing import Any
 
 from clearwing.agent.tooling import tool
+from clearwing.sourcehunt.state import StageOutcome
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +92,7 @@ def hunt_source_code(
         "findings": result.findings,
         "verified_findings": result.verified_findings,
         "output_paths": result.output_paths,
+        "problems": _problems(result),
     }
 
     return _format_summary(result)
@@ -130,10 +132,24 @@ def get_sourcehunt_tools() -> list:
 # --- Helpers ----------------------------------------------------------------
 
 
+def _problems(result: Any) -> list[str]:
+    """What stopped the run from doing all its work. Empty means nothing did."""
+    problems = [
+        stage.name
+        for stage in result.pipeline_status.stages.values()
+        if stage.outcome in (StageOutcome.DEGRADED, StageOutcome.FAILED)
+    ]
+    # "incomplete" says no more than the stage names do.
+    if result.status == "budget_exhausted" or (result.status != "completed" and not problems):
+        problems.append(result.status)
+    return problems
+
+
 def _format_summary(result: Any) -> str:
     """Build a one-screen summary that the interactive agent can show the user."""
     lines = [
-        f"Source hunt complete (session={result.session_id})",
+        f"Source hunt {'complete' if result.status == 'completed' else 'incomplete'}"
+        f" (session={result.session_id})",
         f"  Repo: {result.repo_url}",
         f"  Files ranked: {result.files_ranked}",
         f"  Files hunted: {result.files_hunted}",
@@ -141,6 +157,9 @@ def _format_summary(result: Any) -> str:
         f"  Critical/High: {result.critical_count}/{result.high_count}",
         f"  Spend: ${result.cost_usd:.4f}",
     ]
+    problems = _problems(result)
+    if problems:
+        lines.append(f"  Did not fully run: {', '.join(problems)}")
     if result.output_paths:
         lines.append("  Reports written:")
         for fmt, path in result.output_paths.items():
