@@ -472,6 +472,16 @@ signature: someone who can write to the directory can also recompute them.
 The exploration share of the budget still makes its own model call. Pass
 `--exploration-budget 0` to skip it.
 
+The exploration model proposes candidates, and each proposal must name at least
+one of ten invariant families: `authority_safety`, `concurrency_safety`,
+`cryptographic_safety`, `injection_safety`, `parser_safety`,
+`representation_domain_safety`, `resource_safety`, `spatial_safety`,
+`state_machine_safety` and `temporal_safety`. The request lists these names in
+the system prompt and in the reply schema. A proposal that names none of them is
+not investigated, and the session manifest records it under
+`exploration.rejections` with the reason `unrecognized_family`. The other two
+reasons are `missing_citations` and `unknown_citation`.
+
 ### `sourcehunt --nday` — N-day exploit pipeline
 
 **Not supported yet.** The command stops with an error before it reads the
