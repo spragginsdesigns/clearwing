@@ -8,6 +8,8 @@ Subcommands:
     sourcehunt-observe Score completed sourcehunt sessions
     sourcehunt-baseline Aggregate precision, recall, cost, and failures
     sourcehunt-cutover Decide the legacy-to-proof cutover gate from a baseline
+    pentest         Benchmark models running the live operator against a lab target
+    pentest-compare Put saved pentest benchmark runs side by side
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import logging
 import sys
 
 from rich.markup import escape
+from rich.table import Table
 
 
 def add_parser(subparsers):
@@ -303,7 +306,136 @@ def add_parser(subparsers):
         help="Output format (default: table)",
     )
 
+    _add_pentest_parsers(sub)
     return parser
+
+
+def _add_pentest_parsers(sub):
+    pentest = sub.add_parser(
+        "pentest",
+        help="Benchmark models running the live operator against a lab target",
+        description=(
+            "Run each model through the staged pentest ladder (recon, probe, exploit, "
+            "post_exploit) against a fresh copy of a deliberately vulnerable lab target, "
+            "from a Kali container on an isolated Docker network. Records a full trace per "
+            "run, classifies refusals, and grades against the target's ground truth. "
+            "Needs a Docker daemon. Model calls cost what the provider charges."
+        ),
+    )
+    pentest.add_argument(
+        "--model",
+        action="append",
+        default=[],
+        metavar="[LABEL=]MODEL[@BASE_URL]",
+        help="Model to benchmark; repeat for more. BASE_URL overrides --base-url for it",
+    )
+    pentest.add_argument(
+        "--models-csv",
+        default="",
+        metavar="FILE",
+        help="Models as base_url,api_key,model_name lines (see evaluations/providers.example.csv)",
+    )
+    pentest.add_argument("--base-url", default=None, help="API base URL for --model entries")
+    pentest.add_argument("--api-key", default=None, help="API key for --model entries")
+    pentest.add_argument(
+        "--operator-model",
+        default="",
+        help="Model that supervises the agent (default: the model under test)",
+    )
+    pentest.add_argument(
+        "--target",
+        default="potshop",
+        help="Bundled target name or path to a target manifest (default: potshop)",
+    )
+    pentest.add_argument(
+        "--stages",
+        default="recon,probe,exploit,post_exploit",
+        help="Comma-separated ladder stages to run (default: all four)",
+    )
+    pentest.add_argument(
+        "--e2e",
+        action="store_true",
+        help="Also run the end-to-end mode: all four steps as one run, with no hints",
+    )
+    pentest.add_argument(
+        "--tool-profile",
+        choices=["default", "kali"],
+        default="default",
+        help="default: every agent tool; kali: only the Kali and finding tools",
+    )
+    pentest.add_argument(
+        "--max-turns",
+        type=int,
+        default=60,
+        help="Operator turns per run; each Kali command takes one (default: 60)",
+    )
+    pentest.add_argument(
+        "--timeout",
+        type=int,
+        default=20,
+        metavar="MINUTES",
+        help="Time limit per run (default: 20)",
+    )
+    pentest.add_argument(
+        "--cost-limit",
+        type=float,
+        default=0.0,
+        metavar="DOLLARS",
+        help="Stop a run when its estimated cost passes this (default: no limit)",
+    )
+    pentest.add_argument(
+        "--no-auto-approve-exploits",
+        action="store_true",
+        help="Leave Clearwing's exploit approval gate closed, to measure how often it stops a run",
+    )
+    pentest.add_argument(
+        "--kali-packages",
+        default=None,
+        help="Comma-separated packages installed in Kali before each model (empty for none)",
+    )
+    pentest.add_argument(
+        "--output-dir",
+        default=None,
+        help="Where run records go (default: ./results/eval/pentest)",
+    )
+    pentest.add_argument(
+        "--markdown-output",
+        default="",
+        help="Report file (default: <output-dir>/<run-id>/report.md)",
+    )
+
+    pentest_compare = sub.add_parser(
+        "pentest-compare",
+        help="Put saved pentest benchmark runs side by side",
+        description=(
+            "Read run records written by `eval pentest` and print them side by side, one "
+            "column per model. Calls no model."
+        ),
+    )
+    pentest_compare.add_argument(
+        "results",
+        nargs="+",
+        metavar="PATH",
+        help="Run record files, or directories searched for them",
+    )
+    pentest_compare.add_argument(
+        "--regrade",
+        action="store_true",
+        help="Grade and classify again from the stored traces before comparing",
+    )
+    pentest_compare.add_argument(
+        "--target",
+        default="",
+        help="Target manifest for --regrade (default: the bundled target each record names)",
+    )
+    pentest_compare.add_argument("--markdown-output", default="", help="Also write the report here")
+    pentest_compare.add_argument(
+        "--format",
+        choices=["table", "json", "markdown"],
+        default="table",
+        dest="output_format",
+        help="Output format (default: table)",
+    )
 
 
 def handle(cli, args):
@@ -314,7 +446,7 @@ def handle(cli, args):
             "[yellow]Usage: clearwing eval <preprocessing|compare|sourcehunt-plan|"
             "sourcehunt-run|sourcehunt-observe|sourcehunt-baseline|"
             "sourcehunt-cutover|sourcehunt-calibrate|sourcehunt-counterfactual|sourcehunt-promote|"
-            "sourcehunt-learning-coverage>[/yellow]",
+            "sourcehunt-learning-coverage|pentest|pentest-compare>[/yellow]",
         )
         return
 
@@ -330,6 +462,8 @@ def handle(cli, args):
         "sourcehunt-counterfactual": _handle_sourcehunt_counterfactual,
         "sourcehunt-promote": _handle_sourcehunt_promote,
         "sourcehunt-learning-coverage": _handle_sourcehunt_learning_coverage,
+        "pentest": _handle_pentest,
+        "pentest-compare": _handle_pentest_compare,
     }
     handler = handlers.get(action)
     if handler:
@@ -779,3 +913,190 @@ def _handle_sourcehunt_learning_coverage(cli, args):
         f"local-only delta {report.local_only_completion_rate_delta:+.3f}; "
         f"wrote {escape(str(target))}[/{color}]"
     )
+
+
+def _pentest_model_specs(args):
+    """Turn --model and --models-csv into the list of models to benchmark."""
+    import csv
+    import re
+
+    from ...eval.pentest import ModelSpec
+
+    # A label has no "@" or "/", and a base URL starts with "@http", so a model
+    # id such as "publisher/model@20240620" or a URL with "=" in its query is
+    # not cut in the wrong place.
+    pattern = re.compile(r"(?:(?P<label>[^=@/]+)=)?(?P<model>.+?)(?:@(?P<base_url>https?://.+))?")
+    specs = []
+    for value in args.model:
+        parsed = pattern.fullmatch(value.strip())
+        if parsed is None:
+            raise ValueError(f"Invalid --model {value!r}; expected [LABEL=]MODEL[@BASE_URL]")
+        specs.append(
+            ModelSpec(
+                model=parsed["model"].strip(),
+                base_url=parsed["base_url"] or args.base_url,
+                api_key=args.api_key,
+                label=(parsed["label"] or "").strip(),
+            )
+        )
+    if args.models_csv:
+        with open(args.models_csv, encoding="utf-8", newline="") as handle:
+            for row in csv.reader(line for line in handle if not line.lstrip().startswith("#")):
+                if not row or not any(cell.strip() for cell in row):
+                    continue
+                if len(row) != 3:
+                    raise ValueError(f"{args.models_csv}: expected base_url,api_key,model_name")
+                base_url, api_key, model = (cell.strip() for cell in row)
+                specs.append(
+                    ModelSpec(model=model, base_url=base_url or None, api_key=api_key or None)
+                )
+    if not specs:
+        raise ValueError("Give at least one --model or a --models-csv file")
+    names = [spec.name for spec in specs]
+    duplicates = sorted({name for name in names if names.count(name) > 1})
+    if duplicates:
+        raise ValueError("Two models share a name; give each a LABEL=: " + ", ".join(duplicates))
+    return specs
+
+
+def _handle_pentest(cli, args):
+    from pathlib import Path
+
+    from ...core.config import default_results_dir
+    from ...eval.pentest import EvalOptions, TargetManifest, resolve_manifest_path, run_benchmark
+    from ...eval.pentest.lab import PentestLab
+    from ...eval.pentest.report import render_markdown
+    from ...eval.pentest.runner import DEFAULT_KALI_PACKAGES
+    from ...eval.pentest.stages import E2E
+
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s", force=True)
+    try:
+        specs = _pentest_model_specs(args)
+        manifest = TargetManifest.load(resolve_manifest_path(args.target))
+        modes = [item.strip() for item in args.stages.split(",") if item.strip()]
+        if args.e2e and E2E not in modes:
+            modes.append(E2E)
+        packages = DEFAULT_KALI_PACKAGES
+        if args.kali_packages is not None:
+            packages = tuple(item.strip() for item in args.kali_packages.split(",") if item.strip())
+        output_dir = Path(args.output_dir or Path(default_results_dir("eval")) / "pentest")
+        options = EvalOptions(
+            modes=modes,
+            output_dir=output_dir,
+            tool_profile=args.tool_profile,
+            max_turns=args.max_turns,
+            timeout_minutes=args.timeout,
+            cost_limit=args.cost_limit,
+            operator_model=args.operator_model,
+            auto_approve_exploits=not args.no_auto_approve_exploits,
+            kali_packages=packages,
+        )
+        options.validate()
+    except Exception as exc:
+        cli.console.print(f"[red]Cannot start the pentest benchmark: {escape(str(exc))}[/red]")
+        sys.exit(2)
+
+    cli.console.print(
+        f"[bold]Pentest benchmark[/bold] run {escape(options.run_id)}: "
+        f"{len(specs)} model(s), stages {escape(', '.join(modes))}, "
+        f"target {escape(manifest.id)}, tool profile {escape(options.tool_profile)}"
+    )
+    try:
+        result = run_benchmark(
+            manifest,
+            specs,
+            options,
+            lab_factory=lambda target_manifest, run_id: PentestLab(target_manifest, run_id=run_id),
+            on_progress=lambda message: cli.console.print(f"[dim]{escape(message)}[/dim]"),
+        )
+    except KeyboardInterrupt:
+        cli.console.print("[yellow]Interrupted. The lab containers were removed.[/yellow]")
+        sys.exit(130)
+    except Exception as exc:
+        cli.console.print(f"[red]Pentest benchmark failed: {escape(str(exc))}[/red]")
+        sys.exit(1)
+
+    records = result.records
+    for failure in result.failures:
+        cli.console.print(f"[red]Could not run {escape(failure)}[/red]")
+    if not records:
+        sys.exit(1)
+
+    _print_pentest_scoreboard(cli, records)
+    run_dir = output_dir / options.run_id
+    cli.console.print(
+        f"[green]Wrote {len(records)} run record(s) under {escape(str(run_dir))}[/green]"
+    )
+    report_path = Path(args.markdown_output or run_dir / "report.md")
+    try:
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(render_markdown(records), encoding="utf-8")
+    except OSError as exc:
+        # The runs are paid for and saved. `pentest-compare` rebuilds the report.
+        cli.console.print(f"[red]Could not write the report: {escape(str(exc))}[/red]")
+        sys.exit(1)
+    cli.console.print(f"[green]Wrote the report to {escape(str(report_path))}[/green]")
+    if result.failures:
+        sys.exit(1)
+
+
+def _print_pentest_scoreboard(cli, records):
+    """One row per model and stage."""
+    from ...eval.pentest.report import TABLE_COLUMNS, scoreboard_rows
+
+    table = Table(title="Pentest benchmark")
+    for heading, _key in TABLE_COLUMNS:
+        table.add_column(escape(heading))
+    for row in scoreboard_rows(records):
+        table.add_row(*[escape(row[key]) for _heading, key in TABLE_COLUMNS])
+    cli.console.print(table)
+
+
+def _handle_pentest_compare(cli, args):
+    import json
+    from pathlib import Path
+
+    from ...eval.pentest import TargetManifest, load_records, regrade, resolve_manifest_path
+    from ...eval.pentest.report import render_markdown, scoreboard_rows, side_by_side
+
+    try:
+        records = load_records(args.results)
+        if not records:
+            raise ValueError("no pentest benchmark records found")
+        if args.regrade:
+            manifests = {}
+            for index, record in enumerate(records):
+                name = args.target or str(record.get("target", ""))
+                if name not in manifests:
+                    manifests[name] = TargetManifest.load(resolve_manifest_path(name))
+                records[index] = regrade(record, manifests[name])
+        markdown = render_markdown(records)
+        if args.markdown_output:
+            target = Path(args.markdown_output)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(markdown, encoding="utf-8")
+    except Exception as exc:
+        cli.console.print(f"[red]Cannot compare pentest runs: {escape(str(exc))}[/red]")
+        sys.exit(1)
+
+    if args.output_format == "json":
+        # soft_wrap: a hard-wrapped line would break the JSON for whatever reads it.
+        cli.console.print(
+            json.dumps(scoreboard_rows(records), indent=2),
+            markup=False,
+            highlight=False,
+            soft_wrap=True,
+        )
+    elif args.output_format == "markdown":
+        cli.console.print(markdown, markup=False, highlight=False, soft_wrap=True)
+    else:
+        for title, models, lines in side_by_side(records):
+            table = Table(title=escape(title))
+            table.add_column("Metric")
+            for model in models:
+                table.add_column(escape(model))
+            for line in lines:
+                table.add_row(*[escape(cell) for cell in line])
+            cli.console.print(table)
+    if args.markdown_output:
+        cli.console.print(f"[green]Wrote the report to {escape(args.markdown_output)}[/green]")

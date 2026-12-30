@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import platform
 import secrets
+import shlex
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -24,6 +25,9 @@ logger = logging.getLogger(__name__)
 class _KaliSession:
     owner: str = field(default_factory=lambda: secrets.token_hex(16))
     container_id: str | None = None
+    # A Docker network to attach to instead of the default one, so the
+    # container can reach a lab target that publishes no ports.
+    network: str | None = None
 
     @property
     def name(self) -> str:
@@ -45,9 +49,12 @@ _session: ContextVar[_KaliSession | None] = ContextVar("kali_session", default=N
 
 
 @contextmanager
-def kali_session(approve: Callable[[str], bool]) -> Iterator[None]:
-    """Allow interactive shutdown to remove only this session's own container."""
-    session = _KaliSession()
+def kali_session(approve: Callable[[str], bool], *, network: str | None = None) -> Iterator[None]:
+    """Allow interactive shutdown to remove only this session's own container.
+
+    With ``network``, the container is attached to that Docker network.
+    """
+    session = _KaliSession(network=network)
     token = _session.set(session)
     try:
         yield
@@ -121,14 +128,17 @@ def kali_setup() -> dict:
     except docker.errors.ImageNotFound:
         client.images.pull(_IMAGE)
 
-    network_mode = "host" if platform.system() == "Linux" else "bridge"
+    if session and session.network:
+        network_options: dict[str, str] = {"network": session.network}
+    else:
+        network_options = {"network_mode": "host" if platform.system() == "Linux" else "bridge"}
 
     container = client.containers.run(
         _IMAGE,
         command="sleep infinity",
         name=name,
         labels={_OWNER_LABEL: session.owner} if session else {},
-        network_mode=network_mode,
+        **network_options,
         # Docker's default seccomp profile and capabilities stay: the hunter
         # profile blocks the packet sockets that scanners and sniffers need.
         security_opt=["no-new-privileges:true"],
@@ -186,9 +196,12 @@ def kali_install_tool(container_id: str, package_name: str) -> dict:
 
     client = docker.from_env()
     container = client.containers.get(container_id)
-    exit_code, output = container.exec_run(
-        f"apt-get update -qq && apt-get install -y -qq {package_name}", tty=True
-    )
+    # exec_run does not start a shell, so "&&" would reach apt-get as an
+    # argument. Each package name is quoted because it now passes through one.
+    packages = " ".join(shlex.quote(name) for name in package_name.split())
+    # "--" ends the options, so a name such as "-o=..." cannot set one.
+    install = f"apt-get update -qq && apt-get install -y -qq -- {packages}"
+    exit_code, output = container.exec_run(["sh", "-c", install], tty=True)
     return {
         "exit_code": exit_code,
         "output": output.decode("utf-8", errors="replace"),

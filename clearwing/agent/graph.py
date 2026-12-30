@@ -12,8 +12,14 @@ from clearwing.llm.native import AsyncLLMClient
 from clearwing.providers import ProviderManager, resolve_llm_endpoint
 from clearwing.providers.router import AdaptiveRoutingConfig
 
-from .prompts import build_dynamic_context, build_system_prompt
+from .prompts import (
+    build_dynamic_context,
+    build_system_prompt,
+    build_system_prompt_without_recall,
+)
 from .tools import get_all_tools, get_custom_tools
+from .tools.data.knowledge_tools import get_knowledge_tools
+from .tools.data.memory_tools import get_memory_tools
 
 # Matches an nmap "open port" line, e.g.
 #   22/tcp   open  ssh     OpenSSH 4.7p1 Debian 8ubuntu1 (protocol 2.0)
@@ -221,7 +227,15 @@ def create_agent(
     api_key: str = None,
     provider_manager: ProviderManager | None = None,
     spend_ledger: SpendLedger | None = None,
+    tool_names: frozenset[str] | None = None,
+    cross_session_memory: bool = True,
 ):
+    """Build the agent.
+
+    ``cross_session_memory=False`` is for runs that must be comparable, such
+    as a benchmark: the agent recalls nothing from earlier sessions, records
+    nothing for later ones, and is not offered the tools that read those stores.
+    """
     all_tools = get_all_tools()
     if custom_tools:
         all_tools.extend(custom_tools)
@@ -230,6 +244,18 @@ def create_agent(
     for rt in runtime_tools:
         if rt not in all_tools:
             all_tools.append(rt)
+
+    if not cross_session_memory:
+        shared_stores = {t.name for t in get_memory_tools() + get_knowledge_tools()}
+        shared_stores.add("query_scan_history")  # reads the saved scans of earlier sessions
+        all_tools = [t for t in all_tools if t.name not in shared_stores]
+
+    if tool_names is not None:
+        # A tool profile: the agent is offered only the named tools.
+        missing = sorted(tool_names - {t.name for t in all_tools})
+        if missing:
+            raise ValueError(f"unknown tool(s) in tool profile: {', '.join(missing)}")
+        all_tools = [t for t in all_tools if t.name in tool_names]
 
     # No `bind_tools` step: the native client takes the tool list per-call.
     # `build_react_graph` builds the NativeToolSpec list from `all_tools`.
@@ -265,7 +291,11 @@ def create_agent(
     return build_react_graph(
         llm_with_tools=llm,
         tools=all_tools,
-        system_prompt_fn=build_system_prompt,
+        system_prompt_fn=(
+            build_system_prompt if cross_session_memory else build_system_prompt_without_recall
+        ),
+        enable_episodic_memory=cross_session_memory,
+        enable_knowledge_graph=cross_session_memory,
         state_schema=AgentState,
         model_name=model_name,
         session_id=session_id,

@@ -41,6 +41,7 @@ nav:
   - Model roles: model-roles.md
   - FFmpeg case study: FFmpeg.md
   - Sourcehunt evaluation and rollout: eval_rollout.md
+  - Pentest model benchmark: pentest-eval.md
   - Remediation lifecycle: remediation.md
   - VVAH pattern review: vvah-integration.md
   - Architecture: architecture.md

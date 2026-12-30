@@ -79,6 +79,11 @@ def build_system_prompt(state: dict) -> str:
     return SYSTEM_PROMPT_TEMPLATE.format(episodic_context=_pinned_episodic_context(state))
 
 
+def build_system_prompt_without_recall(state: dict) -> str:
+    """The system prompt with no findings recalled from earlier sessions."""
+    return SYSTEM_PROMPT_TEMPLATE.format(episodic_context="")
+
+
 def build_dynamic_context(state: dict) -> str:
     """Describe the scan state that changes during a session, or "" if there is none.
 
