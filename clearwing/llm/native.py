@@ -771,6 +771,7 @@ class AsyncLLMClient:
         # outright (see _REASONING_EFFORT_UNSUPPORTED_PATTERNS), so we omit it
         # for them while keeping "medium" everywhere else. Any explicit value
         # (including None) bypasses auto-resolution.
+        self._temperature_rejected = False
         if reasoning_effort == "auto":
             self.reasoning_effort = self._auto_resolve_reasoning_effort(model_name)
         else:
@@ -1002,7 +1003,7 @@ class AsyncLLMClient:
             max_tokens = self.default_max_tokens
         if top_p is None:
             top_p = self.default_top_p
-        temperature, max_tokens = self._codex_safe_params(temperature, max_tokens)
+        temperature, max_tokens = self._supported_sampling_params(temperature, max_tokens)
         if self.provider_name == "openai_codex":
             top_p = None  # Codex gateway rejects sampling params
         reservation = self._reserve_spend_call(
@@ -1063,6 +1064,13 @@ class AsyncLLMClient:
                         )
                         self.reasoning_effort = None
                         options = self._rebuild_options_without_reasoning(options)
+                        response = await self._with_retries(
+                            lambda: self._achat_with_provider_policy(client, request, options)
+                        )
+                    elif options.temperature is not None and self._is_rejected_temperature_error(
+                        exc
+                    ):
+                        options = self._drop_rejected_temperature(options)
                         response = await self._with_retries(
                             lambda: self._achat_with_provider_policy(client, request, options)
                         )
@@ -1164,7 +1172,7 @@ class AsyncLLMClient:
             max_tokens = self.default_max_tokens
         if top_p is None:
             top_p = self.default_top_p
-        temperature, max_tokens = self._codex_safe_params(temperature, max_tokens)
+        temperature, max_tokens = self._supported_sampling_params(temperature, max_tokens)
         if self.provider_name == "openai_codex":
             top_p = None  # Codex gateway rejects sampling params
         reservation = self._reserve_spend_call(
@@ -1233,6 +1241,13 @@ class AsyncLLMClient:
                         )
                         self.reasoning_effort = None
                         options = self._rebuild_options_without_reasoning(options)
+                        response = await _consume(options)
+                    elif (
+                        not isinstance(exc, _AcceptedStreamError)
+                        and options.temperature is not None
+                        and self._is_rejected_temperature_error(exc)
+                    ):
+                        options = self._drop_rejected_temperature(options)
                         response = await _consume(options)
                     elif self._should_try_openai_http_fallback(exc):
                         logger.debug(
@@ -1350,13 +1365,21 @@ class AsyncLLMClient:
             return extract_json_array(text), response
         return extract_json_object(text), response
 
-    def _codex_safe_params(
+    def _supported_sampling_params(
         self, temperature: float | None, max_tokens: int | None
     ) -> tuple[float | None, int | None]:
         # The ChatGPT Codex (openai_codex) backend rejects `temperature`.
         # Output-token fields are omitted for every provider when ChatOptions
         # is built; max_tokens remains an internal accounting hint here.
         if self.provider_name == "openai_codex":
+            return None, max_tokens
+        # Anthropic accepts only its default temperature while thinking is on,
+        # and a reasoning effort turns thinking on. A role's 0.1 or 0.2 then
+        # fails every call with HTTP 400, so the temperature is left out.
+        if self.provider_name == "anthropic" and self.reasoning_effort not in (None, "none"):
+            return None, max_tokens
+        # A provider that rejected the temperature once is not sent it again.
+        if self._temperature_rejected:
             return None, max_tokens
         return temperature, max_tokens
 
@@ -2252,29 +2275,61 @@ class AsyncLLMClient:
                 await asyncio.sleep(delay)
 
     @staticmethod
-    def _rebuild_options_without_reasoning(options: ChatOptions) -> ChatOptions:
-        """Return a copy of *options* with ``reasoning_effort=None``.
+    def _copy_options(
+        options: ChatOptions, *, temperature: float | None, reasoning_effort: str | None
+    ) -> ChatOptions:
+        """Return *options* with the given temperature and reasoning effort.
 
         ``ChatOptions`` is a frozen Rust struct from genai-pyo3, so we
         reconstruct it from scratch. ``response_json_spec`` is preserved.
         """
         return ChatOptions(
-            temperature=options.temperature,
+            temperature=temperature,
             top_p=options.top_p,
             capture_content=options.capture_content,
             capture_usage=options.capture_usage,
             capture_tool_calls=options.capture_tool_calls,
             capture_reasoning_content=options.capture_reasoning_content,
             normalize_reasoning_content=options.normalize_reasoning_content,
-            reasoning_effort=None,
+            reasoning_effort=reasoning_effort,
             # Preserve the request-body knobs (e.g. Qwen thinking-disable) from
-            # the source options — extra_body is unrelated to reasoning_effort
+            # the source options: extra_body is unrelated to these two settings
             # and must survive the rebuild. ``extra_body_json`` is None or a JSON
             # string, both of which ChatOptions accepts back as ``extra_body``.
             extra_body=options.extra_body_json,
             prompt_cache_key=options.prompt_cache_key,
             response_json_spec=options.response_json_spec,
         )
+
+    @classmethod
+    def _rebuild_options_without_reasoning(cls, options: ChatOptions) -> ChatOptions:
+        """Return a copy of *options* with ``reasoning_effort=None``."""
+        return cls._copy_options(options, temperature=options.temperature, reasoning_effort=None)
+
+    def _drop_rejected_temperature(self, options: ChatOptions) -> ChatOptions:
+        """Stop sending a temperature the provider rejected, for this session."""
+        logger.warning(
+            "Provider rejected temperature for model %r; retrying without it and "
+            "leaving it out for this session.",
+            self.model_name,
+        )
+        self._temperature_rejected = True
+        return self._copy_options(
+            options, temperature=None, reasoning_effort=options.reasoning_effort
+        )
+
+    @staticmethod
+    def _is_rejected_temperature_error(exc: BaseException) -> bool:
+        """True when *exc* says the model does not take the temperature sent.
+
+        Anthropic answers "`temperature` is deprecated for this model" for
+        claude-haiku-5-5, and "`temperature` may only be set to 1" for models
+        with thinking on.
+        """
+        text = str(exc).lower()
+        if "temperature" not in text:
+            return False
+        return "deprecated" in text or "may only be set to 1" in text
 
     @staticmethod
     def _is_unsupported_reasoning_effort_error(exc: BaseException) -> bool:
@@ -2286,6 +2341,11 @@ class AsyncLLMClient:
         merely mention the parameter name.
         """
         text = str(exc).lower()
+        # Anthropic's newer models take adaptive thinking only and reject the
+        # fixed-budget thinking a reasoning effort is translated into. Dropping
+        # the effort lets the retry go through with the model's own default.
+        if "thinking.type.enabled" in text and "not supported" in text:
+            return True
         if "reasoning_effort" not in text:
             return False
         return "400" in text or "unsupported" in text
