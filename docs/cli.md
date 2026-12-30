@@ -768,7 +768,7 @@ under operator control, inaccessible to clients and outside any shared workspace
 On POSIX use mode 0700 for the directory and 0600 for the two owner-only files.
 On Windows restrict access with the directory and file ACLs.
 
-- `grant.json` contains exactly five fields. Set `repository` to the canonical
+- `grant.json` contains five required fields and an optional `depth`. Set `repository` to the canonical
   absolute local directory and `files` to a nonempty JSON object mapping
   relative filenames (forward slashes) to lowercase SHA-256 digests of their
   approved bytes. Links and paths outside that directory are refused.
@@ -776,15 +776,21 @@ On Windows restrict access with the directory and file ACLs.
   `anthropic` / `claude-sonnet-4-6`. Set `budget_cents` to a positive integer
   in US cents. The spend ledger uses Clearwing's model prices. Use provider
   limits as well to cover changes in billing.
+  `depth` is `quick` by default, which runs static checks only: the model ranks
+  files but does not look for bugs. Set it to `standard` for a full hunt. That
+  needs a local Docker (`docker` in `/usr/bin` or `/bin`), costs more, and is
+  stopped after an hour.
 - `credential` contains only a dedicated, restricted API key for that provider.
   Never put the key in the manifest, server arguments or chat.
 
 The server captures the approved bytes at startup. Both `hunt_source_code`
 and `list_sourcehunt_findings` accept only an empty argument object and
-remain subject to the denylist. Only a quick review is allowed. The first
+remain subject to the denylist. The first
 attempt creates a `spent` directory before starting the worker, consuming
 the entire authorization even if the attempt fails. Keep this marker across
-restarts. Issue a fresh grant for another review. Results are available only
+restarts. Issue a fresh grant for another review. If the model could not be
+reached or the budget ran out, the hunt returns an error that names what did
+not run, and any findings so far can still be listed. Results are available only
 in the server instance that used the grant.
 
 ## `visualize` — callgraph or proof session as one HTML page

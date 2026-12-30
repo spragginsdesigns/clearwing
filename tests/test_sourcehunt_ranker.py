@@ -371,17 +371,19 @@ class TestFallbackOnLLMSilence:
         llm.aask_json.side_effect = TimeoutError()
         files = [_make_file("foo.c", tags=["parser"])]
 
-        Ranker(
+        ranker = Ranker(
             llm,
             RankerConfig(
                 chunk_max_retries=3,
                 chunk_retry_backoff_seconds=0,
                 llm_timeout_seconds=1,
             ),
-        ).rank(files)
+        )
+        ranker.rank(files)
 
         assert llm.aask_json.call_count == 1
         assert files[0]["surface"] == 4
+        assert ranker.unscored_files == 1
 
 
 # --- The FFmpeg-style propagation case --------------------------------------

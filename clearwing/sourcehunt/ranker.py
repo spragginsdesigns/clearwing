@@ -147,6 +147,8 @@ class Ranker:
     ):
         self.llm = llm
         self.config = config or RankerConfig()
+        # Files left on heuristic scores because the model call failed.
+        self.unscored_files = 0
 
     def rank(self, files: list[FileTarget]) -> list[FileTarget]:
         return asyncio.run(self.arank(files))
@@ -573,6 +575,7 @@ class Ranker:
                     self.config.llm_timeout_seconds,
                     len(chunk),
                 )
+                self.unscored_files += len(chunk)
                 return {}
             except Exception as exc:
                 if not self._is_retryable_structured_output_error(exc):
@@ -580,6 +583,7 @@ class Ranker:
                         "Ranker LLM call failed; falling back to heuristics",
                         exc_info=True,
                     )
+                    self.unscored_files += len(chunk)
                     return {}
                 last_exc = exc
                 if attempt < max_attempts - 1:
@@ -601,6 +605,7 @@ class Ranker:
             max_attempts,
             last_exc,
         )
+        self.unscored_files += len(chunk)
         return {}
 
     @staticmethod

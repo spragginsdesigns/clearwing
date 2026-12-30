@@ -16,6 +16,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from clearwing.agent.tooling import AgentTool, tool
 
+# Seconds a review may run before the worker stops itself.
+TIME_LIMIT = {"quick": 900, "standard": 3600}
+
 
 class _Policy(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -25,6 +28,8 @@ class _Policy(BaseModel):
     provider: Literal["anthropic", "openai"]
     model: str
     budget_cents: int = Field(gt=0, le=2**53 - 1)
+    # quick runs static checks only. standard has the model look for bugs.
+    depth: Literal["quick", "standard"] = "quick"
 
 
 def _private(path: Path, *, directory: bool = False) -> os.stat_result:
@@ -72,7 +77,7 @@ def _snapshot(policy: _Policy, directory: Path) -> dict[str, bytes]:
 
 def _dispatch(
     policy: _Policy, snapshot: dict[str, bytes], credential: Path, approved_key: os.stat_result
-) -> list[dict]:
+) -> tuple[list[dict], list[str]]:
     """Run outside the MCP process, without its home, config, stdio or provider environment."""
     with tempfile.TemporaryDirectory() as work:
         home = Path(work)
@@ -102,6 +107,7 @@ def _dispatch(
                     policy.provider,
                     policy.model,
                     str(policy.budget_cents),
+                    policy.depth,
                 ],
                 cwd=work,
                 env=env,
@@ -109,12 +115,11 @@ def _dispatch(
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 check=True,
-                timeout=900,
+                # The worker stops first, so that it can remove its containers.
+                timeout=TIME_LIMIT[policy.depth] + 60,
             )
-        findings = json.loads(result.stdout)
-        if not isinstance(findings, list) or not all(isinstance(f, dict) for f in findings):
-            raise ValueError("Invalid worker result")
-        return findings
+        reply = json.loads(result.stdout)
+        return reply["findings"], reply["problems"]
 
 
 def scoped_tools(directory: Path) -> list[AgentTool]:
@@ -152,9 +157,17 @@ def scoped_tools(directory: Path) -> list[AgentTool]:
             if not os.path.samestat(_private(directory, directory=True), approved_dir):
                 raise ValueError("Approval directory changed")
             spent.mkdir(mode=0o700)
-            findings = _dispatch(policy, snapshot, credential, approved_key)
+            findings, problems = _dispatch(policy, snapshot, credential, approved_key)
         except Exception:
             raise RuntimeError("SourceHunt request denied or failed") from None
+        if problems:
+            # An error, so that a client cannot read zero findings as a clean result.
+            raise RuntimeError(
+                f"SourceHunt review incomplete ({', '.join(problems)}). "
+                f"Findings so far: {len(findings)}"
+            )
+        if policy.depth == "quick":
+            return f"Static checks complete. No model looked for bugs. Findings: {len(findings)}"
         return f"Approved review complete. Findings: {len(findings)}"
 
     @tool
