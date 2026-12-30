@@ -242,3 +242,77 @@ def test_interactive_cleanup_runs_after_the_interface_exits(kali_client, monkeyp
     container = kali_client.containers.get.return_value
     container.stop.assert_called_once_with(timeout=5)
     container.remove.assert_called_once_with()
+
+
+def _executing(monkeypatch, exit_code=0, output=b"ok"):
+    """kali_execute with approval given and a container that returns *exit_code*."""
+    pytest.importorskip("docker")
+    container = MagicMock()
+    container.exec_run.return_value = (exit_code, output)
+    client = MagicMock()
+    client.containers.get.return_value = container
+    monkeypatch.setattr("docker.from_env", lambda: client)
+    monkeypatch.setattr(kali_docker_tool, "interrupt", lambda prompt: True)
+    return container
+
+
+def test_kali_execute_runs_the_command_in_a_shell_under_a_time_limit(monkeypatch):
+    container = _executing(monkeypatch)
+    command = "curl -s http://10.0.0.5/ | head -5 && echo done"
+
+    result = kali_docker_tool.kali_execute.invoke({"container_id": "c", "command": command})
+
+    assert result == {"exit_code": 0, "output": "ok"}
+    argv = container.exec_run.call_args.args[0]
+    assert argv == ["timeout", "--kill-after=5", "300", "sh", "-c", command]
+
+
+def test_kali_execute_says_when_the_time_limit_stopped_the_command(monkeypatch):
+    container = _executing(monkeypatch, exit_code=124, output=b"partial")
+
+    result = kali_docker_tool.kali_execute.invoke(
+        {"container_id": "c", "command": "nmap -p- 10.0.0.5", "timeout_seconds": 20}
+    )
+
+    assert container.exec_run.call_args.args[0][2] == "20"
+    assert result["exit_code"] == 124
+    assert result["output"].startswith("partial")
+    assert "stopped after 20 seconds" in result["output"]
+
+
+@pytest.mark.parametrize(("asked", "used"), [(999999, "1800"), (0, "1"), (-5, "1")])
+def test_kali_execute_keeps_the_time_limit_in_range(monkeypatch, asked, used):
+    container = _executing(monkeypatch)
+
+    kali_docker_tool.kali_execute.invoke(
+        {"container_id": "c", "command": "true", "timeout_seconds": asked}
+    )
+
+    assert container.exec_run.call_args.args[0][2] == used
+
+
+def test_kali_execute_shell_and_time_limit_in_a_real_container(monkeypatch):
+    try:
+        docker_lib.from_env().images.get("kalilinux/kali-rolling")
+    except docker_lib.errors.ImageNotFound:
+        pytest.skip("needs the kalilinux/kali-rolling image")
+    except docker_lib.errors.DockerException:
+        pytest.skip("needs a Docker daemon")
+    monkeypatch.setattr(kali_docker_tool, "interrupt", lambda prompt: True)
+
+    def run(command, **extra):
+        return kali_docker_tool.kali_execute.invoke(
+            {"container_id": container_id, "command": command, **extra}
+        )
+
+    with kali_docker_tool.kali_session(lambda prompt: True):
+        container_id = kali_docker_tool.kali_setup.invoke({})["container_id"]
+        piped = run("printf 'a\\nb\\nc\\n' | wc -l && echo done")
+        assert piped["exit_code"] == 0
+        assert piped["output"].split() == ["3", "done"]
+        heredoc = run("cat <<EOF\nfrom a here-document\nEOF")
+        assert "from a here-document" in heredoc["output"]
+        # A program that waits for input it will never get used to block forever.
+        stuck = run("cat", timeout_seconds=3)
+        assert stuck["exit_code"] == 124
+        assert "stopped after 3 seconds" in stuck["output"]

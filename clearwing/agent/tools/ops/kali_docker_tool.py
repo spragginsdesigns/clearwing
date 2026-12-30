@@ -155,16 +155,42 @@ def kali_setup() -> dict:
     }
 
 
+KALI_COMMAND_TIMEOUT_SECONDS = 300
+KALI_COMMAND_TIMEOUT_MAX_SECONDS = 1800
+# What coreutils `timeout` exits with when it had to stop the command.
+_TIMEOUT_EXIT_CODE = 124
+
+
+def _shell_argv(command: str, timeout_seconds: int) -> list[str]:
+    """The argv that runs *command* in a shell, under a time limit.
+
+    ``exec_run`` starts no shell. Given the bare string, ``curl x | head`` passes
+    ``|`` and ``head`` to curl as arguments, and ``python3 - <<EOF ...`` leaves
+    python3 reading a terminal that never answers, which blocked the agent for
+    good. ``timeout`` ends a command that hangs anyway; ``--kill-after`` covers
+    one that ignores the first signal.
+    """
+    return ["timeout", "--kill-after=5", str(timeout_seconds), "sh", "-c", command]
+
+
 @tool
-def kali_execute(container_id: str, command: str) -> dict:
+def kali_execute(
+    container_id: str, command: str, timeout_seconds: int = KALI_COMMAND_TIMEOUT_SECONDS
+) -> dict:
     """Execute a command inside the Kali Docker container. REQUIRES HUMAN APPROVAL.
+
+    The command runs through ``sh -c``, so pipes, redirects, ``&&`` and
+    here-documents work as written.
 
     Args:
         container_id: Docker container ID.
         command: Shell command to execute.
+        timeout_seconds: Stop the command after this many seconds (default 300,
+            at most 1800). Raise it for a long scan.
 
     Returns:
-        Dict with keys: exit_code, output.
+        Dict with keys: exit_code, output. A command stopped by the time limit
+        has exit_code 124.
     """
     approval = interrupt(f"Approve running in Kali container: {command}")
     if not approval:
@@ -172,13 +198,18 @@ def kali_execute(container_id: str, command: str) -> dict:
 
     import docker
 
+    limit = max(1, min(int(timeout_seconds), KALI_COMMAND_TIMEOUT_MAX_SECONDS))
     client = docker.from_env()
     container = client.containers.get(container_id)
-    exit_code, output = container.exec_run(command, tty=True)
-    return {
-        "exit_code": exit_code,
-        "output": output.decode("utf-8", errors="replace"),
-    }
+    exit_code, output = container.exec_run(_shell_argv(command, limit), tty=True)
+    text = output.decode("utf-8", errors="replace")
+    if exit_code == _TIMEOUT_EXIT_CODE:
+        text += (
+            f"\n[clearwing] The command was stopped after {limit} seconds. "
+            "If it was waiting for input, give it none; if it needs longer, "
+            "pass a larger timeout_seconds."
+        )
+    return {"exit_code": exit_code, "output": text}
 
 
 @tool
