@@ -469,12 +469,14 @@ class ProofFlowRunner:
                         action_template=running_exploration.template,
                         model_route=running_exploration.model_route,
                     ):
+                        rejections: list[dict[str, int | str]] = []
                         proposed, exploration_output, exploration_packet = await ExploratoryLane(
                             exploration_client
                         ).explore(
                             snapshot.id,
                             extraction.facts,
                             extraction.completeness,
+                            rejections=rejections,
                         )
                     known = {candidate.logical_id for candidate in generated_candidates}
                     generated_candidates.extend(
@@ -495,6 +497,7 @@ class ProofFlowRunner:
                         "outcome": outcome if proposal_count else "explicit_empty",
                         "proposed": proposal_count,
                         "accepted": len(proposed),
+                        "rejections": rejections,
                     }
                     store.write_json(
                         "exploration/result.json",
@@ -503,6 +506,7 @@ class ProofFlowRunner:
                             "packet_uri": packet_uri,
                             "packet_digest": packet_digest,
                             "output": exploration_output.model_dump(mode="json"),
+                            "rejections": rejections,
                             "accepted_candidate_ids": [
                                 candidate.logical_id for candidate in proposed
                             ],

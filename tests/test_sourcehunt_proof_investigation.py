@@ -866,12 +866,15 @@ class _ExplorationLLM:
 @pytest.mark.asyncio
 async def test_exploration_can_only_emit_evidence_cited_candidates() -> None:
     facts = [_fact("call", 1, callee="transition")]
+    rejections = []
     candidates, output, packet = await ExploratoryLane(_ExplorationLLM()).explore(
         "snapshot-1",
         facts,
         _completeness(),
+        rejections=rejections,
     )
 
+    assert rejections == [{"proposal_index": 1, "reason": "unrecognized_family"}]
     assert len(output.proposals) == 2
     assert len(candidates) == 1
     assert candidates[0].experimental

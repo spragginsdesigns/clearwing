@@ -62,6 +62,8 @@ invariant family whenever possible."""
         snapshot_id: str,
         facts: list[Fact],
         completeness: CompletenessManifest,
+        *,
+        rejections: list[dict[str, int | str]] | None = None,
     ) -> tuple[list[Candidate], ExplorationOutput, dict[str, Any]]:
         selected = self._select_facts(facts)
         packet = {
@@ -94,15 +96,22 @@ invariant family whenever possible."""
             raise
         allowed = {fact.id for fact in selected}
         candidates: list[Candidate] = []
-        for proposal in output.proposals:
+        # Keep diagnostics out of the model payload. Index the original list so
+        # duplicate proposals remain distinguishable without logging their text.
+        if rejections is None:
+            rejections = []
+        for index, proposal in enumerate(output.proposals):
             if not proposal.cited_fact_ids:
+                rejections.append({"proposal_index": index, "reason": "missing_citations"})
                 continue
             if not set(proposal.cited_fact_ids) <= allowed:
+                rejections.append({"proposal_index": index, "reason": "unknown_citation"})
                 continue
             invariant_families = [
                 family for family in proposal.invariant_families if family in _INVARIANT_FAMILIES
             ]
             if not invariant_families:
+                rejections.append({"proposal_index": index, "reason": "unrecognized_family"})
                 continue
             candidates.append(
                 Candidate(
