@@ -10,7 +10,9 @@ from pydantic import ValidationError
 
 from clearwing.sourcehunt.proof import (
     Action,
+    CompletenessManifest,
     ExplorationOutput,
+    ExploratoryLane,
     ProofFlowRunner,
     ProofRunConfig,
     ProofStore,
@@ -22,6 +24,57 @@ def test_exploration_requires_an_explicit_list():
         ExplorationOutput.model_validate_json("{}")
     assert exc.value.errors()[0]["loc"] == ("proposals",)
     assert ExplorationOutput.model_validate_json('{"proposals":[]}').proposals == []
+
+
+# Written out here, not imported, so the test fails if the list changes by accident.
+RECOGNIZED_FAMILIES = [
+    "authority_safety",
+    "concurrency_safety",
+    "cryptographic_safety",
+    "injection_safety",
+    "parser_safety",
+    "representation_domain_safety",
+    "resource_safety",
+    "spatial_safety",
+    "state_machine_safety",
+    "temporal_safety",
+]
+
+
+class Recorder:
+    """A model client that keeps what it was sent and answers with an empty list."""
+
+    def __init__(self):
+        self.sent = {}
+
+    async def aask_text(self, **kwargs):
+        self.sent = kwargs
+        return SimpleNamespace(first_text='{"proposals":[]}')
+
+
+@pytest.mark.asyncio
+async def test_model_is_told_which_family_names_are_accepted():
+    client = Recorder()
+    await ExploratoryLane(client).explore(
+        "quiz", [], CompletenessManifest(snapshot_id="quiz", items={})
+    )
+    for name in RECOGNIZED_FAMILIES:
+        assert name in client.sent["system"]
+    schema = client.sent["response_schema"].model_json_schema()
+    families = schema["$defs"]["ExploratoryProposal"]["properties"]["invariant_families"]
+    assert families["items"] == {"type": "string", "enum": RECOGNIZED_FAMILIES}
+
+
+def test_a_name_outside_the_list_still_parses():
+    # One unknown name must cost one proposal, not the whole reply.
+    item = {
+        "title": "Puzzle rule",
+        "suspected_mechanism": "turn",
+        "invariant_families": ["Control Flow Integrity"],
+        "cited_fact_ids": [],
+    }
+    output = ExplorationOutput.model_validate({"proposals": [item]})
+    assert output.proposals[0].invariant_families == ["Control Flow Integrity"]
 
 
 class Reply:

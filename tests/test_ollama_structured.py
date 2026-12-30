@@ -123,6 +123,19 @@ async def test_ollama_requires_proposals_and_preserves_missing_field_error(endpo
 
 
 @pytest.mark.asyncio
+async def test_ollama_request_limits_families_to_the_recognized_names(endpoint):
+    client, requests, replies = endpoint
+    replies.append('{"proposals":[]}')
+    manifest = CompletenessManifest(snapshot_id="quiz", items={})
+    await ExploratoryLane(client).explore("quiz", [], manifest)
+    proposal = requests[-1]["format"]["$defs"]["ExploratoryProposal"]
+    allowed = proposal["properties"]["invariant_families"]["items"]["enum"]
+    assert "spatial_safety" in allowed and len(allowed) == 10
+    for name in allowed:
+        assert name in requests[-1]["messages"][0]["content"]
+
+
+@pytest.mark.asyncio
 async def test_schema_call_traces_usage_without_prompt_or_reply(endpoint, monkeypatch):
     client, _, replies = endpoint
     replies.append('{"score":42}')
