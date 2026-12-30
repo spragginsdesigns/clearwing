@@ -42,7 +42,10 @@ each subsystem.
 
 ::: clearwing.agent.graph.build_react_graph
 ::: clearwing.agent.graph.create_agent
-::: clearwing.agent.graph.detect_flags
+
+## `clearwing.agent.runtime`
+
+::: clearwing.agent.runtime.detect_flags
 
 ## `clearwing.agent.tools`
 
