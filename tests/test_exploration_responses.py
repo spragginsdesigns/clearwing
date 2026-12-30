@@ -95,8 +95,41 @@ async def test_explicit_empty_and_filtered_proposals_remain_distinct(tmp_path, r
         "outcome": "filtered" if rejected else "explicit_empty",
         "proposed": int(rejected),
         "accepted": 0,
+        "rejections": [{"proposal_index": 0, "reason": "missing_citations"}] if rejected else [],
     }
     saved = json.loads((session / "exploration/result.json").read_text())
+    assert saved["accepted_candidate_ids"] == []
+
+
+@pytest.mark.asyncio
+async def test_rejection_audit_preserves_indexes_and_first_reason(tmp_path):
+    class MixedReply:
+        async def aask_text(self, *, user, **kwargs):
+            fact = json.loads(user)["facts"][0]["id"]
+            item = {
+                "title": "Private example",
+                "suspected_mechanism": "turn",
+                "invariant_families": ["unknown"],
+            }
+            proposals = [
+                {**item, "cited_fact_ids": ids}
+                for ids in ([], [fact, "Private example"], [fact], [fact])
+            ]
+            return SimpleNamespace(first_text=json.dumps({"proposals": proposals}))
+
+    _, manifest, _, session = await run_case(tmp_path, MixedReply())
+    saved = json.loads((session / "exploration/result.json").read_text())
+    assert (
+        manifest["exploration"]["rejections"]
+        == saved["rejections"]
+        == [
+            {"proposal_index": 0, "reason": "missing_citations"},
+            {"proposal_index": 1, "reason": "unknown_citation"},
+            {"proposal_index": 2, "reason": "unrecognized_family"},
+            {"proposal_index": 3, "reason": "unrecognized_family"},
+        ]
+    )
+    assert "Private example" not in json.dumps(manifest)
     assert saved["accepted_candidate_ids"] == []
 
 
