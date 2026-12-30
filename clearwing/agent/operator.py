@@ -401,14 +401,20 @@ class OperatorAgent:
     def _format_goals(self) -> str:
         """Format goals into the initial instruction for the inner agent."""
         goal_lines = "\n".join(f"  {i + 1}. {g}" for i, g in enumerate(self.config.goals))
-        callback_guidance = (
-            "\n\nOUT-OF-BAND PROOF:\n"
-            f"The target can reach callback listeners at {self.config.lhost}, starting at "
-            f"port {self.config.lport}. Use start_callback_listener with those values and "
-            "check_callback_received with the exact returned token. The returned URL accepts "
-            "GET or POST and records the request body. Do not use 127.0.0.1 unless the "
-            "listener actually runs inside the target."
-        )
+        # A tool profile may leave the callback tools out. Naming a tool the
+        # model was not given makes it call that tool anyway, and some
+        # providers answer such a call with an error instead of a reply.
+        tool_names = self.config.tool_names
+        callback_guidance = ""
+        if tool_names is None or "start_callback_listener" in tool_names:
+            callback_guidance = (
+                "\n\nOUT-OF-BAND PROOF:\n"
+                f"The target can reach callback listeners at {self.config.lhost}, starting at "
+                f"port {self.config.lport}. Use start_callback_listener with those values and "
+                "check_callback_received with the exact returned token. The returned URL accepts "
+                "GET or POST and records the request body. Do not use 127.0.0.1 unless the "
+                "listener actually runs inside the target."
+            )
         return (
             f"TARGET: {self.config.target}\n\n"
             f"You are being operated autonomously. Complete the following goals:\n"

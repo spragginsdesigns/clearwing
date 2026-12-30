@@ -115,6 +115,22 @@ class TestFormatGoals:
         assert "start_callback_listener" in text
         assert "records the request body" in text
 
+    def test_callback_tools_are_named_only_when_the_agent_has_them(self):
+        """A tool profile without them must not be told to call them."""
+        without = OperatorConfig(
+            goals=["Scan"], target="10.0.0.1", tool_names=frozenset({"kali_execute"})
+        )
+        with_them = OperatorConfig(
+            goals=["Scan"],
+            target="10.0.0.1",
+            tool_names=frozenset({"kali_execute", "start_callback_listener"}),
+        )
+
+        assert "start_callback_listener" not in OperatorAgent(without)._format_goals()
+        assert "OUT-OF-BAND" not in OperatorAgent(without)._format_goals()
+        assert "Scan" in OperatorAgent(without)._format_goals()
+        assert "start_callback_listener" in OperatorAgent(with_them)._format_goals()
+
     def test_multiple_goals(self):
         cfg = OperatorConfig(
             goals=["Scan ports", "Find vulnerabilities", "Generate report"],

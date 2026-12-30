@@ -89,6 +89,33 @@ _TRUNCATED_NUDGE = (
 )
 
 
+_MAX_REJECTED_TOOL_CALLS = 2
+_REJECTED_TOOL_CALL_DETAIL_CHARS = 600
+# Groq's error code for a tool call it refused to pass on, and the two messages
+# it sends with it: a tool that was not offered, and arguments that are not JSON.
+_REJECTED_TOOL_CALL_MARKERS = (
+    "tool_use_failed",
+    "tool call validation failed",
+    "failed to parse tool call arguments",
+)
+
+
+def _is_rejected_tool_call(exc: Exception) -> bool:
+    """True when the provider refused the reply because its tool call was invalid."""
+    text = str(exc).lower()
+    return any(marker in text for marker in _REJECTED_TOOL_CALL_MARKERS)
+
+
+def _rejected_tool_call_nudge(exc: Exception) -> str:
+    """What the model is told after the provider rejected its tool call."""
+    return (
+        "The provider rejected your last reply because its tool call was not valid. "
+        "Call only the tools you were given, by their exact names, with the arguments "
+        "as one valid JSON object. The provider said:\n"
+        f"{str(exc)[:_REJECTED_TOOL_CALL_DETAIL_CHARS]}"
+    )
+
+
 def _parse_tool_output(content: str) -> Any:
     try:
         return json.loads(content)
@@ -366,7 +393,9 @@ class NativeAgentGraph:
                 break
 
     @tracer.chain(name="agent.assistant_step")
-    async def _aassistant_step(self, state: dict[str, Any]) -> dict[str, Any]:
+    async def _aassistant_step(
+        self, state: dict[str, Any], rejected_tool_calls: int = 0
+    ) -> dict[str, Any]:
         messages = state.setdefault("messages", [])
         if self.context_summarizer:
             # The role binding's context_budget_tokens (carried on the client)
@@ -427,15 +456,23 @@ class NativeAgentGraph:
         except Exception as exc:
             # The provider answered with an error instead of a reply, for
             # example because it filtered the request.
+            # Some providers check the model's tool call themselves and return
+            # an error when it is malformed. The model can correct that, so it
+            # is told what was wrong and asked again, a bounded number of times.
+            retry = _is_rejected_tool_call(exc) and rejected_tool_calls < _MAX_REJECTED_TOOL_CALLS
             self._trace(
                 {
                     "type": "llm_error",
                     "error": str(exc),
                     "error_type": type(exc).__name__,
                     "finish_reason": last_finish_reason(),
+                    "recovered": retry,
                 }
             )
-            raise
+            if not retry:
+                raise
+            messages.append(HumanMessage(content=_rejected_tool_call_nudge(exc)))
+            return await self._aassistant_step(state, rejected_tool_calls + 1)
         provider_name = getattr(client, "provider_name", None)
         # self.model_name is the configured name of self.llm. A turn served by
         # another client is priced and audited under that client's own model.
