@@ -272,9 +272,12 @@ def test_worker_fails_when_the_hunt_never_ran(monkeypatch, tmp_path):
     monkeypatch.setattr(sourcehunt_worker, "_RECENT_SESSIONS", {})
     with (
         patch.object(sourcehunt_worker.hunt_source_code, "invoke", return_value="failed"),
+        patch.object(sourcehunt_worker.threading, "Timer") as timer,
         pytest.raises(RuntimeError),
     ):
         sourcehunt_worker.main()
+    # A timer left running would end this process later.
+    timer.return_value.cancel.assert_called_once()
 
 
 def test_worker_removes_its_containers_at_the_time_limit(monkeypatch):

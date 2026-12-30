@@ -52,19 +52,21 @@ def main() -> None:
     limit = threading.Timer(TIME_LIMIT[depth], _stop)
     limit.daemon = True
     limit.start()
-    with redirect_stdout(sys.stderr):
-        summary = hunt_source_code.invoke(
-            {
-                "repo_url_or_path": str(Path.cwd() / "source"),
-                "output_dir": str(Path.cwd() / "reports"),
-                "depth": depth,
-                "budget_usd": budget,
-            }
-        )
-        if not _RECENT_SESSIONS:
-            raise RuntimeError(summary)
-        session = _RECENT_SESSIONS.popitem()[1]
-    limit.cancel()
+    try:
+        with redirect_stdout(sys.stderr):
+            summary = hunt_source_code.invoke(
+                {
+                    "repo_url_or_path": str(Path.cwd() / "source"),
+                    "output_dir": str(Path.cwd() / "reports"),
+                    "depth": depth,
+                    "budget_usd": budget,
+                }
+            )
+            if not _RECENT_SESSIONS:
+                raise RuntimeError(summary)
+            session = _RECENT_SESSIONS.popitem()[1]
+    finally:
+        limit.cancel()
     findings = [asdict(finding) for finding in session["findings"]]
     json.dump({"findings": findings, "problems": session["problems"]}, sys.stdout, default=str)
 
