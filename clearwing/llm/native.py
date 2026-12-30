@@ -278,6 +278,9 @@ def call_logging_enabled() -> bool:
 _REASONING_EFFORT_UNSUPPORTED_PATTERNS: tuple[str, ...] = (
     "llama-3",
     "llama-4",
+    # Ollama writes the same families without the hyphen: "llama3.1:8b".
+    "llama3",
+    "llama4",
     "mistral",
     "mixtral",
     "qwen2",
