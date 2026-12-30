@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -16,6 +17,20 @@ from clearwing.sourcehunt.proof import (
     ProofStore,
 )
 from clearwing.sourcehunt.runner import SourceHuntRunner
+
+
+def _check_empty_report(result, status):
+    assert result.status == status
+    report = Path(result.output_paths["markdown"]).read_text(encoding="utf-8")
+    manifest = Path(result.output_paths["markdown"]).parent / "manifest.json"
+    assert json.loads(manifest.read_bytes())["status"] == status
+    assert f"Assessment {status}" in report
+    assert "Confirmed findings: 0" in report
+    assert json.loads(Path(result.output_paths["json"]).read_bytes()) == []
+    run = json.loads(Path(result.output_paths["sarif"]).read_bytes())["runs"][0]
+    assert run["results"] == []
+    assert run["properties"]["assessmentStatus"] == status
+    assert run["invocations"][0]["executionSuccessful"] is (status == "completed")
 
 
 def test_proof_sandbox_uses_default_and_explicit_memory_limit(tmp_path) -> None:
@@ -97,6 +112,7 @@ async def test_engine_emits_rejection_for_fixed_counter_sentinel(tmp_path) -> No
     assert manifest["engine"] == "proof"
     assert manifest["blind_boundary"]["sealed"] is True
     assert manifest["certificate_counts"]["rejection"] >= 1
+    _check_empty_report(result, "completed")
 
 
 @pytest.mark.asyncio
@@ -180,6 +196,48 @@ async def test_hidden_incomplete_certificates_still_degrade_run_status(
     manifest = json.loads((store.root / "manifest.json").read_text())
     assert manifest["certificate_counts"]["incomplete"] == 0
     assert manifest["compiled_certificate_counts"]["incomplete"] >= 1
+    _check_empty_report(result, "incomplete")
+
+
+@pytest.mark.asyncio
+async def test_empty_scope_reports_incomplete(tmp_path):
+    repo = tmp_path / "empty"
+    repo.mkdir()
+    result = await ProofFlowRunner(
+        repo_url=str(repo), config=ProofRunConfig(output_dir=str(tmp_path / "runs"))
+    ).arun()
+    assert result.files_analyzed == 0
+    _check_empty_report(result, "incomplete")
+    assert "No source files" in Path(result.output_paths["markdown"]).read_text()
+
+
+@pytest.mark.asyncio
+async def test_partial_read_does_not_hide_behind_one_analyzed_file(tmp_path):
+    repo = tmp_path / "partial"
+    repo.mkdir()
+    (repo / "score.py").write_text("def score(): return 42\n")
+    with (repo / "large.py").open("wb") as file:
+        file.truncate(8 * 1024 * 1024 + 1)
+    result = await ProofFlowRunner(
+        repo_url=str(repo), config=ProofRunConfig(output_dir=str(tmp_path / "runs"))
+    ).arun()
+    assert result.files_analyzed == 1
+    _check_empty_report(result, "incomplete")
+    assert "extraction reported errors" in Path(result.output_paths["markdown"]).read_text()
+
+
+@pytest.mark.asyncio
+async def test_exhausted_budget_cannot_look_like_a_clean_result(tmp_path):
+    repo = tmp_path / "puzzle"
+    repo.mkdir()
+    (repo / "score.py").write_text("def score(): return 42\n")
+    result = await ProofFlowRunner(
+        repo_url=str(repo),
+        config=ProofRunConfig(output_dir=str(tmp_path / "runs")),
+        budget_exhausted=lambda: True,
+    ).arun()
+    _check_empty_report(result, "incomplete")
+    assert "budget was exhausted" in Path(result.output_paths["markdown"]).read_text()
 
 
 @pytest.mark.asyncio
@@ -199,6 +257,7 @@ async def test_engine_fails_closed_for_c_without_compilation_database(
     assert result.errors[0]["missing"] == ["compile_commands.json"]
     report = next(iter(result.output_paths.values()))
     assert "No legacy or heuristic fallback was used" in open(report).read()
+    assert "Assessment incomplete" in Path(report).read_text()
 
 
 def test_public_runner_merges_proof_and_spend_manifests(tmp_path) -> None:

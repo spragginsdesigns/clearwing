@@ -1366,6 +1366,7 @@ class SourceHuntRunner:
                 evaluation_hints=evaluation_hints,
             ),
             model_client_factory=model_client,
+            budget_exhausted=self._budget_exhausted,
         )
         self._instrumentation.record(
             "run",

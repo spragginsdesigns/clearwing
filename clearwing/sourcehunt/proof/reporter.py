@@ -23,7 +23,10 @@ class ProofReporter:
         facts: list[Fact],
         *,
         note: str = "",
+        status: str = "unknown",
     ) -> dict[str, Path]:
+        if any(c.kind == CertificateKind.INCOMPLETE for c in certificates):
+            status = "incomplete"
         candidate_by_id = {candidate.logical_id: candidate for candidate in candidates}
         finding_payloads = [
             self.to_finding(
@@ -41,13 +44,13 @@ class ProofReporter:
         )
         report_path = self.store.root / "report.md"
         report_path.write_text(
-            redact_text(self._markdown(certificates, candidate_by_id, note)),
+            redact_text(self._markdown(certificates, candidate_by_id, note, status=status)),
             encoding="utf-8",
         )
         sarif_path = self.store.root / "findings.sarif"
         sarif_path.write_text(
             json.dumps(
-                redact_tree(self._sarif(finding_payloads)),
+                redact_tree(self._sarif(finding_payloads, status=status)),
                 indent=2,
                 sort_keys=True,
             )
@@ -108,9 +111,18 @@ class ProofReporter:
         certificates: list[Certificate],
         candidates: dict[str, Candidate],
         note: str = "",
+        *,
+        status: str = "unknown",
     ) -> str:
+        confirmed = sum(
+            c.kind == CertificateKind.FINDING and c.validity == "current" for c in certificates
+        )
         lines = [
             "# Clearwing Sourcehunt Proof Report",
+            "",
+            f"**Assessment {markdown_inline(status)}.** Confirmed findings: {confirmed}",
+            "",
+            "A zero count applies only to the checks that ran.",
             "",
             "Every factual claim below carries evidence identifiers. Unknown and "
             "blocked obligations are preserved rather than inferred away.",
@@ -204,7 +216,7 @@ class ProofReporter:
         return "\n".join(lines).rstrip() + "\n"
 
     @staticmethod
-    def _sarif(findings: list[dict[str, Any]]) -> dict[str, Any]:
+    def _sarif(findings: list[dict[str, Any]], *, status: str = "unknown") -> dict[str, Any]:
         rules = {
             finding["finding_type"]: {
                 "id": finding["finding_type"],
@@ -218,6 +230,12 @@ class ProofReporter:
             "$schema": ("https://json.schemastore.org/sarif-2.1.0.json"),
             "runs": [
                 {
+                    "properties": {"assessmentStatus": status},
+                    "invocations": (
+                        []
+                        if status == "unknown"
+                        else [{"executionSuccessful": status == "completed"}]
+                    ),
                     "tool": {
                         "driver": {
                             "name": "clearwing-sourcehunt-proof",

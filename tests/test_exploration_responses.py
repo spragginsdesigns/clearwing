@@ -89,6 +89,9 @@ async def test_explicit_empty_and_filtered_proposals_remain_distinct(tmp_path, r
     }
     client = Reply(json.dumps({"proposals": [item] if rejected else []}))
     result, manifest, actions, session = await run_case(tmp_path, client)
+    report = (session / "report.md").read_text(encoding="utf-8")
+    assert ("All exploration proposals were filtered" in report) is rejected
+    assert ("explicit empty proposal list" in report) is not rejected
     assert result.status == "completed" and not result.errors
     assert actions[0].status == "completed"
     assert manifest["exploration"] == {

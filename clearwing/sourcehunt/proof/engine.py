@@ -191,6 +191,7 @@ class ProofFlowRunner:
         config: ProofRunConfig,
         command_runner: CommandRunner | None = None,
         model_client_factory: Callable[[str], Any | None] | None = None,
+        budget_exhausted: Callable[[], bool] | None = None,
     ):
         self.repo_url = repo_url
         self.branch = branch
@@ -198,6 +199,7 @@ class ProofFlowRunner:
         self.config = config
         self.command_runner = command_runner
         self.model_client_factory = model_client_factory
+        self.budget_exhausted = budget_exhausted
         self._sandbox: HunterSandbox | None = None
         self._preprocessor: Preprocessor | None = None
         # One witness per candidate: it answers both obligations it can resolve.
@@ -433,7 +435,7 @@ class ProofFlowRunner:
                 try:
                     exploration_client = self.model_client_factory("proof_exploration")
                 except Exception:
-                    exploration_failure = "Assessment incomplete. Exploration client unavailable."
+                    exploration_failure = "Exploration client unavailable."
                     manifest["exploration"] = {"outcome": "client_unavailable"}
                     errors.append({"stage": "exploration", "reason": "client_unavailable"})
             if exploration_client is not None:
@@ -517,7 +519,7 @@ class ProofFlowRunner:
                 except Exception as exc:
                     # Provider errors and validation tracebacks can contain source text.
                     reason = str(exc) if isinstance(exc, StructuredReplyError) else "request_failed"
-                    exploration_failure = f"Assessment incomplete. Exploration failed ({reason})."
+                    exploration_failure = f"Exploration failed ({reason})."
                     manifest["exploration"] = {"outcome": reason}
                     errors.append({"stage": "exploration", "reason": reason})
                     logger.warning("Bounded exploratory lane failed (%s)", reason)
@@ -748,11 +750,30 @@ class ProofFlowRunner:
                 store.append(certificate)
                 certificates.append(certificate)
 
+            # Omitted certificates still count. Decide once before writing any
+            # report so that a zero-length findings list cannot imply success.
+            gaps = []
+            if not files_analyzed:
+                gaps.append("No source files were analyzed.")
+            if extraction.errors:
+                gaps.append("Source extraction reported errors. See the session manifest.")
+            if exploration_failure:
+                gaps.append(exploration_failure)
+            if any(c.kind == CertificateKind.INCOMPLETE for c in compiled_certificates):
+                gaps.append("Some checks remain unresolved.")
+            if self.budget_exhausted and self.budget_exhausted():
+                gaps.append("The spend budget was exhausted.")
+            status = "incomplete" if gaps else "completed"
+            exploration_note = {
+                "filtered": "All exploration proposals were filtered. None were accepted.",
+                "explicit_empty": "The model returned an explicit empty proposal list.",
+            }.get(manifest.get("exploration", {}).get("outcome"), "")
             paths = ProofReporter(store).write(
                 certificates,
                 candidates,
                 extraction.facts,
-                note=" ".join(filter(None, (reuse_summary, exploration_failure))),
+                note=" ".join(filter(None, (reuse_summary, *gaps, exploration_note))),
+                status=status,
             )
             metrics_path, metrics = ProofTelemetryCompiler(store).write()
             paths["metrics"] = metrics_path
@@ -786,15 +807,6 @@ class ProofFlowRunner:
                 store.root / "learning" / "retrospectives.json"
             )
             paths["retrospectives"] = retrospective_path
-            status = (
-                "incomplete"
-                if exploration_failure
-                or any(
-                    certificate.kind == CertificateKind.INCOMPLETE
-                    for certificate in compiled_certificates
-                )
-                else "completed"
-            )
             manifest.update(
                 {
                     "status": status,
@@ -875,6 +887,7 @@ class ProofFlowRunner:
             report_path = store.root / "report.md"
             report_path.write_text(
                 "# Clearwing Sourcehunt Proof Report\n\n"
+                "**Assessment incomplete.** Preflight failed.\n\n"
                 "## Incomplete preflight\n\n"
                 f"{exc}\n\n"
                 "No legacy or heuristic fallback was used.\n",
