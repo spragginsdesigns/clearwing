@@ -479,8 +479,10 @@ one of ten invariant families: `authority_safety`, `concurrency_safety`,
 `state_machine_safety` and `temporal_safety`. The request lists these names in
 the system prompt and in the reply schema. A proposal that names none of them is
 not investigated, and the session manifest records it under
-`exploration.rejections` with the reason `unrecognized_family`. The other two
-reasons are `missing_citations` and `unknown_citation`.
+`exploration.rejections` with the reason `unrecognized_family`. The other
+reasons are `missing_citations`, `unknown_citation` and `duplicate_proposal`. The
+last one means an earlier proposal in the same reply described the same
+candidate: same families, mechanism and symbols.
 
 ### `sourcehunt --nday` — N-day exploit pipeline
 

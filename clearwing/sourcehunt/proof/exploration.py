@@ -112,6 +112,10 @@ missing, also list your name for it in proposed_new_invariant_families."""
         # duplicate proposals remain distinguishable without logging their text.
         if rejections is None:
             rejections = []
+        # A candidate's identity covers its families, mechanism and symbols, not its
+        # title or citations, so two proposals can describe the same candidate. The
+        # proof graph refuses a second copy, so only the first one is kept.
+        seen: set[str] = set()
         for index, proposal in enumerate(output.proposals):
             if not proposal.cited_fact_ids:
                 rejections.append({"proposal_index": index, "reason": "missing_citations"})
@@ -125,23 +129,26 @@ missing, also list your name for it in proposed_new_invariant_families."""
             if not invariant_families:
                 rejections.append({"proposal_index": index, "reason": "unrecognized_family"})
                 continue
-            candidates.append(
-                Candidate(
-                    snapshot_id=snapshot_id,
-                    title=proposal.title,
-                    invariant_families=invariant_families,
-                    suspected_mechanism=proposal.suspected_mechanism,
-                    source_symbols=proposal.source_symbols,
-                    transformations=proposal.transformations,
-                    state_sinks=proposal.state_sinks,
-                    impact_sinks=proposal.impact_sinks,
-                    suspected_invariants=proposal.suspected_invariants,
-                    fact_ids=proposal.cited_fact_ids,
-                    generator="bounded-exploratory-lane",
-                    generator_version="1",
-                    experimental=True,
-                )
+            candidate = Candidate(
+                snapshot_id=snapshot_id,
+                title=proposal.title,
+                invariant_families=invariant_families,
+                suspected_mechanism=proposal.suspected_mechanism,
+                source_symbols=proposal.source_symbols,
+                transformations=proposal.transformations,
+                state_sinks=proposal.state_sinks,
+                impact_sinks=proposal.impact_sinks,
+                suspected_invariants=proposal.suspected_invariants,
+                fact_ids=proposal.cited_fact_ids,
+                generator="bounded-exploratory-lane",
+                generator_version="1",
+                experimental=True,
             )
+            if candidate.logical_id in seen:
+                rejections.append({"proposal_index": index, "reason": "duplicate_proposal"})
+                continue
+            seen.add(candidate.logical_id)
+            candidates.append(candidate)
         return candidates, output, packet
 
     def _select_facts(self, facts: list[Fact]) -> list[Fact]:
