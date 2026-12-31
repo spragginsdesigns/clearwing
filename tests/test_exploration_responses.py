@@ -190,6 +190,35 @@ async def test_rejection_audit_preserves_indexes_and_first_reason(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_two_proposals_for_the_same_candidate_keep_one(tmp_path):
+    # A candidate is identified by its families, mechanism and symbols, not by its
+    # title or citations. Two proposals that agree on those are one candidate, and
+    # the proof graph refuses to add the same candidate twice.
+    class TwiceReply:
+        async def aask_text(self, *, user, **kwargs):
+            fact = json.loads(user)["facts"][0]["id"]
+            item = {
+                "suspected_mechanism": "turn",
+                "invariant_families": ["authority_safety"],
+                "cited_fact_ids": [fact],
+            }
+            proposals = [{**item, "title": "First"}, {**item, "title": "Second"}]
+            return SimpleNamespace(first_text=json.dumps({"proposals": proposals}))
+
+    result, manifest, _, session = await run_case(tmp_path, TwiceReply())
+    saved = json.loads((session / "exploration/result.json").read_text())
+    assert manifest["exploration"] == {
+        "outcome": "accepted",
+        "proposed": 2,
+        "accepted": 1,
+        "rejections": [{"proposal_index": 1, "reason": "duplicate_proposal"}],
+    }
+    assert len(saved["accepted_candidate_ids"]) == 1
+    lane = [c for c in result.candidates if c.generator == "bounded-exploratory-lane"]
+    assert [c.title for c in lane] == ["First"]
+
+
+@pytest.mark.asyncio
 async def test_no_model_is_not_a_failed_model_call(tmp_path):
     result, manifest, actions, _ = await run_case(tmp_path, None)
     assert result.status == "completed" and not result.errors and not actions
